@@ -25,7 +25,7 @@ import {
   type BisnisKompetitor,
   type Kompetitor,
 } from "@/lib/queries/kompetitor";
-import { aksesIdentitasMitra } from "@/lib/permissions";
+import { aksesIdentitasMitra, canView } from "@/lib/permissions";
 import { currentEskristalKode } from "@/lib/tenant-request";
 import { saringNikMasukan, type MitraAlamatForm } from "@/lib/mitra-lokasi";
 import { mitraKeAlamatForm } from "@/lib/mitra-form";
@@ -38,7 +38,7 @@ import {
   type MitraOption,
 } from "@/lib/queries/marketing-wilayah";
 import { WILAYAH_MANAGER_ROLE_IDS } from "@/lib/roles";
-import { canAccessAllPT, requireModuleAccess } from "@/lib/require-access";
+import { canAccessAllPT } from "@/lib/require-access";
 import { getRiwayatTitik, type RiwayatTitikRow } from "@/lib/queries/mitra-titik-log";
 import { getStatusTitikMitra } from "@/lib/queries/status-titik-mitra";
 import type { StatusTitik } from "@/lib/titik-mitra";
@@ -289,11 +289,22 @@ export async function setMitraPemilikAction(businessPartnerId: string, ownerAkun
   });
 }
 
+// Hak lihat modul Mitra TANPA redirect — MitraFormDialog juga dibuka dari
+// Transaksi (mitra-do-panel), jadi sesi tanpa modul Mitra cukup ditolak
+// dengan pesan, bukan dipindah halaman dari form yang sedang terbuka.
+async function requireLihatMitra() {
+  const user = await requireUser();
+  if (!canAccessAllPT(user) && !canView(user.permissions, "mitra")) {
+    throw new AppError("Tidak punya akses ke modul Mitra.");
+  }
+  return user;
+}
+
 // Status titik utama untuk daftar Mitra (dimuat klien setelah daftar tampil
 // agar halaman tidak menunggu) — satu kueri agregat untuk semua id.
 export async function getStatusTitikMitraAction(bpIds: string[]): Promise<ActionResult<Record<string, StatusTitik>>> {
   return runAction(async () => {
-    await requireModuleAccess("mitra");
+    await requireLihatMitra();
     if (!Array.isArray(bpIds) || bpIds.length > 5000) throw new AppError("Daftar mitra tidak valid.");
     const ids = bpIds.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 16);
     return Object.fromEntries(await getStatusTitikMitra(ids));
@@ -303,7 +314,7 @@ export async function getStatusTitikMitraAction(bpIds: string[]): Promise<Action
 // Riwayat Titik di form Edit Mitra.
 export async function getRiwayatTitikAction(bpId: string): Promise<ActionResult<RiwayatTitikRow[]>> {
   return runAction(async () => {
-    await requireModuleAccess("mitra");
+    await requireLihatMitra();
     if (!bpId) throw new AppError("Mitra tidak ditemukan.");
     return getRiwayatTitik(bpId);
   });

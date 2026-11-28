@@ -5,7 +5,11 @@
 //
 // Verifikasi (jendela HARI_TERVERIFIKASI hari, dibatasi di SQL):
 // - Kunjungan marketing terverifikasi (DashboardMarketingVisitLog
-//   IsTerverifikasi=1, VerifiedAt, Latitude/Longitude).
+//   IsTerverifikasi=1, VerifiedAt, Latitude/Longitude), KECUALI kunjungan
+//   oleh akun yang sama ≤ 12 jam setelah ia sendiri memasang/memindah titik
+//   utama (log KUNJUNGAN/MARKETING_PIN). Pemverifikasi = CreatedByUserID
+//   (satu-satunya kolom akun di tabel itu; MERGE yang memverifikasi baris
+//   lama tidak mengubahnya).
 // - Tiba driver NORMAL (DashboardPengirimanStopDelivery JamTiba,
 //   TibaLatitude/TibaLongitude) untuk stop mitra itu yang memakai lokasi
 //   utama (jd.LokasiPengirimanID IS NULL). Stop "Drop di lokasi ini" (punya
@@ -50,6 +54,16 @@ export async function getStatusTitikMitra(bpIds: string[], sekarang = new Date()
       JOIN @ids i ON i.BusinessPartnerID = v.BusinessPartnerID
       WHERE v.IsTerverifikasi = 1 AND v.VerifiedAt >= @batas
         AND v.Latitude IS NOT NULL AND v.Longitude IS NOT NULL
+        -- Kunjungan yang titiknya baru saja dipasang/dipindah oleh marketing
+        -- yang sama (KUNJUNGAN / MARKETING_PIN, ≤ 12 jam sebelumnya) bukan
+        -- bukti titik benar: posisinya memang posisi marketing itu sendiri.
+        AND NOT EXISTS (
+          SELECT 1 FROM DashboardMitraTitikLog t
+          WHERE t.BusinessPartnerID = v.BusinessPartnerID AND t.LokasiPengirimanID IS NULL
+            AND t.Sumber IN ('KUNJUNGAN', 'MARKETING_PIN')
+            AND t.OlehAkunID = v.CreatedByUserID
+            AND v.VerifiedAt >= t.Pada AND v.VerifiedAt < DATEADD(HOUR, 12, t.Pada)
+        )
       UNION ALL
       SELECT so.BusinessPartnerID, sd.JamTiba AS Pada, sd.TibaLatitude AS Latitude, sd.TibaLongitude AS Longitude
       FROM DashboardPengirimanStopDelivery sd

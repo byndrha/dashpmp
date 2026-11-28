@@ -29,7 +29,9 @@ export function MitraTab() {
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"daftar" | "perlu" | "wilayah">("daftar");
   // Status titik dimuat terpisah — gagal/lambat tidak menahan daftar.
-  const [statusTitik, setStatusTitik] = useState<Record<string, StatusTitik>>({});
+  // null = masih memuat.
+  const [statusTitik, setStatusTitik] = useState<Record<string, StatusTitik> | null>(null);
+  const [galatStatus, setGalatStatus] = useState<string | null>(null);
   const [detailMitraId, setDetailMitraId] = useState<string | null>(null);
   const [riwayatOpen, setRiwayatOpen] = useState(false);
 
@@ -54,9 +56,15 @@ export function MitraTab() {
         if (priceLevelResult.success) setPriceLevels(priceLevelResult.data);
       }
     );
-    getStatusTitikMitraSayaAction().then((r) => {
-      if (!cancelled && r.success) setStatusTitik(r.data);
-    });
+    getStatusTitikMitraSayaAction()
+      .then((r) => {
+        if (cancelled) return;
+        if (r.success) setStatusTitik(r.data);
+        else setGalatStatus(r.error);
+      })
+      .catch(() => {
+        if (!cancelled) setGalatStatus("Gagal memuat status titik mitra.");
+      });
     return () => {
       cancelled = true;
     };
@@ -74,7 +82,7 @@ export function MitraTab() {
   // "Perlu dicek": Baru dipindah → Belum ada titik → Belum terverifikasi,
   // lalu nama. Mitra nonaktif & Stok Cadangan (memang tanpa titik) tidak ikut.
   const perluDicek = useMemo(() => {
-    if (!mitra) return [];
+    if (!mitra || !statusTitik) return [];
     const prioritas = (id: string) => {
       const s = statusTitik[id];
       return s ? URUTAN_PERLU_DICEK.indexOf(s) : -1;
@@ -121,7 +129,7 @@ export function MitraTab() {
           Daftar Mitra
         </Button>
         <Button size="sm" variant={view === "perlu" ? "default" : "outline"} onClick={() => setView("perlu")}>
-          Perlu dicek{perluDicek.length > 0 ? ` (${perluDicek.length})` : ""}
+          Perlu dicek{statusTitik && perluDicek.length > 0 ? ` (${perluDicek.length})` : ""}
         </Button>
         <Button size="sm" variant={view === "wilayah" ? "default" : "outline"} onClick={() => setView("wilayah")}>
           Peta Wilayah
@@ -145,7 +153,7 @@ export function MitraTab() {
                   <div className="flex items-start justify-between gap-2">
                     <p className="truncate text-sm font-medium">{m.Name}</p>
                     <div className="flex shrink-0 items-center gap-1">
-                      {statusTitik[m.BusinessPartnerID] && <ChipStatusTitik status={statusTitik[m.BusinessPartnerID]} />}
+                      {statusTitik?.[m.BusinessPartnerID] && <ChipStatusTitik status={statusTitik[m.BusinessPartnerID]} />}
                       <Badge variant="outline" className="shrink-0 text-[10px]">
                         {m.PartnerType}
                       </Badge>
@@ -182,7 +190,13 @@ export function MitraTab() {
             Mitra yang titik lokasinya perlu dicek saat kunjungan: baru dipindah, belum ada titik, atau belum terverifikasi
             (kunjungan/drop dalam 100 m pada 60 hari terakhir).
           </p>
-          {perluDicek.length === 0 ? (
+          {galatStatus ? (
+            <p className="py-6 text-center text-sm text-destructive">{galatStatus}</p>
+          ) : !statusTitik ? (
+            <p className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> Memuat status titik…
+            </p>
+          ) : perluDicek.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">Semua titik mitra sudah terverifikasi.</p>
           ) : (
             perluDicek.map((m) => (

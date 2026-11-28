@@ -369,11 +369,24 @@ export async function getStatusTitikMitraSayaAction(): Promise<ActionResult<Reco
   });
 }
 
+// Akses BACA-SAJA (status & Riwayat Titik di detail): mitra milik marketing
+// menurut daftar Mitra (ownMitra, sumber yang sama dengan tab Mitra & "Perlu
+// dicek") ATAU roster kunjungan hari ini. Aksi tulis tetap memakai
+// pastikanMitraMilikMarketing saja.
+async function pastikanBolehLihatMitra(
+  user: { id: string; name?: string | null; username: string },
+  businessPartnerId: string
+): Promise<void> {
+  const milik = ownMitra(await getMitraList(), user.name ?? user.username);
+  if (milik.some((m) => m.BusinessPartnerID === businessPartnerId)) return;
+  await pastikanMitraMilikMarketing(user.id, businessPartnerId);
+}
+
 // Status titik satu mitra (halaman detail) — hanya mitra milik marketing ini.
 export async function getStatusTitikMitraAction(businessPartnerId: string): Promise<ActionResult<StatusTitik>> {
   return runAction(async () => {
     const session = await requireMarketing();
-    await pastikanMitraMilikMarketing(session.user.id, businessPartnerId);
+    await pastikanBolehLihatMitra(session.user, businessPartnerId);
     const status = (await getStatusTitikMitra([businessPartnerId])).get(businessPartnerId);
     if (!status) throw new AppError("Mitra tidak ditemukan.");
     return status;
@@ -384,7 +397,7 @@ export async function getStatusTitikMitraAction(businessPartnerId: string): Prom
 export async function getRiwayatTitikAction(businessPartnerId: string): Promise<ActionResult<RiwayatTitikRow[]>> {
   return runAction(async () => {
     const session = await requireMarketing();
-    await pastikanMitraMilikMarketing(session.user.id, businessPartnerId);
+    await pastikanBolehLihatMitra(session.user, businessPartnerId);
     return getRiwayatTitik(businessPartnerId);
   });
 }

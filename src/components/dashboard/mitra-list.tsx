@@ -895,9 +895,13 @@ export function MitraList({
     let batal = false;
     const ids = mitra.map((m) => m.BusinessPartnerID);
     if (ids.length === 0) return;
-    getStatusTitikMitraAction(ids).then((r) => {
-      if (!batal && r.success) setStatusTitik(r.data);
-    });
+    getStatusTitikMitraAction(ids)
+      .then((r) => {
+        if (!batal && r.success) setStatusTitik(r.data);
+      })
+      .catch(() => {
+        // Status titik hanya pelengkap — daftar tetap tampil tanpa chip.
+      });
     return () => {
       batal = true;
     };
