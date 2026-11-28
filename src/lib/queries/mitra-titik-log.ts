@@ -7,6 +7,7 @@
 // transaksi pemanggil — bacaTitik sebelum menulis + catatPerubahanTitik
 // dengan exec yang sama.
 import { getPool, sql } from "@/lib/db";
+import { AppError } from "@/lib/action-result";
 import type { Exec } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
 import { getAkunNamaMap } from "@/lib/queries/akun";
@@ -38,14 +39,18 @@ function keKoordinat(lat: unknown, lng: unknown): Koordinat | null {
 /**
  * Titik tersimpan saat ini. `lokasiPengirimanId` null = pin utama
  * (DashboardMitraLocation); selain itu baris lokasi tambahan aktif milik
- * `bpId`. Dalam transaksi baris dikunci UPDLOCK sampai commit.
+ * `bpId`. Dalam transaksi baris dikunci UPDLOCK (utama + HOLDLOCK) sampai commit.
  */
 export async function bacaTitik(exec: Exec, bpId: string, lokasiPengirimanId: number | null): Promise<Koordinat | null> {
-  const kunci = exec instanceof sql.Transaction ? "WITH (UPDLOCK)" : "";
+  const dalamTx = exec instanceof sql.Transaction;
+  // Utama: HOLDLOCK juga mengunci "belum ada baris" agar dua penulis pertama
+  // pin kosong tidak sama-sama membaca lama = null.
+  const kunciUtama = dalamTx ? "WITH (UPDLOCK, HOLDLOCK)" : "";
+  const kunci = dalamTx ? "WITH (UPDLOCK)" : "";
   const req = exec.request().input("bpId", sql.VarChar(16), bpId);
   const res =
     lokasiPengirimanId == null
-      ? await req.query(`SELECT Latitude, Longitude FROM DashboardMitraLocation ${kunci} WHERE BusinessPartnerID = @bpId`)
+      ? await req.query(`SELECT Latitude, Longitude FROM DashboardMitraLocation ${kunciUtama} WHERE BusinessPartnerID = @bpId`)
       : await req.input("id", sql.Int, lokasiPengirimanId).query(`
           SELECT Latitude, Longitude FROM DashboardMitraLokasiPengiriman ${kunci}
           WHERE LokasiPengirimanID = @id AND BusinessPartnerID = @bpId AND IsDeleted = 0`);
@@ -138,7 +143,7 @@ export async function ubahTitikMitra(e: UbahTitikInput, exec?: Exec): Promise<{ 
         SET Latitude = @lat, Longitude = @lng, UpdatedByUserID = @userId, UpdatedAt = GETDATE()
         WHERE LokasiPengirimanID = @id AND BusinessPartnerID = @bpId AND IsDeleted = 0
       `);
-    if ((res.rowsAffected[0] ?? 0) === 0) throw new Error("Lokasi pengiriman tidak ditemukan atau sudah dihapus.");
+    if ((res.rowsAffected[0] ?? 0) === 0) throw new AppError("Lokasi pengiriman tidak ditemukan atau sudah dihapus.");
     await catatPerubahanTitik(x, {
       businessPartnerId: e.businessPartnerId,
       lokasiPengirimanId: e.lokasiPengirimanId,
@@ -167,7 +172,7 @@ export interface RiwayatTitikRow {
   jadwalDetailId: number | null;
   olehAkunId: string;
   olehNama: string | null;
-  /** ISO; kolom Pada = jam server MSSQL (naive WIB). */
+  /** ISO UTC; kolom Pada = GETDATE() server MSSQL yang berjalan di UTC (dicek 2026-11-28). */
   pada: string;
 }
 
