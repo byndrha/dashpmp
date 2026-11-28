@@ -211,7 +211,7 @@ export async function setMitraLocationAction(input: {
     const userId = session?.user?.id;
     if (!userId) throw new AppError("Unauthorized");
 
-    await setMitraLocation({ ...input, userId });
+    await setMitraLocation({ ...input, userId, sumber: "MITRA_FORM" });
     revalidatePath("/mkesindo/mitra");
   });
 }

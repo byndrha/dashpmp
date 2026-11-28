@@ -10,6 +10,7 @@ import { AppError } from "@/lib/action-result";
 import { rencanakanLokasiTambahan, type AlamatFields, type PinFields, type MitraAlamatTernormalisasi } from "@/lib/mitra-lokasi";
 import type { Exec } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
+import { bacaTitik, catatPerubahanTitik } from "@/lib/queries/mitra-titik-log";
 import { daftarPinMitra, type PinMitra } from "@/lib/pin-mitra";
 
 export interface LokasiPengirimanRow extends AlamatFields, PinFields {
@@ -210,23 +211,37 @@ export async function simpanAlamatDanLokasiMitra(
       .input("lng", sql.Decimal(10, 7), l.longitude)
       .input("geoAlamat", sql.VarChar(512), rapikan(l.geoAlamat))
       .input("userId", sql.VarChar(16), userId);
+    const baru = l.latitude != null && l.longitude != null ? { lat: l.latitude, lng: l.longitude } : null;
     if (l.lokasiPengirimanId != null) {
-      await req.input("id", sql.Int, l.lokasiPengirimanId).query(`
+      const lama = await bacaTitik(tx, bpId, l.lokasiPengirimanId);
+      const upd = await req.input("id", sql.Int, l.lokasiPengirimanId).query(`
         UPDATE DashboardMitraLokasiPengiriman SET
           Urutan = @urutan, Label = @label, Wilayah = @wilayah, Kecamatan = @kecamatan,
           Alamat = @alamat, Kontak = @kontak, Latitude = @lat, Longitude = @lng, GeoAlamat = @geoAlamat,
           UpdatedByUserID = @userId, UpdatedAt = GETDATE()
         WHERE LokasiPengirimanID = @id AND BusinessPartnerID = @bpId AND IsDeleted = 0
       `);
+      if ((upd.rowsAffected[0] ?? 0) > 0) {
+        await catatPerubahanTitik(tx, {
+          businessPartnerId: bpId, lokasiPengirimanId: l.lokasiPengirimanId, lama, baru,
+          sumber: "LOKASI_PENGIRIMAN", akunId: userId,
+        });
+      }
     } else {
-      await req.query(`
+      const ins = await req.query(`
         INSERT INTO DashboardMitraLokasiPengiriman
           (BusinessPartnerID, Urutan, Label, Wilayah, Kecamatan, Alamat, Kontak, Latitude, Longitude, GeoAlamat,
            IsDeleted, CreatedByUserID, UpdatedByUserID)
         VALUES
           (@bpId, @urutan, @label, @wilayah, @kecamatan, @alamat, @kontak, @lat, @lng, @geoAlamat,
-           0, @userId, @userId)
+           0, @userId, @userId);
+        SELECT CAST(SCOPE_IDENTITY() AS INT) AS LokasiPengirimanID;
       `);
+      await catatPerubahanTitik(tx, {
+        businessPartnerId: bpId,
+        lokasiPengirimanId: (ins.recordset[0] as { LokasiPengirimanID: number }).LokasiPengirimanID,
+        lama: null, baru, sumber: "LOKASI_PENGIRIMAN", akunId: userId,
+      });
     }
   }
 }
@@ -280,7 +295,7 @@ export async function jadikanLokasiUtama(
     if (!wilayahBaru) throw new AppError("Wilayah lokasi ini kosong — isi Wilayah dulu sebelum dijadikan Lokasi Utama.");
 
     // 2. Utama lama → baris tambahan baru
-    await tx
+    const utamaLamaRes = await tx
       .request()
       .input("bpId", sql.VarChar(16), bpId)
       .input("urutan", sql.Int, target.Urutan)
@@ -297,8 +312,18 @@ export async function jadikanLokasiUtama(
            IsDeleted, CreatedByUserID, UpdatedByUserID)
         VALUES
           (@bpId, @urutan, NULL, @wilayah, @kecamatan, @alamat, @kontak, @lat, @lng, @geoAlamat,
-           0, @userId, @userId)
+           0, @userId, @userId);
+        SELECT CAST(SCOPE_IDENTITY() AS INT) AS LokasiPengirimanID;
       `);
+    const titikUtamaLama =
+      utama.Latitude != null && utama.Longitude != null
+        ? { lat: Number(utama.Latitude), lng: Number(utama.Longitude) }
+        : null;
+    await catatPerubahanTitik(tx, {
+      businessPartnerId: bpId,
+      lokasiPengirimanId: (utamaLamaRes.recordset[0] as { LokasiPengirimanID: number }).LokasiPengirimanID,
+      lama: null, baru: titikUtamaLama, sumber: "JADIKAN_UTAMA", akunId: userId,
+    });
 
     // 3. Target → kolom ERP + pin
     await tx
@@ -315,7 +340,10 @@ export async function jadikanLokasiUtama(
       `);
     if (target.latitude != null && target.longitude != null) {
       await setMitraLocation(
-        { businessPartnerId: bpId, latitude: target.latitude, longitude: target.longitude, alamat: rapikan(target.geoAlamat), userId },
+        {
+          businessPartnerId: bpId, latitude: target.latitude, longitude: target.longitude,
+          alamat: rapikan(target.geoAlamat), userId, sumber: "JADIKAN_UTAMA",
+        },
         tx
       );
     } else {
@@ -323,6 +351,10 @@ export async function jadikanLokasiUtama(
         .request()
         .input("bpId", sql.VarChar(16), bpId)
         .query(`DELETE FROM DashboardMitraLocation WHERE BusinessPartnerID = @bpId`);
+      await catatPerubahanTitik(tx, {
+        businessPartnerId: bpId, lokasiPengirimanId: null, lama: titikUtamaLama, baru: null,
+        sumber: "JADIKAN_UTAMA", akunId: userId,
+      });
     }
 
     // 4. Soft-delete target

@@ -361,6 +361,7 @@ export async function approvePengajuan(
         longitude: row.Longitude,
         alamat: row.Alamat,
         userId: reviewerUserId,
+        sumber: "PENGAJUAN",
       });
     }
 

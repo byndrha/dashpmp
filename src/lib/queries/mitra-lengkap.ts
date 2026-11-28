@@ -72,7 +72,7 @@ async function tulisPinUtamaBilaBerubah(
     return;
   }
   await setMitraLocation(
-    { businessPartnerId: bpId, latitude: utama.latitude, longitude: utama.longitude, alamat: geoAlamat, userId },
+    { businessPartnerId: bpId, latitude: utama.latitude, longitude: utama.longitude, alamat: geoAlamat, userId, sumber: "MITRA_FORM" },
     tx
   );
 }

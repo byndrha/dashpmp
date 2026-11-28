@@ -34,7 +34,7 @@ export const ESKRISTAL_TABLES = [
   "DashboardKasKecilShift", "DashboardKoreksiStokPallet", "DashboardLaporanShiftStokEsSnapshot",
   "DashboardMarketingMitra", "DashboardMarketingVisitLog", "DashboardMarketingWilayah",
   "DashboardMitraAlamat", "DashboardMitraCapacitySnapshot", "DashboardMitraCompetitor", "DashboardMitraContactLog",
-  "DashboardMitraLocation", "DashboardMitraLokasiPengiriman", "DashboardMitraPengajuan", "DashboardMonthlyTarget",
+  "DashboardMitraLocation", "DashboardMitraLokasiPengiriman", "DashboardMitraPengajuan", "DashboardMitraTitikLog", "DashboardMonthlyTarget",
   "DashboardNotification",
   "DashboardNotificationRead", "DashboardNotificationScanState", "DashboardPabrikLocation",
   "DashboardPengirimanBBM", "DashboardPengirimanIstirahat", "DashboardPengirimanJadwal",

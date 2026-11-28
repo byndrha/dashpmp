@@ -102,3 +102,22 @@ export function statusTitikMitra(m: DataStatusTitik, sekarang: Date): StatusTiti
   if (adaPindah && kini - pindahMs <= HARI_BARU_DIPINDAH * HARI_MS) return "baru_dipindah";
   return "belum_terverifikasi";
 }
+
+/** Pergeseran di bawah ini (meter) tidak dicatat di log titik (derau pembulatan). */
+export const AMBANG_CATAT_LOG_M = 1;
+
+/**
+ * Perlu INSERT DashboardMitraTitikLog? False bila keduanya kosong atau titik
+ * bergeser kurang dari AMBANG_CATAT_LOG_M; titik muncul / dihapus selalu dicatat.
+ */
+export function perluCatat(lama: Koordinat | null, baru: Koordinat | null): boolean {
+  if (lama === null && baru === null) return false;
+  if (lama === null || baru === null) return true;
+  return jarakMeter(lama, baru) >= AMBANG_CATAT_LOG_M;
+}
+
+/** Kolom JarakM log: meter dibulatkan, null bila titik lama/baru tidak ada. */
+export function jarakLogM(lama: Koordinat | null, baru: Koordinat | null): number | null {
+  if (lama === null || baru === null) return null;
+  return Math.round(jarakMeter(lama, baru));
+}

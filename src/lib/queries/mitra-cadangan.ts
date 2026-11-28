@@ -1,4 +1,5 @@
 import { getPool, sql } from "@/lib/db";
+import { bacaTitik, catatPerubahanTitik } from "@/lib/queries/mitra-titik-log";
 
 // Mitra Cadangan (DashboardMitraCadangan, lihat scripts/create-mitra-cadangan-table.ts):
 // mitra semu tempat menumpang stok es gratis cadangan (mis. "Complimentary")
@@ -29,6 +30,9 @@ export async function setMitraCadangan(businessPartnerId: string, cadangan: bool
   await tx.begin();
   try {
     const req = () => new sql.Request(tx).input("bpId", sql.VarChar(16), businessPartnerId);
+    // Pin utama sebelum & sesudah → DashboardMitraTitikLog (sumber CADANGAN).
+    // Lokasi tambahan hanya di-soft-delete (koordinat tak diubah) → tidak dicatat.
+    const titikLama = await bacaTitik(tx, businessPartnerId, null);
     if (cadangan) {
       await req()
         .input("akunId", sql.Int, akunId)
@@ -63,6 +67,14 @@ export async function setMitraCadangan(businessPartnerId: string, cadangan: bool
       `);
       await req().query(`DELETE FROM DashboardMitraCadangan WHERE BusinessPartnerID = @bpId`);
     }
+    await catatPerubahanTitik(tx, {
+      businessPartnerId,
+      lokasiPengirimanId: null,
+      lama: titikLama,
+      baru: await bacaTitik(tx, businessPartnerId, null),
+      sumber: "CADANGAN",
+      akunId: String(akunId),
+    });
     await tx.commit();
   } catch (e) {
     await tx.rollback();

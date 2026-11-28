@@ -274,7 +274,7 @@ export async function setMitraLocationAction(input: {
 }): Promise<ActionResult<void>> {
   return runAction(async () => {
     const session = await requireMarketing();
-    await setMitraLocation({ ...input, userId: session.user.id });
+    await setMitraLocation({ ...input, userId: session.user.id, sumber: "MARKETING_PIN" });
   });
 }
 
