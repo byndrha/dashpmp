@@ -8,6 +8,7 @@ import {
   getDriverTimeline,
   getStopOrderItems,
   recordStopArrival,
+  dropDiLokasiIni,
   confirmStopDelivery,
   assertOwnsJadwal,
   assertOwnsJadwalDetail,
@@ -16,6 +17,7 @@ import {
   type DriverTimelineEntry,
   type StopOrderItem,
   type ConfirmStopDeliveryInput,
+  type GpsTiba,
 } from "@/lib/queries/pengiriman-jadwal";
 import {
   getOutstandingInvoicesForMitra,
@@ -80,11 +82,39 @@ export async function getStopOrderItemsAction(jadwalDetailId: number): Promise<A
   });
 }
 
-export async function recordStopArrivalAction(jadwalDetailId: number): Promise<ActionResult<number>> {
+export async function recordStopArrivalAction(jadwalDetailId: number, gps?: GpsTiba): Promise<ActionResult<number>> {
   return runAction(async () => {
     const salesmanId = await requireOwnSalesmanId();
     await assertOwnsJadwalDetail(jadwalDetailId, salesmanId);
-    const id = await recordStopArrival(jadwalDetailId);
+    const id = await recordStopArrival(jadwalDetailId, gps);
+    revalidatePath("/mkesindo/driver-app");
+    return id;
+  });
+}
+
+// "Drop di lokasi ini": driver di luar radius tiba (atau stop tanpa titik)
+// memperbarui titik mitra ke posisinya lalu tercatat tiba. Gerbang akses
+// sama persis dengan recordStopArrivalAction; validasi akurasi/jarak/belum
+// tiba + seluruh penulisan ada di dropDiLokasiIni (satu transaksi).
+export async function dropDiLokasiIniAction(input: {
+  jadwalDetailId: number;
+  lat: number;
+  lng: number;
+  akurasiM: number;
+}): Promise<ActionResult<number>> {
+  return runAction(async () => {
+    const session = await requireDriver();
+    if (!session.user.salesmanId) {
+      throw new AppError("Akun ini belum ditautkan ke data Driver, hubungi Admin.");
+    }
+    await assertOwnsJadwalDetail(input.jadwalDetailId, session.user.salesmanId);
+    const id = await dropDiLokasiIni({
+      jadwalDetailId: input.jadwalDetailId,
+      lat: input.lat,
+      lng: input.lng,
+      akurasiM: input.akurasiM,
+      akunId: session.user.id,
+    });
     revalidatePath("/mkesindo/driver-app");
     return id;
   });

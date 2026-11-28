@@ -7,6 +7,8 @@ import { formatKemasanQty } from "@/lib/format";
 import { haversineKm } from "@/lib/route-estimate";
 import { SwipeToConfirm } from "@/components/driver-app/swipe-to-confirm";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { gpsCukupAkurat, perluSlideDrop } from "@/lib/titik-mitra";
 import { JualUlangReturSheet } from "@/components/driver-app/jual-ulang-retur-sheet";
 import { PengirimanMap } from "./pengiriman-map";
 import { BbmDialog } from "./bbm-dialog";
@@ -19,6 +21,7 @@ import type { BbmContext } from "@/components/driver-app/stop-flow";
 import { getMultiPointRoute, type MultiPointRoute } from "@/lib/osrm";
 import {
   recordStopArrivalAction,
+  dropDiLokasiIniAction,
   moveTerkendalaStopAction,
   getSisaReturTersediaDriverAction,
 } from "@/app/mkesindo/driver-app/actions";
@@ -102,7 +105,13 @@ export function PengirimanStep({
     });
   }
 
-  const [position, setPosition] = useState<{ lat: number; lng: number } | null>(null);
+  // akurasiM = pos.coords.accuracy (meter); null bila tidak dilaporkan.
+  const [position, setPosition] = useState<{ lat: number; lng: number; akurasiM: number | null } | null>(null);
+  // Popup konfirmasi "Drop di lokasi ini" + key untuk mengembalikan slider
+  // drop ke awal setelah popup dibatalkan (SwipeToConfirm hanya me-reset
+  // sendiri saat `pending` berubah).
+  const [dropConfirmOpen, setDropConfirmOpen] = useState(false);
+  const [dropSwipeKey, setDropSwipeKey] = useState(0);
   const [route, setRoute] = useState<MultiPointRoute | null>(null);
 
   // --- Bottom sheet: real drag-to-expand/collapse, replacing the old tap
@@ -174,7 +183,12 @@ export function PengirimanStep({
   useEffect(() => {
     if (!navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
-      (pos) => setPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      (pos) =>
+        setPosition({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          akurasiM: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+        }),
       () => {},
       { enableHighAccuracy: true, maximumAge: 15_000 }
     );
@@ -247,15 +261,49 @@ export function PengirimanStep({
       ? haversineKm(position, { lat: activeStop.Latitude, lng: activeStop.Longitude })
       : null;
   const canShowArrivalSwipe = distanceToActiveStopKm != null && distanceToActiveStopKm <= ARRIVAL_RADIUS_KM;
+  // Di luar radius tiba (atau stop tanpa titik): slide "Drop di lokasi ini"
+  // menggantikan slide Tiba di tempat yang sama — hanya bila GPS terdeteksi.
+  const jarakKeTitikM = distanceToActiveStopKm != null ? distanceToActiveStopKm * 1000 : null;
+  const tampilSlideDrop = position != null && !canShowArrivalSwipe && perluSlideDrop(jarakKeTitikM);
+  const gpsAkurat = gpsCukupAkurat(position?.akurasiM);
 
   function handleArrived() {
     setError(null);
+    const gps = position ? { lat: position.lat, lng: position.lng, akurasiM: position.akurasiM } : undefined;
     startTransition(async () => {
-      const result = await recordStopArrivalAction(activeStop.JadwalDetailID);
+      const result = await recordStopArrivalAction(activeStop.JadwalDetailID, gps);
       if (!result.success) {
         setError(result.error);
         return;
       }
+      onArrived();
+    });
+  }
+
+  function handleDropConfirmOpenChange(open: boolean) {
+    if (pending) return;
+    setDropConfirmOpen(open);
+    if (!open) setDropSwipeKey((k) => k + 1);
+  }
+
+  function handleDropDiLokasiIni() {
+    if (!position || position.akurasiM == null) return;
+    setError(null);
+    const input = {
+      jadwalDetailId: activeStop.JadwalDetailID,
+      lat: position.lat,
+      lng: position.lng,
+      akurasiM: position.akurasiM,
+    };
+    startTransition(async () => {
+      const result = await dropDiLokasiIniAction(input);
+      if (!result.success) {
+        setError(result.error);
+        setDropConfirmOpen(false);
+        setDropSwipeKey((k) => k + 1);
+        return;
+      }
+      setDropConfirmOpen(false);
       onArrived();
     });
   }
@@ -393,6 +441,23 @@ export function PengirimanStep({
           <div className="flex items-center gap-2 px-4">
             {canShowArrivalSwipe ? (
               <SwipeToConfirm label="Geser untuk Tiba" pending={pending} onConfirm={handleArrived} className="flex-1" />
+            ) : tampilSlideDrop ? (
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <SwipeToConfirm
+                  key={dropSwipeKey}
+                  label="Geser: Drop di lokasi ini"
+                  pending={pending}
+                  disabled={!gpsAkurat}
+                  onConfirm={() => setDropConfirmOpen(true)}
+                />
+                <p className="text-center text-[11px] text-muted-foreground">
+                  {!gpsAkurat
+                    ? `Menunggu GPS akurat (±${position?.akurasiM != null ? Math.round(position.akurasiM) : "?"} m)`
+                    : jarakKeTitikM == null
+                      ? "Mitra belum punya titik"
+                      : `±${Math.round(jarakKeTitikM)}m dari titik mitra`}
+                </p>
+              </div>
             ) : (
               <p className="flex-1 rounded-full border border-dashed border-border px-4 py-3 text-center text-xs text-muted-foreground">
                 {position == null
@@ -477,6 +542,27 @@ export function PengirimanStep({
           })}
         </div>
       </div>
+
+      <Dialog open={dropConfirmOpen} onOpenChange={handleDropConfirmOpenChange}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Perbarui titik mitra?</DialogTitle>
+            <DialogDescription>
+              {jarakKeTitikM == null
+                ? "Mitra belum punya titik. Simpan posisi Anda sebagai titik mitra?"
+                : `Titik mitra di sistem berjarak ${Math.round(jarakKeTitikM)} m dari posisi Anda. Apakah posisi Anda sekarang lokasi mitra yang benar?`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" className="w-full" disabled={pending} onClick={() => handleDropConfirmOpenChange(false)}>
+              Batal
+            </Button>
+            <Button className="w-full" disabled={pending || !gpsAkurat} onClick={handleDropDiLokasiIni}>
+              {pending ? "Menyimpan..." : "Ya, perbarui titik mitra"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {activeStop.MobileNo && <CallChoiceDialog open={callOpen} onOpenChange={setCallOpen} mobileNo={activeStop.MobileNo} />}
       <BbmDialog open={bbmOpen} onOpenChange={setBbmOpen} jadwalId={jadwalId} bbmContext={bbmContext} />

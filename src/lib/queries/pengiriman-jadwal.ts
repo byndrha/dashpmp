@@ -24,6 +24,9 @@ import type { RingkasHealthCheck } from "@/components/dashboard/status-health-ch
 import { layakBerangkat } from "@/lib/health-check-driver";
 import { STOP_LOKASI_JOIN, STOP_LOKASI_COLUMNS, MITRA_CADANGAN_EXISTS, getLokasiPilihanStop } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { alamatUntukDeliveryOrder } from "@/lib/mitra-lokasi";
+import { ubahTitikMitra } from "@/lib/queries/mitra-titik-log";
+import type { Exec } from "@/lib/queries/mitra";
+import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat, jarakMeter, perluSlideDrop } from "@/lib/titik-mitra";
 
 // Same 5KG-counts-as-half-a-kantong normalization already established in
 // mitra-do.ts's KANTONG_QTY_EXPR, applied to SalesOrderDetail.Qty since that
@@ -3094,6 +3097,36 @@ export async function getStopOrderItems(jadwalDetailId: number): Promise<StopOrd
 // only the top-level `.number` is documented as stable.
 const SQL_UNIQUE_VIOLATION = 2627;
 
+export interface GpsTiba {
+  lat: number;
+  lng: number;
+  akurasiM: number | null;
+}
+
+// Validasi ringan posisi dari klien: koordinat finit & dalam rentang bumi;
+// akurasi tak valid dibuang jadi null (posisinya tetap disimpan).
+function normalisasiGpsTiba(gps: GpsTiba | undefined): GpsTiba | null {
+  if (!gps) return null;
+  const { lat, lng } = gps;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const akurasiM = typeof gps.akurasiM === "number" && Number.isFinite(gps.akurasiM) && gps.akurasiM >= 0 ? Math.round(gps.akurasiM) : null;
+  return { lat, lng, akurasiM };
+}
+
+async function insertStopArrival(exec: Exec, jadwalDetailId: number, gps: GpsTiba | null): Promise<number> {
+  const result = await exec
+    .request()
+    .input("id", sql.Int, jadwalDetailId)
+    .input("lat", sql.Decimal(10, 7), gps?.lat ?? null)
+    .input("lng", sql.Decimal(10, 7), gps?.lng ?? null)
+    .input("akurasiM", sql.Int, gps?.akurasiM ?? null)
+    .query(
+      `INSERT INTO DashboardPengirimanStopDelivery (JadwalDetailID, JamTiba, TibaLatitude, TibaLongitude, TibaAkurasiM)
+       OUTPUT INSERTED.StopDeliveryID VALUES (@id, GETDATE(), @lat, @lng, @akurasiM)`
+    );
+  return (result.recordset[0] as { StopDeliveryID: number }).StopDeliveryID;
+}
+
 // "Geser untuk Tiba" (Layar Pengiriman) — idempotent: calling this again
 // for a stop that already has a row just returns the existing
 // StopDeliveryID rather than erroring, so a duplicate tap or a retried
@@ -3104,7 +3137,9 @@ const SQL_UNIQUE_VIOLATION = 2627;
 // instead of creating a duplicate row, and is caught here and turned into a
 // re-SELECT of the winner's row, so the race resolves to the same
 // "can't fail loudly" outcome instead of an uncaught exception.
-export async function recordStopArrival(jadwalDetailId: number): Promise<number> {
+// `gps` (posisi driver saat tiba) disimpan ke Tiba* — dasar status titik
+// "Terverifikasi"; tanpa gps kolomnya NULL.
+export async function recordStopArrival(jadwalDetailId: number, gps?: GpsTiba): Promise<number> {
   const pool = await getPool();
   const existing = await pool
     .request()
@@ -3114,13 +3149,7 @@ export async function recordStopArrival(jadwalDetailId: number): Promise<number>
   if (existingRow) return existingRow.StopDeliveryID;
 
   try {
-    const result = await pool
-      .request()
-      .input("id", sql.Int, jadwalDetailId)
-      .query(
-        `INSERT INTO DashboardPengirimanStopDelivery (JadwalDetailID, JamTiba) OUTPUT INSERTED.StopDeliveryID VALUES (@id, GETDATE())`
-      );
-    return (result.recordset[0] as { StopDeliveryID: number }).StopDeliveryID;
+    return await insertStopArrival(pool, jadwalDetailId, normalisasiGpsTiba(gps));
   } catch (err) {
     const errorNumber = (err as { number?: number; originalError?: { info?: { number?: number } } }).number ?? (err as { originalError?: { info?: { number?: number } } }).originalError?.info?.number;
     if (errorNumber !== SQL_UNIQUE_VIOLATION) throw err;
@@ -3132,6 +3161,110 @@ export async function recordStopArrival(jadwalDetailId: number): Promise<number>
     const winnerRow = winner.recordset[0] as { StopDeliveryID: number } | undefined;
     if (!winnerRow) throw err;
     return winnerRow.StopDeliveryID;
+  }
+}
+
+export interface DropDiLokasiIniInput {
+  jadwalDetailId: number;
+  lat: number;
+  lng: number;
+  akurasiM: number;
+  akunId: string;
+}
+
+// "Drop di lokasi ini" (spec akurasi titik mitra, "Driver — drop di luar
+// radius"): driver di luar 100 m dari titik stop (atau stop tanpa titik)
+// mengonfirmasi posisinya sebagai titik mitra yang benar. SATU transaksi:
+// kunci stop → cek belum tiba → cek jarak ke titik stop (hasil resolusi
+// STOP_LOKASI_COLUMNS, yang dilihat driver) → ubahTitikMitra (sumber
+// DRIVER_DROP, lokasi yang dipakai stop; NULL = utama) → snapshot
+// KirimLatitude/KirimLongitude → INSERT StopDelivery (Tiba* = posisi drop).
+// Idempoten: stop yang sudah punya StopDelivery langsung mengembalikan ID-nya
+// TANPA memindah titik lagi (permintaan ulang setelah koneksi putus).
+// HOLDLOCK pada cek StopDelivery menahan geser Tiba biasa yang bersamaan
+// sampai commit (INSERT-nya lalu kena unique violation → ambil baris kita).
+export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<number> {
+  const gps = normalisasiGpsTiba({ lat: input.lat, lng: input.lng, akurasiM: input.akurasiM });
+  if (!gps) throw new AppError("Posisi GPS tidak valid.");
+  if (!gpsCukupAkurat(gps.akurasiM)) {
+    throw new AppError(`Akurasi GPS belum cukup (maks ±${AKURASI_MAKS_M} m). Tunggu sinyal GPS lebih akurat.`);
+  }
+
+  const pool = await getPool();
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const stopRes = await tx
+      .request()
+      .input("id", sql.Int, input.jadwalDetailId).query(`
+        SELECT x.BusinessPartnerID, x.LokasiPengirimanID, x.StopLatitude, x.StopLongitude, x.StopIsCadangan
+        FROM (
+          SELECT jd.JadwalDetailID, jd.LokasiPengirimanID, so.BusinessPartnerID, ${STOP_LOKASI_COLUMNS("jd")}
+          FROM DashboardPengirimanJadwalDetail jd WITH (UPDLOCK)
+          JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID
+          JOIN BusinessPartner bp ON bp.BusinessPartnerID = so.BusinessPartnerID
+          ${STOP_LOKASI_JOIN("jd", "so")}
+          WHERE jd.JadwalDetailID = @id AND jd.IsDeleted = 0
+        ) x
+      `);
+    const stop = stopRes.recordset[0] as
+      | {
+          BusinessPartnerID: string;
+          LokasiPengirimanID: number | null;
+          StopLatitude: number | null;
+          StopLongitude: number | null;
+          StopIsCadangan: boolean;
+        }
+      | undefined;
+    if (!stop) throw new AppError("Stop tidak ditemukan.");
+    if (stop.StopIsCadangan) throw new AppError("Muatan cadangan tidak punya titik antar.");
+
+    const sudah = await tx
+      .request()
+      .input("id", sql.Int, input.jadwalDetailId)
+      .query(`SELECT StopDeliveryID FROM DashboardPengirimanStopDelivery WITH (UPDLOCK, HOLDLOCK) WHERE JadwalDetailID = @id`);
+    const sudahRow = sudah.recordset[0] as { StopDeliveryID: number } | undefined;
+    if (sudahRow) {
+      await tx.commit();
+      return sudahRow.StopDeliveryID;
+    }
+
+    const titik =
+      stop.StopLatitude != null && stop.StopLongitude != null
+        ? { lat: Number(stop.StopLatitude), lng: Number(stop.StopLongitude) }
+        : null;
+    const jarakM = titik ? jarakMeter(titik, gps) : null;
+    if (!perluSlideDrop(jarakM)) {
+      throw new AppError(`Anda sudah dalam radius ${RADIUS_TIBA_M} m dari titik mitra. Gunakan geser Tiba.`);
+    }
+
+    await ubahTitikMitra(
+      {
+        businessPartnerId: stop.BusinessPartnerID,
+        lokasiPengirimanId: stop.LokasiPengirimanID,
+        lat: gps.lat,
+        lng: gps.lng,
+        sumber: "DRIVER_DROP",
+        akunId: input.akunId,
+        akurasiM: gps.akurasiM,
+        jadwalDetailId: input.jadwalDetailId,
+      },
+      tx
+    );
+
+    await tx
+      .request()
+      .input("id", sql.Int, input.jadwalDetailId)
+      .input("lat", sql.Decimal(10, 7), gps.lat)
+      .input("lng", sql.Decimal(10, 7), gps.lng)
+      .query(`UPDATE DashboardPengirimanJadwalDetail SET KirimLatitude = @lat, KirimLongitude = @lng WHERE JadwalDetailID = @id`);
+
+    const stopDeliveryId = await insertStopArrival(tx, input.jadwalDetailId, gps);
+    await tx.commit();
+    return stopDeliveryId;
+  } catch (err) {
+    await tx.rollback().catch(() => {});
+    throw err;
   }
 }
 

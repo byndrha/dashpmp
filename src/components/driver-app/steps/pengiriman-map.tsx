@@ -39,7 +39,8 @@ export function PengirimanMap({
   stops: { lat: number; lng: number; label: number }[];
   route: MultiPointRoute | null;
   position: { lat: number; lng: number } | null;
-  onPositionChange: (pos: { lat: number; lng: number }) => void;
+  // akurasiM = pos.coords.accuracy (meter) — dipakai gerbang "Drop di lokasi ini".
+  onPositionChange: (pos: { lat: number; lng: number; akurasiM: number | null }) => void;
   // Current height (px) of PengirimanStep's bottom sheet — the locate/style
   // controls sit just above its top edge and must move with it live during
   // a drag, not just after it settles.
@@ -65,8 +66,8 @@ export function PengirimanMap({
     setLocating(true);
     try {
       const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 });
-      const { latitude, longitude } = pos.coords;
-      onPositionChange({ lat: latitude, lng: longitude });
+      const { latitude, longitude, accuracy } = pos.coords;
+      onPositionChange({ lat: latitude, lng: longitude, akurasiM: Number.isFinite(accuracy) ? accuracy : null });
       setRecenter((prev) => ({ lat: latitude, lng: longitude, key: (prev?.key ?? 0) + 1 }));
     } catch {
       setLocateError("Gagal mengambil lokasi GPS.");
