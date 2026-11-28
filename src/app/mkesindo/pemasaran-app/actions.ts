@@ -32,6 +32,8 @@ import {
 import { aksesIdentitasMitra } from "@/lib/permissions";
 import { currentEskristalKode } from "@/lib/tenant-request";
 import { pinTerdekat } from "@/lib/pin-mitra";
+import { AKURASI_MAKS_M, gpsCukupAkurat } from "@/lib/titik-mitra";
+import { ubahTitikMitra } from "@/lib/queries/mitra-titik-log";
 import { getTopMitraPiutang, type TopMitraPiutangRow } from "@/lib/queries/top-mitra-piutang";
 import { setMitraNote } from "@/lib/queries/collection-priority";
 import type { SalesDayComparisonResult } from "@/lib/queries/sales-overview";
@@ -266,15 +268,92 @@ export async function tambahKompetitorAction(bisnis: BisnisKompetitor, nama: str
   });
 }
 
+// Validasi ulang posisi GPS dari client (jangan percaya client): koordinat
+// finit & dalam rentang, bukan 0,0 (GPS belum dapat fix), akurasi ≤ 50 m.
+function validasiPosisiGps(latitude: number, longitude: number, akurasiM: number): void {
+  if (
+    typeof latitude !== "number" ||
+    typeof longitude !== "number" ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    Math.abs(latitude) > 90 ||
+    Math.abs(longitude) > 180 ||
+    (latitude === 0 && longitude === 0)
+  ) {
+    throw new AppError("Posisi GPS tidak valid. Coba ambil ulang posisi Anda.");
+  }
+  if (!gpsCukupAkurat(akurasiM)) {
+    throw new AppError(`Akurasi GPS kurang baik (harus ±${AKURASI_MAKS_M} m atau lebih baik). Coba lagi di tempat terbuka.`);
+  }
+}
+
+// Kepemilikan mitra — sama dengan confirmKunjunganAction (roster marketing
+// yang login, "hari ini" WIB dari server).
+async function pastikanMitraMilikMarketing(userId: string, businessPartnerId: string): Promise<void> {
+  const roster = await getVisitLogStatusForMarketing(userId, getBusinessDateISO());
+  if (!roster.some((r) => r.BusinessPartnerID === businessPartnerId)) {
+    throw new AppError("Anda tidak memiliki akses ke mitra ini.");
+  }
+}
+
+// Pasang titik mitra yang belum punya titik — posisi dari GPS marketing
+// (tombol "Pakai posisi saya"), bukan geser pin manual.
 export async function setMitraLocationAction(input: {
   businessPartnerId: string;
   latitude: number;
   longitude: number;
   alamat: string | null;
+  akurasiM: number;
 }): Promise<ActionResult<void>> {
   return runAction(async () => {
     const session = await requireMarketing();
-    await setMitraLocation({ ...input, userId: session.user.id, sumber: "MARKETING_PIN" });
+    validasiPosisiGps(input.latitude, input.longitude, input.akurasiM);
+    await pastikanMitraMilikMarketing(session.user.id, input.businessPartnerId);
+    await setMitraLocation({
+      businessPartnerId: input.businessPartnerId,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      alamat: input.alamat,
+      akurasiM: input.akurasiM,
+      userId: session.user.id,
+      sumber: "MARKETING_PIN",
+    });
+    revalidatePath(`/mkesindo/pemasaran-app/mitra/${input.businessPartnerId}`);
+  });
+}
+
+// Kunjungan di luar radius: marketing mengonfirmasi posisinya sekarang adalah
+// lokasi mitra yang benar → pin TERDEKAT (pin yang dipakai validasi jarak
+// kunjungan) dipindah ke posisi ini, tercatat di log titik (sumber KUNJUNGAN).
+// Sesudahnya confirmKunjunganAction lolos karena jarak ke titik baru ≈ 0.
+export async function perbaruiTitikKunjunganAction(input: {
+  businessPartnerId: string;
+  latitude: number;
+  longitude: number;
+  akurasiM: number;
+}): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    validasiPosisiGps(input.latitude, input.longitude, input.akurasiM);
+    await pastikanMitraMilikMarketing(session.user.id, input.businessPartnerId);
+    const terdekat = pinTerdekat(await getSemuaPinMitra(input.businessPartnerId), {
+      lat: input.latitude,
+      lng: input.longitude,
+    });
+    if (!terdekat) {
+      throw new AppError("Lokasi mitra belum tersimpan. Silakan pasang titik mitra terlebih dahulu.");
+    }
+    await ubahTitikMitra({
+      businessPartnerId: input.businessPartnerId,
+      lokasiPengirimanId: terdekat.pin.lokasiPengirimanId ?? null,
+      lat: input.latitude,
+      lng: input.longitude,
+      sumber: "KUNJUNGAN",
+      akunId: session.user.id,
+      akurasiM: input.akurasiM,
+    });
+    revalidatePath(`/mkesindo/pemasaran-app/mitra/${input.businessPartnerId}`);
+    revalidatePath("/mkesindo/mitra");
   });
 }
 

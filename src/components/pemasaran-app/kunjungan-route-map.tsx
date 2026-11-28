@@ -49,7 +49,8 @@ export function KunjunganRouteMap({
   mitraLat: number;
   mitraLng: number;
   marketingPosition: [number, number] | null;
-  onLocate: (lat: number, lng: number) => void;
+  // akurasiM = pos.coords.accuracy (meter) — dipakai untuk pembetulan titik mitra.
+  onLocate: (lat: number, lng: number, akurasiM: number) => void;
   onGenerateRute: () => void;
   routeInfo: RouteInfo | null;
   routeLoading: boolean;
@@ -64,11 +65,11 @@ export function KunjunganRouteMap({
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        onLocate(pos.coords.latitude, pos.coords.longitude);
+        onLocate(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
         setLocating(false);
       },
       () => setLocating(false),
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   }
 

@@ -44,6 +44,8 @@ test("gpsCukupAkurat", () => {
   assert.equal(gpsCukupAkurat(undefined), false);
   assert.equal(gpsCukupAkurat(NaN), false);
   assert.equal(gpsCukupAkurat(Infinity), false);
+  assert.equal(gpsCukupAkurat(0), true);
+  assert.equal(gpsCukupAkurat(-1), false);
 });
 
 test("perluSlideDrop", () => {

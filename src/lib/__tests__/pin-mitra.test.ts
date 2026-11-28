@@ -33,3 +33,10 @@ test("pinTerdekat: memilih lokasi tambahan bila posisi di dekatnya (jarak ke uta
 test("pinTerdekat: tanpa pin → null", () => {
   assert.equal(pinTerdekat([], { lat: 0, lng: 0 }), null);
 });
+test("daftarPinMitra: lokasiPengirimanId diteruskan hanya untuk pin tambahan", () => {
+  const pins = daftarPinMitra(utama, [{ label: "Gudang Pasar", latitude: -7.95, longitude: 112.7, lokasiPengirimanId: 12 }]);
+  assert.deepEqual(pins, [
+    { lat: -7.97, lng: 112.63, label: "Utama" },
+    { lat: -7.95, lng: 112.7, label: "Gudang Pasar", lokasiPengirimanId: 12 },
+  ]);
+});

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { Plus, X, Camera, RefreshCw, SwitchCamera, MapPin, Loader2, Search } from "lucide-react";
+import { Plus, X, Camera, RefreshCw, SwitchCamera, MapPin, Loader2, Search, LocateFixed } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,6 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { daftarPinMitra, pinTerdekat } from "@/lib/pin-mitra";
+import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat } from "@/lib/titik-mitra";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import type { RouteInfo } from "@/components/pemasaran-app/kunjungan-route-map";
 import { useWatermarkCameraCapture } from "@/hooks/use-watermark-camera-capture";
 
@@ -32,17 +34,17 @@ import {
   getKunjunganMitraOptionsAction,
   setMitraLocationAction,
   confirmKunjunganAction,
+  perbaruiTitikKunjunganAction,
 } from "@/app/mkesindo/pemasaran-app/actions";
 import type { MitraRow } from "@/lib/queries/mitra";
 import { notifyKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
 
-const RADIUS_METERS = 100;
+const RADIUS_METERS = RADIUS_TIBA_M;
 
-// Fallback dipakai HANYA kalau geolocation gagal/ditolak saat masuk mode
-// pin-drop (lihat effect di bawah) — bukan lagi nilai yang selalu dipakai
-// (final review Finding 4).
-const FALLBACK_LAT = -7.8663;
-const FALLBACK_LNG = 111.4664;
+type PosisiGps = { lat: number; lng: number; akurasiM: number };
+
+// Peta pratinjau titik GPS bersifat readOnly — onChange tidak pernah dipanggil.
+function abaikanPerubahanPeta() {}
 
 // Satu slot foto — kamera + preview + tombol ambil ulang, dipakai untuk
 // kedua slot (tampak depan & penagihan). `facingMode` sekarang hanya nilai
@@ -290,10 +292,14 @@ export function TambahKunjunganSheet() {
   const [open, setOpen] = useState(false);
   const [mitraOptions, setMitraOptions] = useState<MitraRow[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [pinDraft, setPinDraft] = useState<{ lat: number; lng: number } | null>(null);
+  // Pin utama yang BERHASIL disimpan/diperbarui sesi ini (pasang titik via
+  // GPS, atau pembetulan titik saat kunjungan) — belum refresh mitraOptions.
   const [savedPin, setSavedPin] = useState<{ lat: number; lng: number } | null>(null);
+  // Lokasi pengiriman tambahan yang titiknya dibetulkan sesi ini, per ID.
+  const [koreksiTambahan, setKoreksiTambahan] = useState<Record<number, { lat: number; lng: number }>>({});
   const [savingPin, setSavingPin] = useState(false);
   const [marketingPosition, setMarketingPosition] = useState<[number, number] | null>(null);
+  const [marketingAkurasiM, setMarketingAkurasiM] = useState<number | null>(null);
   const [routeInfo, setRouteInfo] = useState<RouteInfo | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -301,28 +307,39 @@ export function TambahKunjunganSheet() {
   const [fotoPenagihan, setFotoPenagihan] = useState<File | null>(null);
   const [hasilKunjungan, setHasilKunjungan] = useState("");
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [koreksiOpen, setKoreksiOpen] = useState(false);
+  const [savingKoreksi, setSavingKoreksi] = useState(false);
   const [pending, startTransition] = useTransition();
-  // Posisi awal peta pin-drop — GPS marketing saat itu (spec Bagian 3 poin
-  // 3), diisi lewat navigator.geolocation SEKALI (single-shot, bukan
-  // watchPosition — Global Constraint GPS di feature ini) waktu masuk mode
-  // pin-drop; FALLBACK_LAT/LNG cuma dipakai kalau geolocation gagal/ditolak
-  // (final review Finding 4).
-  const [pinInitialPos, setPinInitialPos] = useState<{ lat: number; lng: number }>({ lat: FALLBACK_LAT, lng: FALLBACK_LNG });
+  // Pasang titik mitra yang belum punya titik: posisi GPS marketing saat ini
+  // (single-shot getCurrentPosition, bukan watchPosition), peta hanya
+  // pratinjau — tidak ada geser pin manual (fitur Akurasi Titik Mitra).
+  const [gpsPin, setGpsPin] = useState<PosisiGps | null>(null);
+  const [gpsPinError, setGpsPinError] = useState<string | null>(null);
+  const [mencariGpsPin, setMencariGpsPin] = useState(false);
   const pinGeoRequestedRef = useRef(false);
 
-  function resetState() {
-    setSelectedId(null);
-    setPinDraft(null);
+  // Kosongkan semua state yang terikat pada mitra terpilih.
+  function resetStateMitra() {
     setSavedPin(null);
+    setKoreksiTambahan({});
     setMarketingPosition(null);
+    setMarketingAkurasiM(null);
     setRouteInfo(null);
     setRouteError(null);
     setFotoDepan(null);
     setFotoPenagihan(null);
     setHasilKunjungan("");
     setConfirmError(null);
-    setPinInitialPos({ lat: FALLBACK_LAT, lng: FALLBACK_LNG });
+    setKoreksiOpen(false);
+    setGpsPin(null);
+    setGpsPinError(null);
+    setMencariGpsPin(false);
     pinGeoRequestedRef.current = false;
+  }
+
+  function resetState() {
+    setSelectedId(null);
+    resetStateMitra();
   }
 
   function handleOpenChange(next: boolean) {
@@ -336,12 +353,11 @@ export function TambahKunjunganSheet() {
   }
 
   const selectedMitra = mitraOptions?.find((m) => m.BusinessPartnerID === selectedId) ?? null;
-  // Semua pin mitra: pin utama (BusinessPartner/DashboardMitraLocation, atau
-  // pin yang BERHASIL disimpan sesi ini — savedPin, belum refresh
-  // mitraOptions) + lokasi pengiriman tambahan aktif yang ber-pin. pinDraft
-  // TIDAK ikut — itu cuma posisi pin yang sedang digeser di peta pin-drop.
-  // Check-in diterima di pin TERDEKAT (spec §9.4); server menghitung ulang
-  // dengan aturan yang sama (confirmKunjunganAction).
+  // Semua pin mitra: pin utama (DashboardMitraLocation, atau savedPin bila
+  // diperbarui sesi ini) + lokasi pengiriman tambahan aktif yang ber-pin
+  // (dengan koreksiTambahan sesi ini). Check-in diterima di pin TERDEKAT
+  // (spec §9.4); server menghitung ulang dengan aturan yang sama
+  // (confirmKunjunganAction / perbaruiTitikKunjunganAction).
   const pins = useMemo(() => {
     if (!selectedMitra) return [];
     const utama = savedPin
@@ -349,10 +365,18 @@ export function TambahKunjunganSheet() {
       : { latitude: selectedMitra.Latitude, longitude: selectedMitra.Longitude };
     return daftarPinMitra(
       utama,
-      selectedMitra.LokasiTambahan.map((l) => ({ label: l.Label, latitude: l.latitude, longitude: l.longitude }))
+      selectedMitra.LokasiTambahan.map((l) => {
+        const koreksi = koreksiTambahan[l.LokasiPengirimanID];
+        return {
+          label: l.Label,
+          latitude: koreksi ? koreksi.lat : l.latitude,
+          longitude: koreksi ? koreksi.lng : l.longitude,
+          lokasiPengirimanId: l.LokasiPengirimanID,
+        };
+      })
     );
-  }, [selectedMitra, savedPin]);
-  // Pin-drop hanya bila mitra belum punya pin sama sekali (utama maupun tambahan).
+  }, [selectedMitra, savedPin, koreksiTambahan]);
+  // Pasang titik hanya bila mitra belum punya pin sama sekali (utama maupun tambahan).
   const needsPin = selectedMitra != null && pins.length === 0;
   const terdekat = marketingPosition ? pinTerdekat(pins, { lat: marketingPosition[0], lng: marketingPosition[1] }) : null;
   // Pin yang ditampilkan di peta rute: yang terdekat bila posisi marketing
@@ -363,66 +387,65 @@ export function TambahKunjunganSheet() {
 
   const distanceMeters = terdekat?.jarakMeter ?? null;
   const withinRadius = distanceMeters != null && distanceMeters <= RADIUS_METERS;
+  const gpsPinAkurat = gpsPin != null && gpsCukupAkurat(gpsPin.akurasiM);
+  const marketingGpsAkurat = gpsCukupAkurat(marketingAkurasiM);
+  const gpsTidakDidukung = typeof navigator !== "undefined" && !("geolocation" in navigator);
 
   function handleSelectMitra(id: string) {
     setSelectedId(id);
-    setPinDraft(null);
-    setSavedPin(null);
-    setMarketingPosition(null);
-    setRouteInfo(null);
-    setRouteError(null);
-    setFotoDepan(null);
-    setFotoPenagihan(null);
-    setHasilKunjungan("");
-    setConfirmError(null);
-    setPinInitialPos({ lat: FALLBACK_LAT, lng: FALLBACK_LNG });
-    pinGeoRequestedRef.current = false;
+    resetStateMitra();
   }
 
   // Tombol "Ganti" di kotak panel Mitra-Selector -- sama seperti
   // handleSelectMitra tapi mengosongkan pilihan (kembali ke input cari).
   function handleChangeMitra() {
     setSelectedId(null);
-    setPinDraft(null);
-    setSavedPin(null);
-    setMarketingPosition(null);
-    setRouteInfo(null);
-    setRouteError(null);
-    setFotoDepan(null);
-    setFotoPenagihan(null);
-    setHasilKunjungan("");
-    setConfirmError(null);
-    setPinInitialPos({ lat: FALLBACK_LAT, lng: FALLBACK_LNG });
-    pinGeoRequestedRef.current = false;
+    resetStateMitra();
   }
 
-  // Sekali per mitra terpilih yang butuh pin-drop: minta GPS marketing saat
-  // ini untuk jadi posisi awal peta (bukan koordinat statis) — lihat
-  // pinInitialPos di atas. Guard pinGeoRequestedRef mencegah permintaan
-  // berulang tiap re-render selama pinDraft masih null.
-  useEffect(() => {
-    if (!needsPin || pinDraft || pinGeoRequestedRef.current) return;
-    pinGeoRequestedRef.current = true;
-    if (typeof navigator === "undefined" || !("geolocation" in navigator)) return;
+  function mintaPosisiPin() {
     navigator.geolocation.getCurrentPosition(
-      (pos) => setPinInitialPos({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => {
-        // Gagal/ditolak — tetap pakai FALLBACK_LAT/LNG yang sudah jadi
-        // default state, tidak perlu diapa-apakan lagi di sini.
+      (pos) => {
+        setGpsPin({ lat: pos.coords.latitude, lng: pos.coords.longitude, akurasiM: pos.coords.accuracy });
+        setGpsPinError(null);
+        setMencariGpsPin(false);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      () => {
+        setGpsPinError("Gagal mengambil posisi GPS. Pastikan izin lokasi aktif, lalu coba lagi.");
+        setMencariGpsPin(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
-  }, [needsPin, pinDraft]);
+  }
 
-  function handlePinConfirm() {
-    if (!pinDraft || !selectedMitra) return;
+  // Sekali per mitra terpilih yang butuh titik: minta GPS marketing saat ini
+  // supaya akurasinya sudah tampil sebelum tombol "Pakai posisi saya" ditekan.
+  // setState hanya di callback geolocation (asinkron).
+  useEffect(() => {
+    if (!needsPin || pinGeoRequestedRef.current) return;
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) return;
+    pinGeoRequestedRef.current = true;
+    mintaPosisiPin();
+  }, [needsPin]);
+
+  function handleAmbilUlangGpsPin() {
+    if (gpsTidakDidukung) return;
+    setMencariGpsPin(true);
+    setGpsPinError(null);
+    mintaPosisiPin();
+  }
+
+  function handlePakaiPosisiSaya() {
+    if (!gpsPin || !selectedMitra || !gpsCukupAkurat(gpsPin.akurasiM)) return;
+    const posisi = gpsPin;
     setSavingPin(true);
     startTransition(async () => {
       const result = await setMitraLocationAction({
         businessPartnerId: selectedMitra.BusinessPartnerID,
-        latitude: pinDraft.lat,
-        longitude: pinDraft.lng,
+        latitude: posisi.lat,
+        longitude: posisi.lng,
         alamat: selectedMitra.Alamat,
+        akurasiM: posisi.akurasiM,
       });
       setSavingPin(false);
       if (!result.success) {
@@ -432,13 +455,54 @@ export function TambahKunjunganSheet() {
       // savedPin diset SETELAH sukses tersimpan di server — ini yang bikin
       // needsPin jadi false dan mitraLat/Lng ikut pin ini, tanpa perlu
       // refetch getKunjunganMitraOptionsAction.
-      setSavedPin(pinDraft);
-      toast.success("Lokasi mitra tersimpan.");
+      setSavedPin({ lat: posisi.lat, lng: posisi.lng });
+      toast.success("Titik mitra tersimpan.");
     });
   }
 
-  function handleLocateMarketing(lat: number, lng: number) {
+  // Kunjungan di luar radius → marketing mengonfirmasi posisinya sekarang
+  // lokasi mitra yang benar; pin TERDEKAT dipindah ke posisi ini (server
+  // memvalidasi ulang kepemilikan, akurasi & memilih pin terdekat sendiri).
+  function handlePerbaruiTitik() {
+    if (!selectedMitra || !marketingPosition || !terdekat || marketingAkurasiM == null) return;
+    if (!gpsCukupAkurat(marketingAkurasiM)) return;
+    const [lat, lng] = marketingPosition;
+    const akurasiM = marketingAkurasiM;
+    const pinLama = terdekat.pin;
+    setSavingKoreksi(true);
+    startTransition(async () => {
+      const result = await perbaruiTitikKunjunganAction({
+        businessPartnerId: selectedMitra.BusinessPartnerID,
+        latitude: lat,
+        longitude: lng,
+        akurasiM,
+      });
+      setSavingKoreksi(false);
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      if (pinLama.lokasiPengirimanId == null) {
+        setSavedPin({ lat, lng });
+      } else {
+        const id = pinLama.lokasiPengirimanId;
+        setKoreksiTambahan((prev) => ({ ...prev, [id]: { lat, lng } }));
+      }
+      setRouteInfo(null);
+      setRouteError(null);
+      setKoreksiOpen(false);
+      toast.success("Titik mitra diperbarui. Silakan lanjutkan kunjungan.");
+    });
+  }
+
+  function handleKoreksiOpenChange(next: boolean) {
+    if (savingKoreksi) return;
+    setKoreksiOpen(next);
+  }
+
+  function handleLocateMarketing(lat: number, lng: number, akurasiM: number) {
     setMarketingPosition([lat, lng]);
+    setMarketingAkurasiM(akurasiM);
     setRouteInfo(null);
     setRouteError(null);
   }
@@ -544,32 +608,63 @@ export function TambahKunjunganSheet() {
                 onChangeMitra={handleChangeMitra}
               />
 
-              {needsPin && !pinDraft && (
+              {needsPin && (
                 <div className="flex flex-col gap-2">
                   <p className="flex items-center gap-1.5 text-xs text-warning">
-                    <MapPin className="size-3.5" /> Mitra ini belum punya lokasi tersimpan. Tandai lokasi di peta:
+                    <MapPin className="size-3.5 shrink-0" /> Mitra ini belum punya titik tersimpan. Berdiri di lokasi mitra, lalu pakai posisi GPS Anda.
                   </p>
-                  <MitraLocationMap
-                    latitude={pinInitialPos.lat}
-                    longitude={pinInitialPos.lng}
-                    onChange={(lat, lng) => setPinDraft({ lat, lng })}
-                    recenterKey={0}
-                  />
-                  <p className="text-[11px] text-muted-foreground">Geser pin ke lokasi mitra yang benar, lalu peta akan lanjut otomatis.</p>
-                </div>
-              )}
-
-              {needsPin && pinDraft && (
-                <div className="flex flex-col gap-2">
-                  <MitraLocationMap
-                    latitude={pinDraft.lat}
-                    longitude={pinDraft.lng}
-                    onChange={(lat, lng) => setPinDraft({ lat, lng })}
-                    recenterKey={0}
-                  />
-                  <Button type="button" onClick={handlePinConfirm} disabled={savingPin || pending}>
-                    {savingPin ? "Menyimpan..." : "Konfirmasi Lokasi Mitra"}
-                  </Button>
+                  {gpsPin ? (
+                    // key per posisi: peta dipasang ulang supaya terpusat di posisi GPS terbaru.
+                    <MitraLocationMap
+                      key={`${gpsPin.lat},${gpsPin.lng}`}
+                      latitude={gpsPin.lat}
+                      longitude={gpsPin.lng}
+                      onChange={abaikanPerubahanPeta}
+                      recenterKey={0}
+                      readOnly
+                    />
+                  ) : (
+                    <div className="flex h-[260px] w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                      {gpsTidakDidukung ? (
+                        "Perangkat ini tidak mendukung GPS."
+                      ) : gpsPinError ? (
+                        <span className="text-destructive">{gpsPinError}</span>
+                      ) : (
+                        <>
+                          <Loader2 className="size-4 animate-spin" /> Mencari posisi GPS...
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {gpsPin && (
+                    <p className={cn("text-xs", gpsPinAkurat ? "text-muted-foreground" : "text-destructive")}>
+                      Akurasi GPS ±{Math.round(gpsPin.akurasiM)} m
+                      {gpsPinAkurat
+                        ? ""
+                        : ` — terlalu lebar (maks ±${AKURASI_MAKS_M} m). Pindah ke tempat terbuka lalu ambil ulang GPS.`}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleAmbilUlangGpsPin}
+                      disabled={gpsTidakDidukung || mencariGpsPin || savingPin}
+                      className="gap-1.5"
+                    >
+                      <RefreshCw className={cn("size-3.5", mencariGpsPin && "animate-spin")} /> Ambil ulang GPS
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={handlePakaiPosisiSaya}
+                      disabled={!gpsPinAkurat || mencariGpsPin || savingPin || pending}
+                      className="gap-1.5"
+                    >
+                      {savingPin ? <Loader2 className="size-3.5 animate-spin" /> : <LocateFixed className="size-3.5" />}
+                      {savingPin ? "Menyimpan..." : "Pakai posisi saya"}
+                    </Button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">Peta hanya pratinjau — titik diambil dari GPS, tidak bisa digeser manual.</p>
                 </div>
               )}
 
@@ -589,8 +684,32 @@ export function TambahKunjunganSheet() {
                   {marketingPosition && distanceMeters != null && (
                     <p className={cn("text-center text-sm font-medium", withinRadius ? "text-primary" : "text-destructive")}>
                       Jarak ke mitra{pins.length > 1 && terdekat ? ` (${terdekat.pin.label})` : ""}: {Math.round(distanceMeters)}m{" "}
-                      {withinRadius ? "— dalam radius, silakan lanjutkan" : `— harus dalam ${RADIUS_METERS}m untuk melanjutkan`}
+                      {withinRadius ? "— dalam radius, silakan lanjutkan" : `— di luar radius ${RADIUS_METERS}m`}
                     </p>
+                  )}
+
+                  {marketingPosition && distanceMeters != null && !withinRadius && (
+                    <div className="flex flex-col gap-2 rounded-md border border-warning/40 bg-warning/10 p-3">
+                      <p className="text-xs">
+                        Kunjungan hanya bisa dikonfirmasi dalam radius {RADIUS_METERS}m. Bila Anda sekarang berada di lokasi mitra yang
+                        benar, titik mitra di sistem mungkin salah — perbarui titiknya ke posisi Anda.
+                      </p>
+                      {marketingAkurasiM != null && (
+                        <p className={cn("text-[11px]", marketingGpsAkurat ? "text-muted-foreground" : "text-destructive")}>
+                          Akurasi GPS ±{Math.round(marketingAkurasiM)} m
+                          {marketingGpsAkurat ? "" : ` — terlalu lebar (maks ±${AKURASI_MAKS_M} m), tekan tombol lokasi di peta untuk ambil ulang.`}
+                        </p>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setKoreksiOpen(true)}
+                        disabled={pending || !marketingGpsAkurat}
+                        className="gap-1.5"
+                      >
+                        <MapPin className="size-3.5" /> Perbarui titik ke posisi saya
+                      </Button>
+                    </div>
                   )}
 
                   {withinRadius && (
@@ -635,6 +754,30 @@ export function TambahKunjunganSheet() {
           )}
         </div>
       )}
+
+      <Dialog open={koreksiOpen} onOpenChange={handleKoreksiOpenChange}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Perbarui titik mitra?</DialogTitle>
+            <DialogDescription>
+              {`Titik mitra di sistem berjarak ${Math.round(distanceMeters ?? 0)} m dari posisi Anda. Apakah posisi Anda sekarang lokasi mitra yang benar?`}
+            </DialogDescription>
+          </DialogHeader>
+          {!marketingGpsAkurat && (
+            <p className="text-xs text-destructive">
+              Akurasi GPS Anda terlalu lebar (maks ±{AKURASI_MAKS_M} m). Ambil ulang posisi lewat tombol lokasi di peta.
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" className="w-full" disabled={savingKoreksi} onClick={() => handleKoreksiOpenChange(false)}>
+              Batal
+            </Button>
+            <Button className="w-full" disabled={savingKoreksi || pending || !marketingGpsAkurat} onClick={handlePerbaruiTitik}>
+              {savingKoreksi ? "Menyimpan..." : "Ya, perbarui titik mitra"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

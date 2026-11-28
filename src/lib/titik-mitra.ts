@@ -50,9 +50,9 @@ export function jarakMeter(a: Koordinat, b: Koordinat): number {
   return 2 * JARI_JARI_BUMI_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** True hanya bila akurasi berupa angka finit dan ≤ AKURASI_MAKS_M. */
+/** True hanya bila akurasi berupa angka finit, ≥ 0, dan ≤ AKURASI_MAKS_M. */
 export function gpsCukupAkurat(akurasiM: number | null | undefined): boolean {
-  return typeof akurasiM === "number" && Number.isFinite(akurasiM) && akurasiM <= AKURASI_MAKS_M;
+  return typeof akurasiM === "number" && Number.isFinite(akurasiM) && akurasiM >= 0 && akurasiM <= AKURASI_MAKS_M;
 }
 
 /** Driver wajib slide konfirmasi drop bila mitra belum punya titik atau posisi di luar radius tiba. */

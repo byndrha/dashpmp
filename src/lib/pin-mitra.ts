@@ -9,6 +9,8 @@ export interface PinMitra {
   lat: number;
   lng: number;
   label: string; // "Utama" / label lokasi / "Lokasi N"
+  /** ID DashboardMitraLokasiPengiriman bila pin lokasi tambahan; tidak ada untuk pin utama. */
+  lokasiPengirimanId?: number;
 }
 
 type Koordinat = { latitude: number | null; longitude: number | null };
@@ -23,13 +25,18 @@ const adaKoordinat = (k: Koordinat | null | undefined): k is { latitude: number;
  */
 export function daftarPinMitra(
   utama: Koordinat | null,
-  tambahan: Array<Koordinat & { label: string | null }>
+  tambahan: Array<Koordinat & { label: string | null; lokasiPengirimanId?: number | null }>
 ): PinMitra[] {
   const hasil: PinMitra[] = [];
   if (adaKoordinat(utama)) hasil.push({ lat: Number(utama.latitude), lng: Number(utama.longitude), label: "Utama" });
   tambahan.forEach((l, i) => {
     if (!adaKoordinat(l)) return;
-    hasil.push({ lat: Number(l.latitude), lng: Number(l.longitude), label: l.label?.trim() || `Lokasi ${i + 2}` });
+    hasil.push({
+      lat: Number(l.latitude),
+      lng: Number(l.longitude),
+      label: l.label?.trim() || `Lokasi ${i + 2}`,
+      ...(l.lokasiPengirimanId != null ? { lokasiPengirimanId: l.lokasiPengirimanId } : {}),
+    });
   });
   return hasil;
 }

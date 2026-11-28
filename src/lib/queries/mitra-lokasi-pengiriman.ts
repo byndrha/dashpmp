@@ -94,7 +94,12 @@ export async function getSemuaPinMitra(bpId: string): Promise<PinMitra[]> {
   const pinUtama = (utama.recordset[0] as { latitude: number | null; longitude: number | null } | undefined) ?? null;
   return daftarPinMitra(
     pinUtama,
-    (lokasi.lokasi.get(bpId) ?? []).map((l) => ({ label: l.Label, latitude: l.latitude, longitude: l.longitude }))
+    (lokasi.lokasi.get(bpId) ?? []).map((l) => ({
+      label: l.Label,
+      latitude: l.latitude,
+      longitude: l.longitude,
+      lokasiPengirimanId: l.LokasiPengirimanID,
+    }))
   );
 }
 
