@@ -38,7 +38,10 @@ import {
   type MitraOption,
 } from "@/lib/queries/marketing-wilayah";
 import { WILAYAH_MANAGER_ROLE_IDS } from "@/lib/roles";
-import { canAccessAllPT } from "@/lib/require-access";
+import { canAccessAllPT, requireModuleAccess } from "@/lib/require-access";
+import { getRiwayatTitik, type RiwayatTitikRow } from "@/lib/queries/mitra-titik-log";
+import { getStatusTitikMitra } from "@/lib/queries/status-titik-mitra";
+import type { StatusTitik } from "@/lib/titik-mitra";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
 
 // Same role gate as Cakupan Wilayah's own requireWilayahManager
@@ -283,5 +286,25 @@ export async function setMitraPemilikAction(businessPartnerId: string, ownerAkun
     revalidatePath("/mkesindo/mitra");
     revalidatePath("/mkesindo/pemasaran");
     revalidatePath("/mkesindo/transaksi");
+  });
+}
+
+// Status titik utama untuk daftar Mitra (dimuat klien setelah daftar tampil
+// agar halaman tidak menunggu) — satu kueri agregat untuk semua id.
+export async function getStatusTitikMitraAction(bpIds: string[]): Promise<ActionResult<Record<string, StatusTitik>>> {
+  return runAction(async () => {
+    await requireModuleAccess("mitra");
+    if (!Array.isArray(bpIds) || bpIds.length > 5000) throw new AppError("Daftar mitra tidak valid.");
+    const ids = bpIds.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 16);
+    return Object.fromEntries(await getStatusTitikMitra(ids));
+  });
+}
+
+// Riwayat Titik di form Edit Mitra.
+export async function getRiwayatTitikAction(bpId: string): Promise<ActionResult<RiwayatTitikRow[]>> {
+  return runAction(async () => {
+    await requireModuleAccess("mitra");
+    if (!bpId) throw new AppError("Mitra tidak ditemukan.");
+    return getRiwayatTitik(bpId);
   });
 }

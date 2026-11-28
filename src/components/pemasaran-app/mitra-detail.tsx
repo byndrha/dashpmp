@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { MitraRow } from "@/lib/queries/mitra";
-import type { MitraKonteksPemasaran } from "@/app/mkesindo/pemasaran-app/actions";
+import { getRiwayatTitikAction, type MitraKonteksPemasaran } from "@/app/mkesindo/pemasaran-app/actions";
+import { ChipStatusTitik, RiwayatTitikMitra } from "@/components/riwayat-titik-mitra";
+import type { StatusTitik } from "@/lib/titik-mitra";
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -53,7 +55,16 @@ function KartuLokasi({
   );
 }
 
-export function MitraDetail({ mitra, konteks }: { mitra: MitraRow; konteks: MitraKonteksPemasaran | null }) {
+export function MitraDetail({
+  mitra,
+  konteks,
+  statusTitik = null,
+}: {
+  mitra: MitraRow;
+  konteks: MitraKonteksPemasaran | null;
+  // null = status tidak dapat dimuat (mis. mitra di luar roster hari ini).
+  statusTitik?: StatusTitik | null;
+}) {
   const router = useRouter();
   const identitas = konteks?.identitas ?? null;
   const nik = !konteks ? "-" : konteks.akses.lihat ? (identitas?.nik ?? "-") : "Tersembunyi";
@@ -93,9 +104,12 @@ export function MitraDetail({ mitra, konteks }: { mitra: MitraRow; konteks: Mitr
         )}
 
         <section className="flex flex-col">
-          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-            Lokasi Pengiriman ({1 + mitra.LokasiTambahan.length})
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+              Lokasi Pengiriman ({1 + mitra.LokasiTambahan.length})
+            </p>
+            {statusTitik && <ChipStatusTitik status={statusTitik} />}
+          </div>
           <KartuLokasi
             judul={mitra.LokasiTambahan.length > 0 ? "Lokasi 1 (Utama)" : "Utama"}
             wilayah={mitra.Wilayah}
@@ -115,6 +129,7 @@ export function MitraDetail({ mitra, konteks }: { mitra: MitraRow; konteks: Mitr
               adaPin={l.latitude != null && l.longitude != null}
             />
           ))}
+          <RiwayatTitikMitra businessPartnerId={mitra.BusinessPartnerID} muat={getRiwayatTitikAction} className="pt-2" />
         </section>
       </div>
 

@@ -33,7 +33,9 @@ import { aksesIdentitasMitra } from "@/lib/permissions";
 import { currentEskristalKode } from "@/lib/tenant-request";
 import { pinTerdekat } from "@/lib/pin-mitra";
 import { AKURASI_MAKS_M, gpsCukupAkurat } from "@/lib/titik-mitra";
-import { ubahTitikMitra } from "@/lib/queries/mitra-titik-log";
+import { getRiwayatTitik, ubahTitikMitra, type RiwayatTitikRow } from "@/lib/queries/mitra-titik-log";
+import { getStatusTitikMitra } from "@/lib/queries/status-titik-mitra";
+import type { StatusTitik } from "@/lib/titik-mitra";
 import { getTopMitraPiutang, type TopMitraPiutangRow } from "@/lib/queries/top-mitra-piutang";
 import { setMitraNote } from "@/lib/queries/collection-priority";
 import type { SalesDayComparisonResult } from "@/lib/queries/sales-overview";
@@ -354,6 +356,36 @@ export async function perbaruiTitikKunjunganAction(input: {
     });
     revalidatePath(`/mkesindo/pemasaran-app/mitra/${input.businessPartnerId}`);
     revalidatePath("/mkesindo/mitra");
+  });
+}
+
+// Status titik utama seluruh mitra milik marketing yang login (chip di tab
+// Mitra + daftar "Perlu dicek") — satu kueri agregat.
+export async function getStatusTitikMitraSayaAction(): Promise<ActionResult<Record<string, StatusTitik>>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    const milik = ownMitra(await getMitraList(), session.user.name ?? session.user.username);
+    return Object.fromEntries(await getStatusTitikMitra(milik.map((m) => m.BusinessPartnerID)));
+  });
+}
+
+// Status titik satu mitra (halaman detail) — hanya mitra milik marketing ini.
+export async function getStatusTitikMitraAction(businessPartnerId: string): Promise<ActionResult<StatusTitik>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    await pastikanMitraMilikMarketing(session.user.id, businessPartnerId);
+    const status = (await getStatusTitikMitra([businessPartnerId])).get(businessPartnerId);
+    if (!status) throw new AppError("Mitra tidak ditemukan.");
+    return status;
+  });
+}
+
+// Riwayat Titik di detail mitra — hanya mitra milik marketing ini.
+export async function getRiwayatTitikAction(businessPartnerId: string): Promise<ActionResult<RiwayatTitikRow[]>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    await pastikanMitraMilikMarketing(session.user.id, businessPartnerId);
+    return getRiwayatTitik(businessPartnerId);
   });
 }
 

@@ -9,7 +9,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MitraDetailDialog } from "@/components/dashboard/mitra-detail-dialog";
 import { RiwayatPengajuanSheet } from "@/components/pemasaran-app/riwayat-pengajuan-sheet";
-import { getMitraListAction, getPriceLevelOptionsAction, getWilayahDeliveryAction } from "@/app/mkesindo/pemasaran-app/actions";
+import { ChipStatusTitik } from "@/components/riwayat-titik-mitra";
+import {
+  getMitraListAction,
+  getPriceLevelOptionsAction,
+  getStatusTitikMitraSayaAction,
+  getWilayahDeliveryAction,
+} from "@/app/mkesindo/pemasaran-app/actions";
+import { URUTAN_PERLU_DICEK, type StatusTitik } from "@/lib/titik-mitra";
 import { formatRupiah } from "@/lib/format";
 import type { MitraRow, PriceLevelOption } from "@/lib/queries/mitra";
 import type { PemasaranWilayahDeliveryRow } from "@/lib/queries/pemasaran-wilayah-delivery";
@@ -20,7 +27,9 @@ export function MitraTab() {
   const [priceLevels, setPriceLevels] = useState<PriceLevelOption[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [view, setView] = useState<"daftar" | "wilayah">("daftar");
+  const [view, setView] = useState<"daftar" | "perlu" | "wilayah">("daftar");
+  // Status titik dimuat terpisah — gagal/lambat tidak menahan daftar.
+  const [statusTitik, setStatusTitik] = useState<Record<string, StatusTitik>>({});
   const [detailMitraId, setDetailMitraId] = useState<string | null>(null);
   const [riwayatOpen, setRiwayatOpen] = useState(false);
 
@@ -45,6 +54,9 @@ export function MitraTab() {
         if (priceLevelResult.success) setPriceLevels(priceLevelResult.data);
       }
     );
+    getStatusTitikMitraSayaAction().then((r) => {
+      if (!cancelled && r.success) setStatusTitik(r.data);
+    });
     return () => {
       cancelled = true;
     };
@@ -58,6 +70,19 @@ export function MitraTab() {
     if (!q) return mitra;
     return mitra.filter((m) => m.Name.toLowerCase().includes(q));
   }, [mitra, search]);
+
+  // "Perlu dicek": Baru dipindah → Belum ada titik → Belum terverifikasi,
+  // lalu nama. Mitra nonaktif & Stok Cadangan (memang tanpa titik) tidak ikut.
+  const perluDicek = useMemo(() => {
+    if (!mitra) return [];
+    const prioritas = (id: string) => {
+      const s = statusTitik[id];
+      return s ? URUTAN_PERLU_DICEK.indexOf(s) : -1;
+    };
+    return mitra
+      .filter((m) => !m.IsSuspended && !m.IsCadangan && prioritas(m.BusinessPartnerID) >= 0)
+      .sort((a, b) => prioritas(a.BusinessPartnerID) - prioritas(b.BusinessPartnerID) || a.Name.localeCompare(b.Name, "id"));
+  }, [mitra, statusTitik]);
 
   const mitraCountByWilayah = useMemo(() => {
     const map = new Map<string, number>();
@@ -95,6 +120,9 @@ export function MitraTab() {
         <Button size="sm" variant={view === "daftar" ? "default" : "outline"} onClick={() => setView("daftar")}>
           Daftar Mitra
         </Button>
+        <Button size="sm" variant={view === "perlu" ? "default" : "outline"} onClick={() => setView("perlu")}>
+          Perlu dicek{perluDicek.length > 0 ? ` (${perluDicek.length})` : ""}
+        </Button>
         <Button size="sm" variant={view === "wilayah" ? "default" : "outline"} onClick={() => setView("wilayah")}>
           Peta Wilayah
         </Button>
@@ -116,9 +144,12 @@ export function MitraTab() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="truncate text-sm font-medium">{m.Name}</p>
-                    <Badge variant="outline" className="shrink-0 text-[10px]">
-                      {m.PartnerType}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {statusTitik[m.BusinessPartnerID] && <ChipStatusTitik status={statusTitik[m.BusinessPartnerID]} />}
+                      <Badge variant="outline" className="shrink-0 text-[10px]">
+                        {m.PartnerType}
+                      </Badge>
+                    </div>
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {m.Kontak ?? "-"} · {m.Wilayah ?? "-"}
@@ -144,6 +175,36 @@ export function MitraTab() {
               </CardContent>
             </Card>
           ))}
+        </>
+      ) : view === "perlu" ? (
+        <>
+          <p className="text-xs text-muted-foreground">
+            Mitra yang titik lokasinya perlu dicek saat kunjungan: baru dipindah, belum ada titik, atau belum terverifikasi
+            (kunjungan/drop dalam 100 m pada 60 hari terakhir).
+          </p>
+          {perluDicek.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Semua titik mitra sudah terverifikasi.</p>
+          ) : (
+            perluDicek.map((m) => (
+              <Card key={m.BusinessPartnerID}>
+                <CardContent className="p-0">
+                  <Link
+                    href={`/mkesindo/pemasaran-app/mitra/${m.BusinessPartnerID}`}
+                    className="flex items-start justify-between gap-2 p-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{m.Name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {m.Wilayah ?? "-"}
+                        {m.Kecamatan ? ` - ${m.Kecamatan}` : ""}
+                      </p>
+                    </div>
+                    <ChipStatusTitik status={statusTitik[m.BusinessPartnerID]} />
+                  </Link>
+                </CardContent>
+              </Card>
+            ))
+          )}
         </>
       ) : (
         (wilayahStats ?? []).map((w) => (

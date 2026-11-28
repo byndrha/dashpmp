@@ -55,7 +55,11 @@ import {
   tambahKompetitorAction,
   getMitraFormKonteksAction,
   getMitraDetailAction,
+  getRiwayatTitikAction,
+  getStatusTitikMitraAction,
 } from "@/app/mkesindo/(dashboard)/mitra/actions";
+import { ChipStatusTitik, RiwayatTitikMitra } from "@/components/riwayat-titik-mitra";
+import type { StatusTitik } from "@/lib/titik-mitra";
 // Tipe diimpor langsung dari modulnya, bukan diekspor ulang lewat actions.ts:
 // file "use server" yang mengekspor ulang tipe membuat seluruh modul action
 // gagal dimuat saat runtime (ReferenceError MitraLengkapInput).
@@ -152,6 +156,7 @@ export function MitraFormDialog({
   canEditPemilik = false,
   pemilikOptions = { marketing: [], driver: [] },
   initialPemilik = null,
+  statusTitik = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -168,6 +173,8 @@ export function MitraFormDialog({
   canEditPemilik?: boolean;
   pemilikOptions?: { marketing: MarketingUserOption[]; driver: MarketingUserOption[] };
   initialPemilik?: string | null;
+  // Status titik utama (dari daftar Mitra); null = belum dimuat / tidak ada.
+  statusTitik?: StatusTitik | null;
 }) {
   const bpId = mitra?.BusinessPartnerID ?? null;
   const [nama, setNama] = useState(mitra?.Name ?? "");
@@ -570,6 +577,17 @@ export function MitraFormDialog({
             </div>
           )}
 
+          {bpId && (
+            <div className="col-span-full flex flex-col gap-2 rounded-lg border p-3">
+              {statusTitik && (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  Status titik utama: <ChipStatusTitik status={statusTitik} />
+                </div>
+              )}
+              <RiwayatTitikMitra businessPartnerId={bpId} muat={getRiwayatTitikAction} />
+            </div>
+          )}
+
           {(error || galatKonteks) && <p className="col-span-full text-xs text-destructive">{error ?? galatKonteks}</p>}
           <DialogFooter className="col-span-full">
             <Button type="submit" disabled={pending || memuat || sedangJadikan || sedangCadangan} className="ml-auto">
@@ -636,6 +654,7 @@ const WARNA_TIPE: Record<string, string> = {
 
 function DaftarMitraBaris({
   rows,
+  statusTitik,
   priceByLevel,
   onEdit,
   onToggleSuspend,
@@ -644,6 +663,7 @@ function DaftarMitraBaris({
   onUrut,
 }: {
   rows: MitraRow[];
+  statusTitik: Record<string, StatusTitik>;
   priceByLevel: Map<number, number>;
   urut: Urutan<KolomUrutMitra> | null;
   onUrut: (kolom: KolomUrutMitra) => void;
@@ -714,6 +734,7 @@ function DaftarMitraBaris({
                         {m.LokasiTambahan.length + 1} lokasi
                       </Badge>
                     )}
+                    {statusTitik[m.BusinessPartnerID] && <ChipStatusTitik status={statusTitik[m.BusinessPartnerID]} />}
                     {m.IsSuspended && (
                       <Badge variant="destructive" className="h-[18px] px-1.5 text-[10px]">
                         Nonaktif
@@ -865,6 +886,22 @@ export function MitraList({
   const [listError, setListError] = useState<string | null>(null);
 
   const priceByLevel = useMemo(() => new Map(priceLevels.map((p) => [p.Level, p.Price])), [priceLevels]);
+
+  // Status titik dimuat sesudah daftar tampil (satu kueri agregat di server);
+  // dimuat ulang tiap data halaman segar (props `mitra` baru setelah
+  // revalidate, mis. sesudah titik diubah).
+  const [statusTitik, setStatusTitik] = useState<Record<string, StatusTitik>>({});
+  useEffect(() => {
+    let batal = false;
+    const ids = mitra.map((m) => m.BusinessPartnerID);
+    if (ids.length === 0) return;
+    getStatusTitikMitraAction(ids).then((r) => {
+      if (!batal && r.success) setStatusTitik(r.data);
+    });
+    return () => {
+      batal = true;
+    };
+  }, [mitra]);
 
   const wilayahOptions = useMemo(
     () => [...new Set(mitra.map((m) => m.Wilayah).filter((w): w is string => !!w))].sort(),
@@ -1151,6 +1188,9 @@ export function MitraList({
                         {m.LokasiTambahan.length + 1} lokasi
                       </Badge>
                     )}
+                    {statusTitik[m.BusinessPartnerID] && (
+                      <ChipStatusTitik status={statusTitik[m.BusinessPartnerID]} className="h-5" />
+                    )}
                     <Badge variant={m.MarketingNama ? "secondary" : "outline"} className="h-5 px-1.5 text-[10px]">
                       {m.MarketingNama ?? "Belum Ditentukan"}
                     </Badge>
@@ -1228,6 +1268,7 @@ export function MitraList({
       ) : (
       <DaftarMitraBaris
         rows={visibleRows}
+        statusTitik={statusTitik}
         priceByLevel={priceByLevel}
         onEdit={setEditing}
         onToggleSuspend={handleToggleSuspend}
@@ -1264,6 +1305,7 @@ export function MitraList({
           canEditPemilik={canEditPemilik}
           pemilikOptions={pemilikOptions}
           initialPemilik={currentPemilikMap[editing.BusinessPartnerID] ?? null}
+          statusTitik={statusTitik[editing.BusinessPartnerID] ?? null}
         />
       )}
     </div>
