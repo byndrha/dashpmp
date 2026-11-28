@@ -3109,6 +3109,8 @@ function normalisasiGpsTiba(gps: GpsTiba | undefined): GpsTiba | null {
   if (!gps) return null;
   const { lat, lng } = gps;
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  // 0,0 = nilai bawaan GPS yang belum dapat posisi, bukan lokasi sungguhan.
+  if (lat === 0 && lng === 0) return null;
   const akurasiM = typeof gps.akurasiM === "number" && Number.isFinite(gps.akurasiM) && gps.akurasiM >= 0 ? Math.round(gps.akurasiM) : null;
   return { lat, lng, akurasiM };
 }
@@ -3184,11 +3186,13 @@ export interface DropDiLokasiIniInput {
 // HOLDLOCK pada cek StopDelivery menahan geser Tiba biasa yang bersamaan
 // sampai commit (INSERT-nya lalu kena unique violation → ambil baris kita).
 export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<number> {
-  const gps = normalisasiGpsTiba({ lat: input.lat, lng: input.lng, akurasiM: input.akurasiM });
-  if (!gps) throw new AppError("Posisi GPS tidak valid.");
-  if (!gpsCukupAkurat(gps.akurasiM)) {
+  // Cek akurasi pada nilai mentah (sebelum dibulatkan) agar sama persis
+  // dengan gerbang slide di klien (mis. 50,4 m ditolak di keduanya).
+  if (!gpsCukupAkurat(input.akurasiM)) {
     throw new AppError(`Akurasi GPS belum cukup (maks ±${AKURASI_MAKS_M} m). Tunggu sinyal GPS lebih akurat.`);
   }
+  const gps = normalisasiGpsTiba({ lat: input.lat, lng: input.lng, akurasiM: input.akurasiM });
+  if (!gps) throw new AppError("Posisi GPS tidak valid.");
 
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
@@ -3197,10 +3201,15 @@ export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<numb
     const stopRes = await tx
       .request()
       .input("id", sql.Int, input.jadwalDetailId).query(`
-        SELECT x.BusinessPartnerID, x.LokasiPengirimanID, x.StopLatitude, x.StopLongitude, x.StopIsCadangan
+        SELECT x.BusinessPartnerID, x.LokasiPengirimanID, x.StopLatitude, x.StopLongitude, x.StopIsCadangan,
+               x.JadwalStatus, x.JamAktualBerangkat, x.LpIsDeleted, x.LpBusinessPartnerID
         FROM (
-          SELECT jd.JadwalDetailID, jd.LokasiPengirimanID, so.BusinessPartnerID, ${STOP_LOKASI_COLUMNS("jd")}
+          SELECT jd.JadwalDetailID, jd.LokasiPengirimanID, so.BusinessPartnerID,
+                 j.Status AS JadwalStatus, j.JamAktualBerangkat,
+                 lp.IsDeleted AS LpIsDeleted, lp.BusinessPartnerID AS LpBusinessPartnerID,
+                 ${STOP_LOKASI_COLUMNS("jd")}
           FROM DashboardPengirimanJadwalDetail jd WITH (UPDLOCK)
+          JOIN DashboardPengirimanJadwal j ON j.JadwalID = jd.JadwalID AND j.IsDeleted = 0
           JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID
           JOIN BusinessPartner bp ON bp.BusinessPartnerID = so.BusinessPartnerID
           ${STOP_LOKASI_JOIN("jd", "so")}
@@ -3214,6 +3223,10 @@ export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<numb
           StopLatitude: number | null;
           StopLongitude: number | null;
           StopIsCadangan: boolean;
+          JadwalStatus: string;
+          JamAktualBerangkat: Date | null;
+          LpIsDeleted: boolean | null;
+          LpBusinessPartnerID: string | null;
         }
       | undefined;
     if (!stop) throw new AppError("Stop tidak ditemukan.");
@@ -3229,6 +3242,12 @@ export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<numb
       return sudahRow.StopDeliveryID;
     }
 
+    // Titik master hanya boleh dipindah dari pengiriman yang sedang berjalan
+    // (Terbit & sudah berangkat) — bukan dari Draft atau jadwal lama.
+    if (stop.JadwalStatus !== "Terbit" || stop.JamAktualBerangkat == null) {
+      throw new AppError("Jadwal ini belum berangkat atau tidak sedang berjalan.");
+    }
+
     const titik =
       stop.StopLatitude != null && stop.StopLongitude != null
         ? { lat: Number(stop.StopLatitude), lng: Number(stop.StopLongitude) }
@@ -3238,19 +3257,29 @@ export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<numb
       throw new AppError(`Anda sudah dalam radius ${RADIUS_TIBA_M} m dari titik mitra. Gunakan geser Tiba.`);
     }
 
-    await ubahTitikMitra(
-      {
-        businessPartnerId: stop.BusinessPartnerID,
-        lokasiPengirimanId: stop.LokasiPengirimanID,
-        lat: gps.lat,
-        lng: gps.lng,
-        sumber: "DRIVER_DROP",
-        akunId: input.akunId,
-        akurasiM: gps.akurasiM,
-        jadwalDetailId: input.jadwalDetailId,
-      },
-      tx
-    );
+    // Lokasi pengiriman stop sudah dihapus / bukan milik mitra ini:
+    // ubahTitikMitra akan gagal dan menggagalkan seluruh transaksi sehingga
+    // driver tertahan selamanya di stop ini. Lewati penulisan titik (TIDAK
+    // jatuh ke titik utama — dilarang spec), tetapi snapshot Kirim* dan
+    // catatan tiba tetap disimpan dengan posisi GPS drop.
+    const lokasiAktif =
+      stop.LokasiPengirimanID == null ||
+      (stop.LpBusinessPartnerID === stop.BusinessPartnerID && stop.LpIsDeleted != null && !stop.LpIsDeleted);
+    if (lokasiAktif) {
+      await ubahTitikMitra(
+        {
+          businessPartnerId: stop.BusinessPartnerID,
+          lokasiPengirimanId: stop.LokasiPengirimanID,
+          lat: gps.lat,
+          lng: gps.lng,
+          sumber: "DRIVER_DROP",
+          akunId: input.akunId,
+          akurasiM: gps.akurasiM,
+          jadwalDetailId: input.jadwalDetailId,
+        },
+        tx
+      );
+    }
 
     await tx
       .request()
