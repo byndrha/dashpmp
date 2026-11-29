@@ -32,7 +32,7 @@ import {
 import { aksesIdentitasMitra } from "@/lib/permissions";
 import { currentEskristalKode } from "@/lib/tenant-request";
 import { pinTerdekat } from "@/lib/pin-mitra";
-import { AKURASI_MAKS_M, gpsCukupAkurat } from "@/lib/titik-mitra";
+import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat, perluSlideDrop } from "@/lib/titik-mitra";
 import { getRiwayatTitik, ubahTitikMitra, type RiwayatTitikRow } from "@/lib/queries/mitra-titik-log";
 import { getStatusTitikMitra } from "@/lib/queries/status-titik-mitra";
 import type { StatusTitik } from "@/lib/titik-mitra";
@@ -344,6 +344,11 @@ export async function perbaruiTitikKunjunganAction(input: {
     });
     if (!terdekat) {
       throw new AppError("Lokasi mitra belum tersimpan. Silakan pasang titik mitra terlebih dahulu.");
+    }
+    // Pembetulan titik hanya untuk posisi DI LUAR radius; di dalam radius
+    // kunjungan bisa langsung dikonfirmasi tanpa memindah titik.
+    if (!perluSlideDrop(terdekat.jarakMeter)) {
+      throw new AppError(`Anda sudah dalam radius ${RADIUS_TIBA_M} m dari titik mitra — titik tidak perlu diperbarui.`);
     }
     await ubahTitikMitra({
       businessPartnerId: input.businessPartnerId,

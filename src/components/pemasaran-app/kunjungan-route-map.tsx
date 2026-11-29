@@ -2,6 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import { useState } from "react";
+import { toast } from "sonner";
 import { MapContainer, Marker, Polyline } from "react-leaflet";
 import { PetaTile } from "@/components/dashboard/peta-tile";
 import L from "leaflet";
@@ -61,14 +62,20 @@ export function KunjunganRouteMap({
   const center: [number, number] = marketingPosition ?? [mitraLat, mitraLng];
 
   function handleLocate() {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+      toast.error("Perangkat/browser ini tidak mendukung GPS — posisi tidak bisa diambil.");
+      return;
+    }
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         onLocate(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
         setLocating(false);
       },
-      () => setLocating(false),
+      () => {
+        setLocating(false);
+        toast.error("Gagal mengambil posisi GPS — pastikan izin lokasi aktif.");
+      },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   }

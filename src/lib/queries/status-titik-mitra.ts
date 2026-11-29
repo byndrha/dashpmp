@@ -1,7 +1,11 @@
 // Status titik mitra (titik utama saja) untuk banyak mitra sekaligus. Spec:
 // docs/superpowers/specs/2026-11-28-akurasi-titik-mitra-design.md "Status
-// titik & Perlu dicek". SATU batch SQL (dua result set) untuk berapa pun
-// jumlah mitra — daftar Mitra dashboard ~800 mitra, jangan per mitra.
+// titik & Perlu dicek". SATU batch SQL (dua result set) per potongan
+// UKURAN_POTONGAN mitra — daftar Mitra dashboard ~850 mitra = 1 round trip,
+// jangan per mitra. Daftar ID dikirim sebagai parameter (@p0..@pN), BUKAN
+// STRING_SPLIT: fungsi itu butuh compatibility level ≥ 130 dan database ERP
+// tenant bisa lebih rendah. Batas 2100 parameter per request MSSQL →
+// potongan ≤ 2000 ID.
 //
 // Verifikasi (jendela HARI_TERVERIFIKASI hari, dibatasi di SQL):
 // - Kunjungan marketing terverifikasi (DashboardMarketingVisitLog
@@ -20,20 +24,35 @@
 import { getPool, sql } from "@/lib/db";
 import { HARI_TERVERIFIKASI, statusTitikMitra, type DataStatusTitik, type StatusTitik } from "@/lib/titik-mitra";
 
+// ≤ 2000 parameter ID + @hari, di bawah batas 2100 parameter MSSQL.
+const UKURAN_POTONGAN = 2000;
+
+type Baris0 = { BusinessPartnerID: string; Latitude: number | null; Longitude: number | null; DipindahPada: Date | null };
+type Baris1 = { BusinessPartnerID: string; Pada: Date; Latitude: number; Longitude: number };
+
 export async function getStatusTitikMitra(bpIds: string[], sekarang = new Date()): Promise<Map<string, StatusTitik>> {
   const unik = [...new Set(bpIds.filter((id) => id && !id.includes(",")))];
   const hasil = new Map<string, StatusTitik>();
   if (unik.length === 0) return hasil;
 
   const pool = await getPool();
-  const res = await pool
-    .request()
-    .input("bpIds", sql.VarChar(sql.MAX), unik.join(","))
-    .input("hari", sql.Int, HARI_TERVERIFIKASI).query(`
+  const baris0: Baris0[] = [];
+  const baris1: Baris1[] = [];
+  // Berurutan (bukan paralel): potongan kedua hanya muncul di atas 2000 mitra.
+  for (let i = 0; i < unik.length; i += UKURAN_POTONGAN) {
+    const potongan = unik.slice(i, i + UKURAN_POTONGAN);
+    const req = pool.request().input("hari", sql.Int, HARI_TERVERIFIKASI);
+    potongan.forEach((id, j) => req.input(`p${j}`, sql.VarChar(16), id));
+    // INSERT ... VALUES dibatasi 1000 baris per pernyataan.
+    const sisip: string[] = [];
+    for (let j = 0; j < potongan.length; j += 1000) {
+      const nilai = potongan.slice(j, j + 1000).map((_, k) => `(@p${j + k})`).join(",");
+      sisip.push(`INSERT INTO @ids (BusinessPartnerID) VALUES ${nilai};`);
+    }
+    const res = await req.query(`
       SET NOCOUNT ON;
       DECLARE @ids TABLE (BusinessPartnerID VARCHAR(16) NOT NULL PRIMARY KEY);
-      INSERT INTO @ids (BusinessPartnerID)
-      SELECT DISTINCT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@bpIds, ',') WHERE LTRIM(RTRIM(value)) <> '';
+      ${sisip.join("\n      ")}
       DECLARE @batas DATETIME = DATEADD(DAY, -@hari, GETDATE());
 
       -- 1) Titik utama + waktu log pindah titik utama terakhir.
@@ -78,13 +97,13 @@ export async function getStatusTitikMitra(bpIds: string[], sekarang = new Date()
           WHERE t.JadwalDetailID = sd.JadwalDetailID AND t.Sumber = 'DRIVER_DROP'
         );
     `);
+    const sets = res.recordsets as unknown as [Baris0[], Baris1[]];
+    baris0.push(...(sets[0] ?? []));
+    baris1.push(...(sets[1] ?? []));
+  }
 
-  const sets = res.recordsets as unknown as [
-    { BusinessPartnerID: string; Latitude: number | null; Longitude: number | null; DipindahPada: Date | null }[],
-    { BusinessPartnerID: string; Pada: Date; Latitude: number; Longitude: number }[],
-  ];
   const data = new Map<string, DataStatusTitik>();
-  for (const r of sets[0] ?? []) {
+  for (const r of baris0) {
     data.set(r.BusinessPartnerID, {
       titik: r.Latitude != null && r.Longitude != null ? { lat: Number(r.Latitude), lng: Number(r.Longitude) } : null,
       // Pada = GETDATE() server MSSQL yang berjalan di UTC → toISOString benar.
@@ -92,7 +111,7 @@ export async function getStatusTitikMitra(bpIds: string[], sekarang = new Date()
       verifikasi: [],
     });
   }
-  for (const v of sets[1] ?? []) {
+  for (const v of baris1) {
     data.get(v.BusinessPartnerID)?.verifikasi.push({
       pada: new Date(v.Pada).toISOString(),
       lat: Number(v.Latitude),

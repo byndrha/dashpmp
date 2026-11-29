@@ -1,4 +1,4 @@
--- Skema inti tenant Es Kristal (91 tabel + 2 modul SQL).
+-- Skema inti tenant Es Kristal (94 tabel + 2 modul SQL).
 -- DIHASILKAN OTOMATIS oleh scripts/saas-dump-eskristal-schema.ts -- jangan edit manual.
 -- Pemisah batch: baris "GO".
 
@@ -663,6 +663,7 @@ CREATE TABLE [dbo].[DashboardArmada] (
   [BiayaPajakLimaTahunan] decimal(18,2) NULL,
   [ExpeditionDetailID] varchar(16) NULL,
   [QrMyPertaminaPath] varchar(256) NULL,
+  [JumlahBan] tinyint NULL,
   PRIMARY KEY CLUSTERED ([ArmadaID])
 );
 GO
@@ -754,6 +755,29 @@ CREATE TABLE [dbo].[DashboardDocTemplate] (
 );
 GO
 
+CREATE TABLE [dbo].[DashboardDriverHealthCheck] (
+  [HealthCheckID] int IDENTITY(1,1) NOT NULL,
+  [JadwalID] int NOT NULL,
+  [SalesmanID] varchar(16) NOT NULL,
+  [Sistolik] int NULL,
+  [Diastolik] int NULL,
+  [KadarAlkohol] decimal(6,3) NULL,
+  [PandanganLolos] bit NULL,
+  [SimDibawa] bit NOT NULL,
+  [SimBerlakuHingga] date NULL,
+  [Lolos] bit NOT NULL,
+  [AlasanGagal] nvarchar(400) NULL,
+  [Catatan] nvarchar(400) NULL,
+  [DiperiksaOlehAkunID] int NOT NULL,
+  [DiperiksaPada] datetime NOT NULL DEFAULT (getdate()),
+  [AmbilAlih] bit NOT NULL DEFAULT ((0)),
+  [AmbilAlihAlasan] nvarchar(400) NULL,
+  [AmbilAlihOlehAkunID] int NULL,
+  [AmbilAlihPada] datetime NULL,
+  PRIMARY KEY CLUSTERED ([HealthCheckID])
+);
+GO
+
 CREATE TABLE [dbo].[DashboardDriverProfile] (
   [SalesmanID] varchar(16) NOT NULL,
   [TempatLahir] varchar(100) NULL,
@@ -775,6 +799,8 @@ CREATE TABLE [dbo].[DashboardDriverSim] (
   [SalesmanID] varchar(16) NOT NULL,
   [JenisSim] varchar(10) NOT NULL,
   [IsDeleted] bit NOT NULL DEFAULT ((0)),
+  [NomorSim] varchar(30) NULL,
+  [BerlakuHingga] date NULL,
   PRIMARY KEY CLUSTERED ([DriverSimID])
 );
 GO
@@ -958,8 +984,11 @@ CREATE TABLE [dbo].[DashboardMitraContactLog] (
   [CreatedByUserID] varchar(16) NOT NULL,
   [CreatedAt] datetime NOT NULL DEFAULT (getdate()),
   [ModifiedAt] datetime NULL,
-  PRIMARY KEY CLUSTERED ([LogID]),
-  CONSTRAINT [UQ_DashboardMitraContactLog_Mitra_Date_Type] UNIQUE NONCLUSTERED ([BusinessPartnerID], [LogDate], [ContactType])
+  [DilakukanOleh] nvarchar(100) NULL,
+  [IsDeleted] bit NOT NULL CONSTRAINT [DF_DashboardMitraContactLog_IsDeleted] DEFAULT ((0)),
+  [DihapusOlehUserID] varchar(16) NULL,
+  [DihapusPada] datetime NULL,
+  PRIMARY KEY CLUSTERED ([LogID])
 );
 GO
 
@@ -1020,6 +1049,25 @@ CREATE TABLE [dbo].[DashboardMitraPengajuan] (
   [Keterangan] varchar(500) NULL,
   [KompetitorIDs] varchar(512) NULL,
   PRIMARY KEY CLUSTERED ([PengajuanID])
+);
+GO
+
+CREATE TABLE [dbo].[DashboardMitraTitikLog] (
+  [TitikLogID] int IDENTITY(1,1) NOT NULL,
+  [BusinessPartnerID] varchar(16) NOT NULL,
+  [LokasiPengirimanID] int NULL,
+  [LatLama] decimal(10,7) NULL,
+  [LngLama] decimal(10,7) NULL,
+  [LatBaru] decimal(10,7) NULL,
+  [LngBaru] decimal(10,7) NULL,
+  [JarakM] int NULL,
+  [Sumber] varchar(20) NOT NULL,
+  [AkurasiM] int NULL,
+  [JadwalDetailID] int NULL,
+  [VisitLogRef] int NULL,
+  [OlehAkunID] varchar(16) NOT NULL,
+  [Pada] datetime NOT NULL CONSTRAINT [DF_DashboardMitraTitikLog_Pada] DEFAULT (getdate()),
+  PRIMARY KEY CLUSTERED ([TitikLogID])
 );
 GO
 
@@ -1184,6 +1232,9 @@ CREATE TABLE [dbo].[DashboardPengirimanStopDelivery] (
   [IsDeleted] bit NOT NULL DEFAULT ((0)),
   [ModifiedDate] datetime NOT NULL DEFAULT (getdate()),
   [FotoBuktiUrls] varchar(MAX) NULL,
+  [TibaLatitude] decimal(10,7) NULL,
+  [TibaLongitude] decimal(10,7) NULL,
+  [TibaAkurasiM] int NULL,
   PRIMARY KEY CLUSTERED ([StopDeliveryID]),
   CONSTRAINT [UQ_DashboardPengirimanStopDelivery_JadwalDetailID] UNIQUE NONCLUSTERED ([JadwalDetailID])
 );
@@ -1530,6 +1581,16 @@ CREATE TABLE [dbo].[DashboardVehicleCheck] (
 );
 GO
 
+CREATE TABLE [dbo].[DashboardVehicleCheckBan] (
+  [VehicleCheckBanID] int IDENTITY(1,1) NOT NULL,
+  [VehicleCheckID] int NOT NULL,
+  [Posisi] varchar(12) NOT NULL,
+  [PSI] decimal(5,1) NOT NULL,
+  PRIMARY KEY CLUSTERED ([VehicleCheckBanID]),
+  CONSTRAINT [UQ_DashboardVehicleCheckBan] UNIQUE NONCLUSTERED ([VehicleCheckID], [Posisi])
+);
+GO
+
 CREATE TABLE [dbo].[DashboardVehicleCheckPhoto] (
   [VehicleCheckPhotoID] int IDENTITY(1,1) NOT NULL,
   [VehicleCheckID] int NOT NULL,
@@ -1570,6 +1631,8 @@ CREATE NONCLUSTERED INDEX [IX_SalesPaymentDetail_SalesPaymentID] ON [dbo].[Sales
 GO
 CREATE NONCLUSTERED INDEX [IX_DashboardCashFlowExpense_BusinessDate] ON [dbo].[DashboardCashFlowExpense] ([BusinessDate]);
 GO
+CREATE NONCLUSTERED INDEX [IX_DashboardDriverHealthCheck_Jadwal_Salesman] ON [dbo].[DashboardDriverHealthCheck] ([JadwalID], [SalesmanID], [HealthCheckID] DESC);
+GO
 CREATE UNIQUE NONCLUSTERED INDEX [UX_DashboardMarketingMitra_BusinessPartnerID] ON [dbo].[DashboardMarketingMitra] ([BusinessPartnerID]);
 GO
 CREATE NONCLUSTERED INDEX [IX_DashboardMarketingVisitLog_Mitra_Date] ON [dbo].[DashboardMarketingVisitLog] ([BusinessPartnerID], [LogDate]);
@@ -1579,6 +1642,8 @@ GO
 CREATE NONCLUSTERED INDEX [IX_DashboardMitraContactLog_Mitra_Date] ON [dbo].[DashboardMitraContactLog] ([BusinessPartnerID], [LogDate]);
 GO
 CREATE NONCLUSTERED INDEX [IX_DashboardMitraLokasiPengiriman_BusinessPartnerID] ON [dbo].[DashboardMitraLokasiPengiriman] ([BusinessPartnerID]);
+GO
+CREATE NONCLUSTERED INDEX [IX_DashboardMitraTitikLog_BP] ON [dbo].[DashboardMitraTitikLog] ([BusinessPartnerID], [TitikLogID] DESC);
 GO
 ALTER TABLE [dbo].[DashboardCollectionTarget] ADD CONSTRAINT [FK_DashboardCollectionTarget_BusinessPartner] FOREIGN KEY ([BusinessPartnerID]) REFERENCES [dbo].[BusinessPartner] ([BusinessPartnerID]);
 GO
