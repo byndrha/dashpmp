@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  ringkasMuatan,
   semuaPengiriman,
   susunPapanKendaraan,
+  tahapPengiriman,
   type ArmadaMentah,
   type JadwalMentah,
   type PesananMentah,
@@ -214,4 +216,54 @@ test("kunciGandaPerSo: SO duplikat dihitung sekali, kelompok ber-DO semua dibuan
   const ganda = kunciGandaPerSo([so("A"), so("A"), so("B", { berjalan: true })], new Map());
   assert.equal(ganda.get("A"), "BP1|2026-11-30");
   assert.equal(ganda.get("B"), "BP1|2026-11-30");
+});
+
+test("tahapPengiriman: Draf → Mulai Muat → Selesai Muat → Pengiriman → Terkirim", () => {
+  const dasar = { jamMulaiMuat: null, jamAktualBerangkat: null, stopNonCadangan: 3, stopNonCadanganSelesai: 0 };
+  assert.equal(tahapPengiriman({ ...dasar, status: "Draft" }), "Draf");
+  assert.equal(tahapPengiriman({ ...dasar, status: "Draft", jamMulaiMuat: "2026-11-30T01:00:00.000Z" }), "Mulai Muat");
+  assert.equal(tahapPengiriman({ ...dasar, status: "Terbit", jamMulaiMuat: "2026-11-30T01:00:00.000Z" }), "Selesai Muat");
+  const berangkat = { ...dasar, status: "Terbit" as const, jamAktualBerangkat: "2026-11-30T02:00:00.000Z" };
+  assert.equal(tahapPengiriman(berangkat), "Pengiriman");
+  assert.equal(tahapPengiriman({ ...berangkat, stopNonCadanganSelesai: 2 }), "Pengiriman");
+  assert.equal(tahapPengiriman({ ...berangkat, stopNonCadanganSelesai: 3 }), "Terkirim");
+  // Tanpa stop non-cadangan (hanya muatan cadangan): langsung selesai setelah berangkat.
+  assert.equal(tahapPengiriman({ ...berangkat, stopNonCadangan: 0 }), "Terkirim");
+  // Belum berangkat tetap Selesai Muat meski stop tercatat selesai.
+  assert.equal(tahapPengiriman({ ...dasar, status: "Terbit", stopNonCadanganSelesai: 3 }), "Selesai Muat");
+});
+
+test("susun: tahap mengabaikan stop cadangan, driver & lokasi terjauh ikut", () => {
+  const papan = susunPapanKendaraan({
+    businessDate: "2026-11-30",
+    armada: [armada(1, "GM 14")],
+    jadwal: [
+      {
+        ...jadwal(10, 1, "2026-11-30T01:00:00.000Z", "Terbit"),
+        jamAktualBerangkat: "2026-11-30T02:00:00.000Z",
+        salesmanId: "0201",
+        driver: "Budi",
+        lokasiTerjauh: { wilayah: "Kediri", kecamatan: "Pare" },
+      },
+      jadwal(20, 1, "2026-11-30T05:00:00.000Z"),
+    ],
+    stops: [
+      stop(10, 100, 0, "A", {}),
+      stop(10, 101, 1, "X", { cadangan: true }),
+      stop(20, 200, 0, "B", { qty10: 4, qty5: 6, kantong: 7 }),
+    ].map((s) => (s.jadwalId === 10 && !s.cadangan ? { ...s, selesai: true } : s)),
+    belum: [],
+    ...kosong,
+  });
+  const [p10, p20] = papan.kendaraan[0].pengiriman;
+  assert.equal(p10.tahap, "Terkirim");
+  assert.equal(p10.driver, "Budi");
+  assert.equal(p10.salesmanId, "0201");
+  assert.deepEqual(p10.lokasiTerjauh, { wilayah: "Kediri", kecamatan: "Pare" });
+  assert.equal(p20.tahap, "Draf");
+  assert.equal(p20.driver, null);
+  assert.equal(p20.lokasiTerjauh, null);
+  // 5 KG dihitung setengah: terisi sama dengan setara di ringkasan.
+  assert.equal(p20.terisi, 7);
+  assert.deepEqual(ringkasMuatan(p20.pesanan), { qty10: 4, qty5: 6, setara: 7 });
 });

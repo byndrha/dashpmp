@@ -6,6 +6,16 @@ import type { PengirimanRingkas } from "./kapasitas-pengiriman";
 
 export type SumberPesanan = "MARKETING" | "OO";
 export type StatusPengiriman = "Draft" | "Terbit";
+/**
+ * Tahap pengiriman yang tampil di kartu (diturunkan, lihat tahapPengiriman):
+ * Draf → Mulai Muat → Selesai Muat → Pengiriman → Terkirim.
+ */
+export type TahapPengiriman = "Draf" | "Mulai Muat" | "Selesai Muat" | "Pengiriman" | "Terkirim";
+
+export interface LokasiTerjauh {
+  wilayah: string;
+  kecamatan: string | null;
+}
 
 export interface KartuPesanan {
   salesOrderId: string;
@@ -48,6 +58,12 @@ export interface KartuPesanan {
 
 export interface PengirimanKendaraan extends PengirimanRingkas {
   status: StatusPengiriman;
+  tahap: TahapPengiriman;
+  /** Driver (Salesman) jadwal; null = tanpa driver. */
+  salesmanId: string | null;
+  driver: string | null;
+  /** Stop terjauh dari pabrik (garis lurus) — null bila tidak ada stop berkoordinat. */
+  lokasiTerjauh: LokasiTerjauh | null;
   pesanan: KartuPesanan[];
 }
 
@@ -81,6 +97,13 @@ export interface JadwalMentah {
   /** JamJadwal, instan ISO */
   jam: string;
   status: StatusPengiriman;
+  /** JamMulaiMuat (instan ISO); null = belum mulai muat. */
+  jamMulaiMuat?: string | null;
+  /** JamAktualBerangkat (instan ISO); null = belum berangkat. */
+  jamAktualBerangkat?: string | null;
+  salesmanId?: string | null;
+  driver?: string | null;
+  lokasiTerjauh?: LokasiTerjauh | null;
 }
 
 export interface PesananMentah {
@@ -105,6 +128,28 @@ export interface StopMentah extends PesananMentah {
   jadwalId: number;
   jadwalDetailId: number;
   urutan: number;
+  /** Stop sudah diselesaikan driver (DashboardPengirimanStopDelivery.JamSelesai terisi). */
+  selesai?: boolean;
+}
+
+/**
+ * Tahap pengiriman (spec 2026-11-30):
+ * - Draft tanpa JamMulaiMuat → "Draf"; Draft dengan JamMulaiMuat → "Mulai Muat";
+ * - Terbit (Selesai Muat) belum berangkat → "Selesai Muat";
+ * - sudah berangkat → "Pengiriman" sampai SEMUA stop non-cadangan selesai →
+ *   "Terkirim" (sama dengan IsBerjalan getDriverJadwalList: muatan cadangan
+ *   bukan tujuan, tidak ditunggu; tanpa stop non-cadangan = langsung selesai).
+ */
+export function tahapPengiriman(input: {
+  status: StatusPengiriman;
+  jamMulaiMuat: string | null;
+  jamAktualBerangkat: string | null;
+  stopNonCadangan: number;
+  stopNonCadanganSelesai: number;
+}): TahapPengiriman {
+  if (input.status === "Draft") return input.jamMulaiMuat ? "Mulai Muat" : "Draf";
+  if (!input.jamAktualBerangkat) return "Selesai Muat";
+  return input.stopNonCadanganSelesai >= input.stopNonCadangan ? "Terkirim" : "Pengiriman";
 }
 
 function waktu(iso: string | null): number {
@@ -190,6 +235,16 @@ export function susunPapanKendaraan(input: {
       terisi: stops.reduce((t, s) => t + s.kantong, 0),
       draf: j.status === "Draft",
       status: j.status,
+      tahap: tahapPengiriman({
+        status: j.status,
+        jamMulaiMuat: j.jamMulaiMuat ?? null,
+        jamAktualBerangkat: j.jamAktualBerangkat ?? null,
+        stopNonCadangan: stops.filter((s) => !s.cadangan).length,
+        stopNonCadanganSelesai: stops.filter((s) => !s.cadangan && s.selesai).length,
+      }),
+      salesmanId: j.salesmanId ?? null,
+      driver: j.driver ?? null,
+      lokasiTerjauh: j.lokasiTerjauh ?? null,
       pesanan: [],
     };
     let nomor = 0;
@@ -226,6 +281,16 @@ export function susunPapanKendaraan(input: {
     });
 
   return { businessDate: input.businessDate, kendaraan, belumDijadwalkan };
+}
+
+/**
+ * Ringkasan muatan per kemasan: kantong mentah 10 KG & 5 KG dan total setara
+ * 10 KG (5 KG = setengah — ukuran yang sama dengan terisi/cek kapasitas).
+ */
+export function ringkasMuatan(pesanan: Pick<KartuPesanan, "qty10" | "qty5">[]): { qty10: number; qty5: number; setara: number } {
+  const qty10 = pesanan.reduce((t, k) => t + k.qty10, 0);
+  const qty5 = pesanan.reduce((t, k) => t + k.qty5, 0);
+  return { qty10, qty5, setara: qty10 + qty5 / 2 };
 }
 
 /** Pengiriman dalam bentuk ringkas (untuk pilihanSaatPenuh di Task 6). */

@@ -9,12 +9,14 @@
 //   (aturan Validasi Rute: muatan cadangan tanpa nomor, selalu di akhir);
 // - qty jual diketik langsung di kartu (simpan saat blur/Enter);
 // - kapasitas MEMBLOKIR: server menjawab "penuh" + pilihan → dialog.
+// - driver bisa diganti di kartu sampai Selesai Muat; tombol Bagikan per
+//   pengiriman (salin/unduh PNG).
 // Hanya pengiriman Draf yang bisa diubah; Terbit tampil terkunci. Setiap
 // aksi berhasil → data dimuat ulang (getPapanKendaraanAction) supaya dua
 // pengguna melihat keadaan yang sama; gagal → kartu kembali ke asal + toast.
 // Data dimuat dari klien untuk satu tanggal operasional — pilihan tampilan
 // disimpan di localStorage, jadi server tidak tahu tampilan mana yang aktif.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -32,23 +34,39 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDashed,
+  Copy,
+  Download,
   GripVertical,
   Loader2,
   Lock,
+  MapPin,
   Package,
   Plus,
   RefreshCw,
+  Share2,
   Truck,
+  UserRound,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TimeInput } from "@/components/ui/time-input";
 import { cn } from "@/lib/utils";
 import { formatDateWib, formatTime } from "@/lib/format";
 import { getWibTimeHHmm, resolveBusinessDateTime, shiftDateISO } from "@/lib/business-date";
-import { semuaPengiriman, type KartuPesanan, type KendaraanPapan, type PapanKendaraan, type PengirimanKendaraan } from "@/lib/papan-kendaraan";
+import {
+  ringkasMuatan,
+  semuaPengiriman,
+  type KartuPesanan,
+  type KendaraanPapan,
+  type PapanKendaraan,
+  type PengirimanKendaraan,
+  type TahapPengiriman,
+} from "@/lib/papan-kendaraan";
+import type { DriverOption } from "@/lib/queries/delivery";
 import type { PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
 import { PESAN_QTY_BARIS_JAMAK, bulatkanKeAtas, dalamTanggalOperasional, putuskanSeret, qtySah, type TujuanPindah, type WadahSeret } from "@/lib/papan-kendaraan-edit";
 import type { SalesOrderListRow } from "@/lib/queries/pemesanan";
@@ -58,12 +76,15 @@ import {
   getBarisGandaAction,
   getPapanKendaraanAction,
   pindahkanPesananAction,
+  ubahDriverPengirimanAction,
   ubahQtyPesananAction,
 } from "@/app/mkesindo/(dashboard)/pemesanan/actions";
 import { ChipGanda } from "@/components/dashboard/pemesanan-papan";
 import { PemesananGandaPopup } from "@/components/dashboard/pemesanan-ganda-popup";
 
 const angka = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 1 });
+/** Kantong 5 KG dihitung setengah kantong 10 KG di kapasitas (JADWAL_KANTONG_EXPR). */
+const setara5 = (qty5: number) => `setara ${angka(qty5 / 2)} kantong 10 KG`;
 
 interface HasilMuat {
   kunci: string;
@@ -203,6 +224,7 @@ function InputQty({
   nilai,
   disabled,
   terkunci,
+  petunjuk,
   onSimpan,
 }: {
   label: string;
@@ -210,6 +232,8 @@ function InputQty({
   disabled: boolean;
   /** Alasan qty tidak bisa diubah di sini (mis. > 1 baris jual) — input hanya-baca. */
   terkunci?: string | null;
+  /** Tooltip tambahan (mis. setara kantong 10 KG untuk 5 KG). */
+  petunjuk?: string;
   onSimpan: (qty: number) => Promise<boolean>;
 }) {
   const [teks, setTeks] = useState(String(nilai));
@@ -228,7 +252,7 @@ function InputQty({
   return (
     <label
       className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-      title={terkunci ?? undefined}
+      title={[terkunci, petunjuk].filter(Boolean).join(" — ") || undefined}
     >
       {label}
       <input
@@ -274,8 +298,8 @@ function IsiKartu({
   const input10 = bisaEdit && k.qtyJual10 != null;
   const input5 = bisaEdit && k.qtyJual5 != null;
   return (
-    <>
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-w-0 flex-1 basis-36 items-center gap-1.5">
         {pegangan}
         {/* Nomor drop sama dengan Validasi Rute: muatan cadangan tanpa nomor, ikon paket. */}
         {k.nomorDrop != null && (
@@ -294,11 +318,8 @@ function IsiKartu({
         <span className="min-w-0 truncate font-medium" title={k.mitra}>
           {k.mitra}
         </span>
-        <span className="ml-auto shrink-0 rounded bg-foreground/10 px-1.5 py-px text-[11px] font-semibold tabular-nums text-foreground">
-          {angka(k.kantong)}
-        </span>
       </div>
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
         {gandaKunci && <ChipGanda onClick={() => onGanda(gandaKunci)} />}
         {belum && k.sumber === "MARKETING" && (
           <span
@@ -347,11 +368,12 @@ function IsiKartu({
             nilai={k.qtyJual5 as number}
             disabled={sibuk}
             terkunci={k.barisJual5 > 1 ? PESAN_QTY_BARIS_JAMAK : null}
+            petunjuk={setara5(k.qty5)}
             onSimpan={(qty) => onUbahQty(k, "5kg", qty)}
           />
         ) : (
           k.qty5 > 0 && (
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground" title={setara5(k.qty5)}>
               5KG <span className="font-semibold text-foreground">{k.qty5.toLocaleString("id-ID")}</span>
             </span>
           )
@@ -365,11 +387,12 @@ function IsiKartu({
           </span>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
-const KELAS_KARTU = "flex min-w-0 max-w-full flex-col gap-1 rounded-lg border bg-background px-2 py-1.5 text-xs shadow-xs sm:max-w-[16rem]";
+/** Satu pesanan = satu baris (nama di kiri, qty & chip di kanan). */
+const KELAS_KARTU = "flex min-w-0 items-center rounded-md border bg-background px-2 py-1 text-xs";
 
 function Kartu({
   k,
@@ -425,6 +448,7 @@ function Kartu({
               type="button"
               {...seret.listeners}
               {...seret.attributes}
+              data-capture-hide="true"
               className="-ml-1 inline-flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:bg-muted active:cursor-grabbing"
               aria-label={`Seret ${k.mitra}`}
               title="Seret untuk memindah / mengatur urutan"
@@ -466,34 +490,146 @@ interface AksiKartu {
   onUbahQty: (k: KartuPesanan, variant: KantongVariant, qty: number) => Promise<boolean>;
 }
 
-function BarisPengiriman({ p, aksi }: { p: PengirimanKendaraan; aksi: AksiKartu }) {
+interface AksiPengiriman {
+  sibuk: boolean;
+  drivers: DriverOption[];
+  onGantiDriver: (p: PengirimanKendaraan, salesmanId: string | null) => void;
+}
+
+// Warna chip tahap; ikon gembok = sudah Selesai Muat (Terbit) — tidak bisa diubah lagi.
+const GAYA_TAHAP: Record<TahapPengiriman, { kelas: string; judul: string }> = {
+  Draf: { kelas: "bg-warning/15 text-warning", judul: "Draf — belum mulai muat" },
+  "Mulai Muat": {
+    kelas: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+    judul: "Sedang dimuat — masih bisa diubah sampai Selesai Muat",
+  },
+  "Selesai Muat": {
+    kelas: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+    judul: "Sudah Selesai Muat / DO terbit — tidak bisa diubah",
+  },
+  Pengiriman: { kelas: "bg-primary/15 text-primary", judul: "Kendaraan sudah berangkat — pengiriman berjalan" },
+  Terkirim: {
+    kelas: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+    judul: "Semua drop sudah diselesaikan driver",
+  },
+};
+
+function ChipTahap({ tahap, terkunci }: { tahap: TahapPengiriman; terkunci: boolean }) {
+  const gaya = GAYA_TAHAP[tahap];
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium", gaya.kelas)} title={gaya.judul}>
+      {terkunci && <Lock className="size-3" />}
+      {tahap}
+    </span>
+  );
+}
+
+const TANPA_DRIVER = "__tanpa_driver__";
+
+/** Driver pengiriman: bisa diganti selama Draf (termasuk setelah Mulai Muat); Terbit / saat ekspor gambar = teks. */
+function PilihDriver({ p, aksi, menangkap }: { p: PengirimanKendaraan; aksi: AksiPengiriman; menangkap: boolean }) {
+  const nama = p.driver ?? "Tanpa driver";
+  if (!p.draf || menangkap) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title="Driver">
+        <UserRound className="size-3.5 shrink-0" />
+        <span className={cn("truncate", p.driver ? "font-medium text-foreground" : "italic")}>{nama}</span>
+      </span>
+    );
+  }
+  // Driver tersimpan yang tidak ada di daftar (disembunyikan dari dropdown) tetap tampil sebagai pilihan.
+  const diluarDaftar = p.salesmanId != null && !aksi.drivers.some((d) => d.SalesmanID === p.salesmanId);
+  return (
+    <Select
+      value={p.salesmanId ?? TANPA_DRIVER}
+      disabled={aksi.sibuk}
+      onValueChange={(v) => {
+        const id = !v || v === TANPA_DRIVER ? null : v;
+        if (id !== p.salesmanId) aksi.onGantiDriver(p, id);
+      }}
+    >
+      <SelectTrigger
+        size="sm"
+        className="min-w-0 max-w-full gap-1 px-1.5 text-[11px]"
+        aria-label="Driver"
+        title="Ganti driver (bisa sampai Selesai Muat)"
+      >
+        <UserRound className="size-3.5 text-muted-foreground" />
+        <SelectValue>
+          {(v: string) => (v === TANPA_DRIVER ? "Tanpa driver" : (aksi.drivers.find((d) => d.SalesmanID === v)?.Name ?? p.driver ?? v))}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={TANPA_DRIVER}>Tanpa driver</SelectItem>
+        {diluarDaftar && <SelectItem value={p.salesmanId as string}>{nama}</SelectItem>}
+        {aksi.drivers.map((d) => (
+          <SelectItem key={d.SalesmanID} value={d.SalesmanID}>
+            {d.Name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** "10KG 120 · 5KG 40 → 140 kantong" — total setara 10 KG yang dipakai cek kapasitas. */
+function RingkasMuatan({ pesanan }: { pesanan: KartuPesanan[] }) {
+  const m = ringkasMuatan(pesanan);
+  const bagian = [m.qty10 > 0 && `10KG ${angka(m.qty10)}`, m.qty5 > 0 && `5KG ${angka(m.qty5)}`].filter(Boolean);
+  if (bagian.length === 0) return null;
+  return (
+    <p
+      className="text-[11px] tabular-nums text-muted-foreground"
+      title="Kantong setara 10 KG — 5 KG dihitung setengah kantong, sama dengan perhitungan kapasitas"
+    >
+      {bagian.join(" · ")} → <span className="font-semibold text-foreground">{angka(m.setara)} kantong</span>
+    </p>
+  );
+}
+
+function BarisPengiriman({
+  p,
+  aksi,
+  aksiPengiriman,
+  menangkap,
+}: {
+  p: PengirimanKendaraan;
+  aksi: AksiKartu;
+  aksiPengiriman: AksiPengiriman;
+  menangkap: boolean;
+}) {
   const terkunci = !p.draf;
   const jumlahCadangan = p.pesanan.filter((k) => k.cadangan).length;
   const wadah: WadahSeret = { jenis: "pengiriman", jadwalId: p.jadwalId, draf: p.draf };
+  const terjauh = p.lokasiTerjauh ? [p.lokasiTerjauh.kecamatan, p.lokasiTerjauh.wilayah].filter(Boolean).join(", ") : null;
   return (
-    <div className={cn("flex flex-col gap-2 px-3 py-2.5 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-4", terkunci && "bg-muted/40")}>
-      <div className={cn("flex flex-col gap-1.5", terkunci && "opacity-70")}>
+    <div className={cn("flex flex-col gap-2 px-3 py-2.5", terkunci && "bg-muted/40")}>
+      <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2">
           <span className="font-display text-base font-semibold tabular-nums">{formatTime(p.jam)}</span>
-          {terkunci ? (
-            <span
-              className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-              title="Sudah Selesai Muat / DO terbit — tidak bisa diubah"
-            >
-              <Lock className="size-3" />
-              Terbit
-            </span>
-          ) : (
-            <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">Draf</span>
-          )}
+          <ChipTahap tahap={p.tahap} terkunci={terkunci} />
           <span className="ml-auto text-[11px] text-muted-foreground">
             {p.pesanan.length - jumlahCadangan} pesanan
             {jumlahCadangan > 0 && ` +${jumlahCadangan} cadangan`}
           </span>
         </div>
-        <BarKapasitas terisi={p.terisi} kapasitas={p.kapasitas} terkunci={terkunci} />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <PilihDriver p={p} aksi={aksiPengiriman} menangkap={menangkap} />
+          {terjauh && (
+            <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title="Drop terjauh dari pabrik">
+              <MapPin className="size-3.5 shrink-0" />
+              <span className="truncate">
+                Terjauh: <span className="font-medium text-foreground">{terjauh}</span>
+              </span>
+            </span>
+          )}
+        </div>
+        <div className={cn("flex flex-col gap-1", terkunci && "opacity-70")}>
+          <BarKapasitas terisi={p.terisi} kapasitas={p.kapasitas} terkunci={terkunci} />
+          <RingkasMuatan pesanan={p.pesanan} />
+        </div>
       </div>
-      <WadahLepas wadah={wadah} disabled={terkunci} className={cn("flex min-h-9 flex-wrap content-start gap-1.5 p-0.5", terkunci && "opacity-70")}>
+      <WadahLepas wadah={wadah} disabled={terkunci} className={cn("flex min-h-9 flex-col gap-1 p-0.5", terkunci && "opacity-70")}>
         {p.pesanan.map((k) => (
           <Kartu key={k.jadwalDetailId ?? k.salesOrderId} k={k} wadah={wadah} {...aksi} />
         ))}
@@ -506,7 +642,7 @@ function BarisPengiriman({ p, aksi }: { p: PengirimanKendaraan; aksi: AksiKartu 
 function BarisSlotBaru({ slot, sibuk, onHapus }: { slot: SlotBaru; sibuk: boolean; onHapus: () => void }) {
   const wadah: WadahSeret = { jenis: "baru", armadaId: slot.armadaId, jam: slot.jam };
   return (
-    <div className="flex flex-col gap-2 px-3 py-2.5 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-4">
+    <div className="flex flex-col gap-2 px-3 py-2.5">
       <div className="flex items-center gap-2">
         <span className="font-display text-base font-semibold tabular-nums">{formatTime(slot.jam)}</span>
         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">Baru</span>
@@ -555,43 +691,204 @@ function TambahPengiriman({ sibuk, onTambah }: { sibuk: boolean; onTambah: (hhmm
   );
 }
 
+const KELAS_KARTU_KENDARAAN = "overflow-hidden rounded-xl border bg-card";
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "armada";
+
+/**
+ * Satu kartu grid = satu pengiriman nyata, dengan tombol Bagikan (salin/unduh
+ * PNG, pola kartu Piutang Es Balok). Saat ekspor: pegangan seret, "+
+ * Pengiriman baru" & tombol Bagikan disembunyikan (data-capture-hide), driver
+ * tampil sebagai teks.
+ */
+function KartuPengiriman({
+  k,
+  p,
+  tanggal,
+  kepala,
+  aksi,
+  aksiPengiriman,
+  ekor,
+}: {
+  k: KendaraanPapan;
+  p: PengirimanKendaraan;
+  tanggal: string;
+  kepala: (kanan: ReactNode) => ReactNode;
+  aksi: AksiKartu;
+  aksiPengiriman: AksiPengiriman;
+  ekor: ReactNode;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const [menangkap, setMenangkap] = useState(false);
+  const [mengekspor, setMengekspor] = useState(false);
+
+  async function tangkapPng(): Promise<Blob> {
+    if (!ref.current) throw new Error("Kartu tidak ditemukan.");
+    setMenangkap(true);
+    // Tunggu React menerapkan tampilan ekspor (driver jadi teks) sebelum dibaca.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    try {
+      const node = ref.current;
+      if (!node) throw new Error("Kartu tidak ditemukan.");
+      const { toBlob } = await import("html-to-image");
+      const bg = getComputedStyle(node).backgroundColor;
+      const blob = await toBlob(node, {
+        pixelRatio: 2,
+        backgroundColor: bg,
+        filter: (n) => !(n instanceof HTMLElement && n.dataset.captureHide === "true"),
+      });
+      if (!blob) throw new Error("Gagal membuat gambar.");
+      return blob;
+    } finally {
+      setMenangkap(false);
+    }
+  }
+
+  async function salin() {
+    setMengekspor(true);
+    try {
+      const blob = await tangkapPng();
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      toast.success("Gambar disalin ke clipboard.");
+    } catch {
+      toast.error("Gagal menyalin kartu ke clipboard.");
+    } finally {
+      setMengekspor(false);
+    }
+  }
+
+  async function unduh() {
+    setMengekspor(true);
+    try {
+      const blob = await tangkapPng();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `pengiriman-${slug(k.nama)}-${getWibTimeHHmm(new Date(p.jam)).replace(":", "")}-${tanggal}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("Gagal mengunduh kartu.");
+    } finally {
+      setMengekspor(false);
+    }
+  }
+
+  const bagikan = (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6"
+            title="Bagikan"
+            aria-label="Bagikan pengiriman"
+            data-capture-hide="true"
+            disabled={mengekspor}
+          />
+        }
+      >
+        {mengekspor ? <Loader2 className="size-3.5 animate-spin" /> : <Share2 className="size-3.5" />}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" data-capture-hide="true">
+        <DropdownMenuItem onClick={salin}>
+          <Copy className="size-3.5" />
+          Salin
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={unduh}>
+          <Download className="size-3.5" />
+          Unduh
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  return (
+    <section ref={ref} className={KELAS_KARTU_KENDARAAN} aria-label={`${k.nama} ${formatTime(p.jam)}`}>
+      {kepala(bagikan)}
+      <BarisPengiriman p={p} aksi={aksi} aksiPengiriman={aksiPengiriman} menangkap={menangkap} />
+      {ekor}
+    </section>
+  );
+}
+
 function BarisKendaraan({
   k,
   slot,
+  tanggal,
   aksi,
+  aksiPengiriman,
   onTambahSlot,
   onHapusSlot,
 }: {
   k: KendaraanPapan;
   slot: SlotBaru[];
+  tanggal: string;
   aksi: AksiKartu;
+  aksiPengiriman: AksiPengiriman;
   onTambahSlot: (armadaId: number, hhmm: string) => void;
   onHapusSlot: (s: SlotBaru) => void;
 }) {
-  const total = k.pengiriman.reduce((t, p) => t + p.terisi, 0);
+  // Satu kartu grid per pengiriman (kendaraan yang sama tetap kartu terpisah);
+  // "+ Pengiriman baru" ada di kartu terakhir kendaraan itu.
+  const jumlah = k.pengiriman.length + slot.length;
+  const kepala = (ke: number | null, kanan?: ReactNode) => (
+    <header className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
+      <Truck className="size-4 shrink-0 text-muted-foreground" />
+      <h3 className="truncate text-sm font-semibold">{k.nama}</h3>
+      <ChipPlat plat={k.plat} />
+      <span className="rounded bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground ring-1 ring-border">
+        Kapasitas <span className="font-semibold text-foreground">{k.kapasitas != null ? angka(k.kapasitas) : "-"}</span>
+      </span>
+      <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
+        {ke == null ? "Belum ada pengiriman" : jumlah > 1 ? `Pengiriman ${ke} dari ${jumlah}` : "1 pengiriman"}
+      </span>
+      {kanan}
+    </header>
+  );
+  const tambah = <TambahPengiriman sibuk={aksi.sibuk} onTambah={(hhmm) => onTambahSlot(k.armadaId, hhmm)} />;
+
+  if (jumlah === 0) {
+    return (
+      <section className={KELAS_KARTU_KENDARAAN} aria-label={k.nama}>
+        {kepala(null)}
+        {tambah}
+      </section>
+    );
+  }
   return (
-    <section className="overflow-hidden rounded-xl border bg-card" aria-label={k.nama}>
-      <header className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
-        <Truck className="size-4 shrink-0 text-muted-foreground" />
-        <h3 className="truncate text-sm font-semibold">{k.nama}</h3>
-        <ChipPlat plat={k.plat} />
-        <span className="rounded bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground ring-1 ring-border">
-          Kapasitas <span className="font-semibold text-foreground">{k.kapasitas != null ? angka(k.kapasitas) : "-"}</span>
-        </span>
-        <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
-          {k.pengiriman.length > 0 ? `${k.pengiriman.length} pengiriman · ${angka(total)} kantong` : "Belum ada pengiriman"}
-        </span>
-      </header>
-      <div className="flex flex-col divide-y">
-        {k.pengiriman.map((p) => (
-          <BarisPengiriman key={p.jadwalId} p={p} aksi={aksi} />
-        ))}
-        {slot.map((s) => (
-          <BarisSlotBaru key={s.jam} slot={s} sibuk={aksi.sibuk} onHapus={() => onHapusSlot(s)} />
-        ))}
-        <TambahPengiriman sibuk={aksi.sibuk} onTambah={(hhmm) => onTambahSlot(k.armadaId, hhmm)} />
-      </div>
-    </section>
+    <>
+      {k.pengiriman.map((p, i) => (
+        <KartuPengiriman
+          key={p.jadwalId}
+          k={k}
+          p={p}
+          tanggal={tanggal}
+          kepala={(kanan) => kepala(i + 1, kanan)}
+          aksi={aksi}
+          aksiPengiriman={aksiPengiriman}
+          ekor={
+            i + 1 === jumlah && (
+              <div className="border-t" data-capture-hide="true">
+                {tambah}
+              </div>
+            )
+          }
+        />
+      ))}
+      {slot.map((s, i) => (
+        <section key={s.jam} className={KELAS_KARTU_KENDARAAN} aria-label={`${k.nama} ${formatTime(s.jam)}`}>
+          {kepala(k.pengiriman.length + i + 1)}
+          <BarisSlotBaru slot={s} sibuk={aksi.sibuk} onHapus={() => onHapusSlot(s)} />
+          {k.pengiriman.length + i + 1 === jumlah && <div className="border-t">{tambah}</div>}
+        </section>
+      ))}
+    </>
   );
 }
 
@@ -599,7 +896,7 @@ function BarisBelumDijadwalkan({ daftar, aksi }: { daftar: KartuPesanan[]; aksi:
   const total = daftar.reduce((t, k) => t + k.kantong, 0);
   const wadah: WadahSeret = { jenis: "belum" };
   return (
-    <section className="overflow-hidden rounded-xl border border-dashed bg-card" aria-label="Belum Dijadwalkan">
+    <section className="col-span-full overflow-hidden rounded-xl border border-dashed bg-card" aria-label="Belum Dijadwalkan">
       <header className="flex flex-wrap items-center gap-2 border-b border-dashed bg-muted/30 px-3 py-2">
         <CircleDashed className="size-4 shrink-0 text-muted-foreground" />
         <h3 className="text-sm font-semibold">Belum Dijadwalkan</h3>
@@ -609,12 +906,12 @@ function BarisBelumDijadwalkan({ daftar, aksi }: { daftar: KartuPesanan[]; aksi:
         <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{angka(total)} kantong</span>
         <p className="w-full text-[11px] text-muted-foreground">Ambil Sendiri &amp; pesanan ber-DO tidak tampil di sini.</p>
       </header>
-      <WadahLepas wadah={wadah} disabled={false} className="flex min-h-12 flex-wrap gap-1.5 p-3">
+      <WadahLepas wadah={wadah} disabled={false} className="grid min-h-12 gap-1 p-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {daftar.map((k) => (
           <Kartu key={k.salesOrderId} k={k} wadah={wadah} {...aksi} />
         ))}
         {daftar.length === 0 && (
-          <p className="text-xs text-muted-foreground">Semua pesanan tanggal ini sudah dijadwalkan. Seret kartu ke sini untuk mengeluarkannya dari pengiriman.</p>
+          <p className="col-span-full text-xs text-muted-foreground">Semua pesanan tanggal ini sudah dijadwalkan. Seret kartu ke sini untuk mengeluarkannya dari pengiriman.</p>
         )}
       </WadahLepas>
     </section>
@@ -761,7 +1058,7 @@ function cariKartu(papan: PapanKendaraan, salesOrderId: string): { kartu: KartuP
   return kartu ? { kartu, pengiriman: null } : null;
 }
 
-export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
+export function PemesananPapanKendaraan({ todayISO, drivers }: { todayISO: string; drivers: DriverOption[] }) {
   const [tanggal, setTanggal] = useState(todayISO);
   const [versi, setVersi] = useState(0);
   const kunci = `${tanggal}#${versi}`;
@@ -1001,6 +1298,21 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
     void jalankanPindah(letak.kartu, tujuan, info ?? { armadaId: penuh.armadaId, armadaNama: penuh.armadaNama, jam: penuh.jam, keterangan: penuh.keterangan }, penuh.qtyTertunda);
   }
 
+  async function gantiDriver(p: PengirimanKendaraan, salesmanId: string | null) {
+    if (!papan || sibuk) return;
+    setSibuk(true);
+    const nama = salesmanId == null ? null : (drivers.find((d) => d.SalesmanID === salesmanId)?.Name ?? salesmanId);
+    setSementara(ubahPengiriman(papan, (x) => (x.jadwalId === p.jadwalId ? { ...x, salesmanId, driver: nama } : x)));
+    const res = await ubahDriverPengirimanAction(p.jadwalId, salesmanId).catch(() => null);
+    setSibuk(false);
+    if (!res || !res.success) {
+      gagal(res && !res.success ? res.error : "Gagal menyimpan driver.");
+      return;
+    }
+    toast.success(salesmanId == null ? "Driver dikosongkan." : `Driver diganti ke ${nama}.`);
+    muatUlang();
+  }
+
   function tambahSlot(armadaId: number, hhmm: string) {
     const jam = resolveBusinessDateTime(tanggal, hhmm);
     if (Number.isNaN(jam.getTime())) return;
@@ -1013,6 +1325,7 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
   const jumlahPengiriman = papan?.kendaraan.reduce((t, k) => t + k.pengiriman.length, 0) ?? 0;
   const kendaraanTerpakai = papan?.kendaraan.filter((k) => k.pengiriman.length > 0).length ?? 0;
   const aksi: AksiKartu = { sibuk: sibuk || memuat, onGanda: bukaGanda, onUbahQty: ubahQty };
+  const aksiPengiriman: AksiPengiriman = { sibuk: sibuk || memuat, drivers, onGantiDriver: (p, id) => void gantiDriver(p, id) };
 
   return (
     <div className="flex flex-col gap-3">
@@ -1064,19 +1377,21 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
 
       {papan && (
         <DndContext sensors={sensors} collisionDetection={deteksiTabrakan} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDiseret(null)}>
-          <div className={cn("flex flex-col gap-3 transition-opacity", memuat && !sementara && "pointer-events-none opacity-50")}>
+          <div className={cn("grid items-start gap-3 transition-opacity md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4", memuat && !sementara && "pointer-events-none opacity-50")}>
             {papan.kendaraan.map((k) => (
               <BarisKendaraan
                 key={k.armadaId}
                 k={k}
                 slot={slotHariIni.filter((s) => s.armadaId === k.armadaId)}
+                tanggal={papan.businessDate}
                 aksi={aksi}
+                aksiPengiriman={aksiPengiriman}
                 onTambahSlot={tambahSlot}
                 onHapusSlot={(s) => setSlot((daftar) => daftar.filter((x) => x !== s))}
               />
             ))}
             {papan.kendaraan.length === 0 && (
-              <p className="rounded-lg border py-6 text-center text-sm text-muted-foreground">Tidak ada kendaraan.</p>
+              <p className="col-span-full rounded-lg border py-6 text-center text-sm text-muted-foreground">Tidak ada kendaraan.</p>
             )}
             <BarisBelumDijadwalkan daftar={papan.belumDijadwalkan} aksi={aksi} />
           </div>

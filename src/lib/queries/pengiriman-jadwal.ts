@@ -801,10 +801,12 @@ export async function getDriverTimeline(salesmanId: string, businessDateISO: str
 // DurasiMenit (Terbit, already travel-only — see startBerangkat) over the
 // haversine heuristic (Draft, or a legacy Terbit row created before
 // DurasiMenit existed).
-async function estimateTravelMinutesForJadwal(
+// Exported for Pemesanan's Papan Kendaraan (lokasi terjauh per pengiriman) —
+// only JadwalID + DurasiMenit are read from each row.
+export async function estimateTravelMinutesForJadwal(
   pool: sql.ConnectionPool,
   pabrik: { latitude: number; longitude: number },
-  jadwalRows: Omit<JadwalCard, "JamKembaliAktual" | "LokasiTerjauh" | "HealthCheck">[]
+  jadwalRows: Pick<JadwalCard, "JadwalID" | "DurasiMenit">[]
 ): Promise<{
   travelByJadwalId: Map<number, number>;
   farthestByJadwalId: Map<number, { Wilayah: string; Kecamatan: string | null } | null>;

@@ -38,6 +38,7 @@ import {
   getBarisKelompokGanda,
   getPapanKendaraan,
   pindahkanPesanan,
+  ubahDriverPengiriman,
   ubahQtyPesanan,
   type HasilPindah,
   type HasilUbahQty,
@@ -153,6 +154,20 @@ export async function aturUrutanDropAction(jadwalId: number, urutanJadwalDetailI
       // updateJadwalUrutan menulis per baris — bisa berhenti di tengah.
       revalidatePemesananPengiriman();
     }
+  });
+}
+
+// Ganti driver pengiriman dari kartu Papan Kendaraan (sampai Selesai Muat).
+// salesmanId null = tanpa driver.
+export async function ubahDriverPengirimanAction(jadwalId: number, salesmanId: string | null): Promise<ActionResult<void>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    if (!Number.isInteger(jadwalId)) throw new AppError("Pengiriman tidak valid.");
+    if (salesmanId != null && (typeof salesmanId !== "string" || salesmanId.length === 0 || salesmanId.length > 16)) {
+      throw new AppError("Driver tidak valid.");
+    }
+    await ubahDriverPengiriman(jadwalId, salesmanId);
+    revalidatePemesananPengiriman();
   });
 }
 

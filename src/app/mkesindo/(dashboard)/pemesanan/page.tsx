@@ -125,7 +125,7 @@ export default async function PemesananPage({
       {/* Tampilan Kendaraan memuat datanya sendiri dari klien (tanggal
           operasional tunggal, bukan rentang filter) — daftar di bawah tidak
           dipasang selama tampilan itu aktif. */}
-      <IsiTampilanPemesanan kendaraan={<PemesananPapanKendaraan todayISO={todayISO} />}>
+      <IsiTampilanPemesanan kendaraan={<PemesananPapanKendaraan todayISO={todayISO} drivers={drivers} />}>
         <Suspense fallback={<PemesananListLoadingBar />}>
           <PemesananListSection filter={soListFilter} armadaList={armadaList} drivers={drivers} todayISO={todayISO} />
         </Suspense>

@@ -4,9 +4,12 @@
 // jadwal itu sekaligus, SO bertanggal operasional itu, qty/DO/sumber per SO
 // lewat satu sub-query, tanda "bukan ganda"). Tanpa N+1 per jadwal. Sengaja
 // TIDAK memakai getPengirimanBoard: itu ikut menghitung estimasi rute OSRM,
-// jam kembali, health check & DO eksternal yang tidak dipakai papan ini.
+// jam kembali, health check & DO eksternal yang tidak dipakai papan ini —
+// hanya helper lokasi terjauhnya (estimateTravelMinutesForJadwal, satu kueri
+// stop untuk semua jadwal) yang dipakai ulang.
 import { getPool, sql } from "@/lib/db";
 import { getArmadaList } from "@/lib/queries/armada";
+import { getPabrikLocation } from "@/lib/queries/pabrik-location";
 import {
   JADWAL_BONUS_QTY_EXPR,
   JADWAL_KANTONG_10KG_EXPR,
@@ -15,13 +18,16 @@ import {
   addSalesOrdersToJadwal,
   cariJadwalTumpangTindih,
   createJadwalDraft,
+  estimateTravelMinutesForJadwal,
   findDraftJadwalByArmadaAndTime,
   getLokasiStopSalesOrder,
   perkiraanSelesaiJadwal,
   removeSalesOrderFromJadwal,
   terapkanLokasiStopSalesOrder,
+  updateJadwalDriverTime,
   updateJadwalUrutan,
 } from "@/lib/queries/pengiriman-jadwal";
+import { getDriverOptions } from "@/lib/queries/delivery";
 import { KANTONG_VARIANTS, updateSalesOrderDetailQty, type KantongVariant } from "@/lib/queries/sales-order";
 import { AppError } from "@/lib/action-result";
 import { muat, pilihanSaatPenuh, type PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
@@ -35,6 +41,7 @@ import { kunciGandaPerSo, tanggalOperasionalSo, uraiKunciGanda, type SoUntukGand
 import {
   susunPapanKendaraan,
   type JadwalMentah,
+  type LokasiTerjauh,
   type PapanKendaraan,
   type PesananMentah,
   type StopMentah,
@@ -141,11 +148,38 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
       return new Map<string, SumberPesanan>();
     });
 
-  const [armadaList, jadwalRes, stopRes, soRes, qtyRes, doRes, diabaikan, sumber] = await Promise.all([
+  // Header jadwal + driver + jam muat/berangkat (tahap pengiriman).
+  const jadwalPromise = req().query(`
+    SELECT j.JadwalID, j.ArmadaID, j.JamJadwal, j.Status, j.SalesmanID, sm.Name AS DriverNama,
+           j.JamMulaiMuat, j.JamAktualBerangkat, j.DurasiMenit
+    FROM DashboardPengirimanJadwal j
+    LEFT JOIN Salesman sm ON sm.SalesmanID = j.SalesmanID
+    WHERE ${WHERE_JADWAL}
+  `);
+  // Lokasi terjauh per pengiriman: helper yang sama dengan Papan Pengiriman
+  // (satu kueri stop untuk semua jadwal tanggal itu), berjalan sejajar dengan
+  // kueri lain begitu header jadwal tersedia. Gagal → tanpa lokasi terjauh.
+  const terjauhPromise = Promise.all([jadwalPromise, getPabrikLocation()])
+    .then(async ([res, pabrik]) => {
+      const baris = res.recordset as { JadwalID: number; DurasiMenit: number | null }[];
+      const { farthestByJadwalId } = await estimateTravelMinutesForJadwal(pool, pabrik, baris);
+      return farthestByJadwalId;
+    })
+    .catch((err) => {
+      console.error("getPapanKendaraan: lokasi terjauh", err);
+      return new Map<number, { Wilayah: string; Kecamatan: string | null } | null>();
+    });
+
+  const [armadaList, jadwalRes, stopRes, soRes, qtyRes, doRes, diabaikan, sumber, terjauh] = await Promise.all([
     getArmadaList(),
-    req().query(`SELECT j.JadwalID, j.ArmadaID, j.JamJadwal, j.Status FROM DashboardPengirimanJadwal j WHERE ${WHERE_JADWAL}`),
+    jadwalPromise,
     req().query(`
-      SELECT jd.JadwalID, jd.JadwalDetailID, jd.Urutan, CAST(so.IsDeleted AS int) AS SoTerhapus, ${KOLOM_SO}
+      SELECT jd.JadwalID, jd.JadwalDetailID, jd.Urutan, CAST(so.IsDeleted AS int) AS SoTerhapus,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM DashboardPengirimanStopDelivery sd
+          WHERE sd.JadwalDetailID = jd.JadwalDetailID AND sd.JamSelesai IS NOT NULL
+        ) THEN 1 ELSE 0 END AS StopSelesai,
+        ${KOLOM_SO}
       FROM DashboardPengirimanJadwal j
       JOIN DashboardPengirimanJadwalDetail jd ON jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
       JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID
@@ -178,6 +212,7 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     req().query(`SELECT DISTINCT d.SalesOrderID FROM DeliveryOrder d WHERE d.IsDeleted = 0 AND d.SalesOrderID IN (${SO_PAPAN})`),
     diabaikanPromise,
     sumberPromise,
+    terjauhPromise,
   ]);
 
   const qtyPer = new Map((qtyRes.recordset as BarisQty[]).map((q) => [q.SalesOrderID, q]));
@@ -202,14 +237,33 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     };
   }
 
+  const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
   const jadwal: JadwalMentah[] = (
-    jadwalRes.recordset as { JadwalID: number; ArmadaID: number; JamJadwal: Date; Status: string }[]
-  ).map((j) => ({
-    jadwalId: j.JadwalID,
-    armadaId: j.ArmadaID,
-    jam: new Date(j.JamJadwal).toISOString(),
-    status: j.Status === "Draft" ? "Draft" : "Terbit",
-  }));
+    jadwalRes.recordset as {
+      JadwalID: number;
+      ArmadaID: number;
+      JamJadwal: Date;
+      Status: string;
+      SalesmanID: string | null;
+      DriverNama: string | null;
+      JamMulaiMuat: Date | null;
+      JamAktualBerangkat: Date | null;
+    }[]
+  ).map((j) => {
+    const t = terjauh.get(j.JadwalID);
+    const lokasiTerjauh: LokasiTerjauh | null = t ? { wilayah: t.Wilayah, kecamatan: t.Kecamatan?.trim() || null } : null;
+    return {
+      jadwalId: j.JadwalID,
+      armadaId: j.ArmadaID,
+      jam: new Date(j.JamJadwal).toISOString(),
+      status: j.Status === "Draft" ? "Draft" : "Terbit",
+      jamMulaiMuat: iso(j.JamMulaiMuat),
+      jamAktualBerangkat: iso(j.JamAktualBerangkat),
+      salesmanId: j.SalesmanID ?? null,
+      driver: j.SalesmanID ? (j.DriverNama?.trim() || j.SalesmanID) : null,
+      lokasiTerjauh,
+    };
+  });
 
   // Stop yang SO-nya sudah di-soft-delete tetap ditampilkan (dan ikut terisi,
   // sama dengan cek kapasitas), tetapi ditandai.
@@ -218,6 +272,7 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     JadwalDetailID: number;
     Urutan: number;
     SoTerhapus: number;
+    StopSelesai: number;
   })[];
   const stops: StopMentah[] = stopRows.map((r) => ({
     ...keMentah(r),
@@ -225,6 +280,7 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     jadwalId: r.JadwalID,
     jadwalDetailId: r.JadwalDetailID,
     urutan: r.Urutan,
+    selesai: r.StopSelesai === 1,
   }));
 
   // Saring ulang dengan tanggalOperasionalSo yang sama dengan daftar.
@@ -702,4 +758,30 @@ export async function aturUrutanDrop(jadwalId: number, urutanJadwalDetailIds: nu
     ...urutanJadwalDetailIds.filter((id) => cadangan.has(id)),
   ];
   await updateJadwalUrutan(jadwalId, urutan);
+}
+
+/**
+ * Ganti driver satu pengiriman dari kartu — boleh sampai Selesai Muat (Status
+ * Draft, termasuk setelah Mulai Muat). Lewat updateJadwalDriverTime dengan
+ * JamJadwal yang SAMA: tanpa perubahan jam, cek tumpang tindih/gabung tidak
+ * berjalan (jadwal tidak pindah/menyatu), dan aturan Draft-saja-nya tetap
+ * berlaku. skipOrderTimeCheck: jam tidak berubah, jadi cek "jam sebelum SO"
+ * hanya bisa menolak karena TransDate SO digeser ERP (lihat komentar di
+ * updateJadwalDriverTime) — bukan karena keputusan di sini. SalesOrder.
+ * SalesmanID ikut disinkronkan oleh fungsi itu.
+ */
+export async function ubahDriverPengiriman(jadwalId: number, salesmanId: string | null): Promise<void> {
+  const pool = await getPool();
+  const header = await pool
+    .request()
+    .input("jadwalId", sql.Int, jadwalId)
+    .query(`SELECT JamJadwal, Status FROM DashboardPengirimanJadwal WHERE JadwalID = @jadwalId AND IsDeleted = 0`);
+  const h = header.recordset[0] as { JamJadwal: Date; Status: string } | undefined;
+  if (!h) throw new AppError("Pengiriman sudah tidak ada — muat ulang papan.");
+  if (h.Status !== "Draft") throw new AppError("Pengiriman sudah Selesai Muat — driver tidak bisa diganti lagi.");
+  if (salesmanId != null) {
+    const drivers = await getDriverOptions();
+    if (!drivers.some((d) => d.SalesmanID === salesmanId)) throw new AppError("Driver tidak ditemukan — muat ulang papan.");
+  }
+  await updateJadwalDriverTime(jadwalId, { jamJadwal: new Date(h.JamJadwal), salesmanId }, { skipOrderTimeCheck: true });
 }
