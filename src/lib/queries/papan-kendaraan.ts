@@ -1,4 +1,5 @@
-// Papan per Kendaraan di Pemesanan (spec 2026-11-30 "C") — data baca-saja.
+// Papan per Kendaraan di Pemesanan (spec 2026-11-30 "C") — data papan +
+// edit langsung (pindah pesanan, ubah qty, urutan drop; lihat bagian bawah).
 // SATU putaran paralel kueri batch (armada, jadwal tanggal itu, stop SEMUA
 // jadwal itu sekaligus, SO bertanggal operasional itu, qty/DO/sumber per SO
 // lewat satu sub-query, tanda "bukan ganda"). Tanpa N+1 per jadwal. Sengaja
@@ -11,11 +12,22 @@ import {
   JADWAL_KANTONG_10KG_EXPR,
   JADWAL_KANTONG_5KG_EXPR,
   JADWAL_KANTONG_EXPR,
+  addSalesOrdersToJadwal,
+  createJadwalDraft,
+  findDraftJadwalByArmadaAndTime,
+  getLokasiStopSalesOrder,
+  removeSalesOrderFromJadwal,
+  terapkanLokasiStopSalesOrder,
+  updateJadwalUrutan,
 } from "@/lib/queries/pengiriman-jadwal";
+import { KANTONG_VARIANTS, updateSalesOrderDetailQty, type KantongVariant } from "@/lib/queries/sales-order";
+import { AppError } from "@/lib/action-result";
+import { muat, pilihanSaatPenuh, type PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
+import { alasanTolakEdit, qtySah, selisihKantong, type StatusJadwal, type TujuanPindah } from "@/lib/papan-kendaraan-edit";
 import { MITRA_CADANGAN_EXISTS } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { getBukanGandaSejak } from "@/lib/queries/pemesanan-sumber";
 import { getSalesOrderList, muatKelompokGanda, type SalesOrderListRow } from "@/lib/queries/pemesanan";
-import { shiftDateISO } from "@/lib/business-date";
+import { getBusinessDateISO, shiftDateISO } from "@/lib/business-date";
 import { kunciGandaPerSo, tanggalOperasionalSo, uraiKunciGanda, type SoUntukGanda } from "@/lib/pemesanan-ganda";
 import {
   susunPapanKendaraan,
@@ -79,7 +91,15 @@ interface BarisQty {
   BonusQty: number;
   Qty10KG: number;
   Qty5KG: number;
+  Jual10KG: number | null;
+  Jual5KG: number | null;
 }
+
+// Qty baris JUAL per varian (ItemID jual, bukan baris bonus) — sama dengan
+// getEditableSalesOrderQty; NULL bila SO tidak punya baris itu.
+const QTY_JUAL_KOLOM = `
+  SUM(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["10kg"].itemId}' THEN sod.Qty END) AS Jual10KG,
+  SUM(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["5kg"].itemId}' THEN sod.Qty END) AS Jual5KG`;
 
 /**
  * Papan per kendaraan untuk satu tanggal operasional.
@@ -140,7 +160,8 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     req().query(`
       SELECT sod.SalesOrderID,
              ${JADWAL_KANTONG_EXPR} AS Qty, ${JADWAL_BONUS_QTY_EXPR} AS BonusQty,
-             ${JADWAL_KANTONG_10KG_EXPR} AS Qty10KG, ${JADWAL_KANTONG_5KG_EXPR} AS Qty5KG
+             ${JADWAL_KANTONG_10KG_EXPR} AS Qty10KG, ${JADWAL_KANTONG_5KG_EXPR} AS Qty5KG,
+             ${QTY_JUAL_KOLOM}
       FROM SalesOrderDetail sod
       WHERE sod.SalesOrderID IN (${SO_PAPAN})
       GROUP BY sod.SalesOrderID
@@ -163,6 +184,8 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
       qty10: Number(q?.Qty10KG ?? 0),
       qty5: Number(q?.Qty5KG ?? 0),
       bonus: Number(q?.BonusQty ?? 0),
+      qtyJual10: q?.Jual10KG == null ? null : Number(q.Jual10KG),
+      qtyJual5: q?.Jual5KG == null ? null : Number(q.Jual5KG),
       cadangan: r.IsCadangan === 1,
       jamDiminta: r.DueDate ? new Date(r.DueDate).toISOString() : null,
     };
@@ -251,4 +274,320 @@ export async function getBarisKelompokGanda(kunci: string): Promise<SalesOrderLi
     to: shiftDateISO(urai.tanggalOperasional, 7),
     salesOrderIds: kelompok.map((s) => s.salesOrderId),
   });
+}
+
+// ───────────────────────── Edit langsung (Task 6) ─────────────────────────
+// Kapasitas di papan ini MEMBLOKIR: bila tujuan tidak muat, server
+// mengembalikan { hasil: "penuh", pilihan } TANPA mengubah apa pun, dan
+// pengguna memilih alternatif. Batas keras assertWithinCapacity di
+// addSalesOrdersToJadwal/createJadwalDraft tetap aktif (opsi kosong) sebagai
+// pengaman bila dua pengguna mengisi pengiriman yang sama bersamaan.
+
+export type PilihanPenuh = { kendaraanSama: PengirimanRingkas[]; jamSama: PengirimanRingkas[] };
+export type HasilPindah = { hasil: "dipindah" } | { hasil: "penuh"; pilihan: PilihanPenuh };
+export type HasilUbahQty = { hasil: "diubah" } | { hasil: "penuh"; pilihan: PilihanPenuh };
+
+/**
+ * Semua pengiriman SATU tanggal operasional dalam bentuk ringkas (untuk
+ * muat/pilihanSaatPenuh — fungsi itu mengandaikan satu tanggal saja).
+ * terisi = jumlah kantong semua stop aktif (konvensi sumSalesOrderQty: SO
+ * terhapus & cadangan ikut terhitung); kapasitas = KapasitasMaks armada
+ * aktif (armada terhapus → tanpa batas, sama dengan assertWithinCapacity).
+ */
+export async function getPengirimanRingkasTanggal(businessDate: string): Promise<PengirimanRingkas[]> {
+  const pool = await getPool();
+  const res = await pool.request().input("tgl", sql.Date, businessDate).query(`
+    SELECT j.JadwalID, j.ArmadaID, j.JamJadwal, j.Status, a.Nama, a.KapasitasMaks,
+      ISNULL((
+        SELECT ${JADWAL_KANTONG_EXPR}
+        FROM DashboardPengirimanJadwalDetail jd
+        JOIN SalesOrderDetail sod ON sod.SalesOrderID = jd.SalesOrderID
+        WHERE jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
+      ), 0) AS Terisi
+    FROM DashboardPengirimanJadwal j
+    LEFT JOIN DashboardArmada a ON a.ArmadaID = j.ArmadaID AND a.IsDeleted = 0
+    WHERE ${WHERE_JADWAL}
+  `);
+  return (
+    res.recordset as {
+      JadwalID: number;
+      ArmadaID: number;
+      JamJadwal: Date;
+      Status: string;
+      Nama: string | null;
+      KapasitasMaks: number | null;
+      Terisi: number;
+    }[]
+  ).map((r) => ({
+    jadwalId: r.JadwalID,
+    armadaId: r.ArmadaID,
+    armadaNama: r.Nama ?? `Armada #${r.ArmadaID}`,
+    jam: new Date(r.JamJadwal).toISOString(),
+    kapasitas: r.KapasitasMaks == null ? null : Number(r.KapasitasMaks),
+    terisi: Number(r.Terisi),
+    draf: r.Status === "Draft",
+  }));
+}
+
+interface InfoSo {
+  ada: boolean;
+  terhapus: boolean;
+  punyaDO: boolean;
+  takeAway: boolean;
+  kantong: number;
+  jual10: number | null;
+  jual5: number | null;
+  penugasan: { jadwalId: number; status: StatusJadwal }[];
+}
+
+async function getInfoSo(salesOrderId: string): Promise<InfoSo> {
+  const pool = await getPool();
+  const req = () => pool.request().input("so", sql.VarChar(16), salesOrderId);
+  const [soRes, jdRes] = await Promise.all([
+    req().query(`
+      SELECT CAST(so.IsDeleted AS int) AS Terhapus,
+        CASE WHEN EXISTS (SELECT 1 FROM DeliveryOrder d WHERE d.SalesOrderID = so.SalesOrderID AND d.IsDeleted = 0) THEN 1 ELSE 0 END AS PunyaDO,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM DashboardTakeAwayMuatan tam WHERE tam.SalesOrderID = so.SalesOrderID AND tam.IsDeleted = 0
+        ) THEN 1 ELSE 0 END AS TakeAway,
+        q.Kantong, q.Jual10KG, q.Jual5KG
+      FROM SalesOrder so
+      OUTER APPLY (
+        SELECT ISNULL(${JADWAL_KANTONG_EXPR}, 0) AS Kantong, ${QTY_JUAL_KOLOM}
+        FROM SalesOrderDetail sod WHERE sod.SalesOrderID = so.SalesOrderID
+      ) q
+      WHERE so.SalesOrderID = @so
+    `),
+    req().query(`
+      SELECT j.JadwalID, j.Status
+      FROM DashboardPengirimanJadwalDetail jd
+      JOIN DashboardPengirimanJadwal j ON j.JadwalID = jd.JadwalID AND j.IsDeleted = 0
+      WHERE jd.SalesOrderID = @so AND jd.IsDeleted = 0
+    `),
+  ]);
+  const so = soRes.recordset[0] as
+    | { Terhapus: number; PunyaDO: number; TakeAway: number; Kantong: number; Jual10KG: number | null; Jual5KG: number | null }
+    | undefined;
+  return {
+    ada: !!so,
+    terhapus: so?.Terhapus === 1,
+    punyaDO: so?.PunyaDO === 1,
+    takeAway: so?.TakeAway === 1,
+    kantong: Number(so?.Kantong ?? 0),
+    jual10: so?.Jual10KG == null ? null : Number(so.Jual10KG),
+    jual5: so?.Jual5KG == null ? null : Number(so.Jual5KG),
+    penugasan: (jdRes.recordset as { JadwalID: number; Status: string }[]).map((r) => ({
+      jadwalId: r.JadwalID,
+      status: r.Status === "Draft" ? "Draft" : "Terbit",
+    })),
+  };
+}
+
+function periksaInfoSo(info: InfoSo): { jadwalId: number } | null {
+  const alasan = alasanTolakEdit({ ...info, penugasan: info.penugasan.map((p) => p.status) });
+  if (alasan) throw new AppError(alasan);
+  return info.penugasan[0] ? { jadwalId: info.penugasan[0].jadwalId } : null;
+}
+
+// Satu SO bisa tercatat dua kali di draf yang sama bila overlap/merge
+// createJadwalDraft memasukkannya kembali ke pengiriman asalnya — hapus baris
+// yang BARU saja dibuat saja (JadwalDetailID terbesar), baris lama tetap.
+async function hapusBarisKembar(jadwalId: number, salesOrderId: string): Promise<void> {
+  const pool = await getPool();
+  await pool.request().input("jadwalId", sql.Int, jadwalId).input("so", sql.VarChar(16), salesOrderId).query(`
+    UPDATE DashboardPengirimanJadwalDetail SET IsDeleted = 1
+    WHERE JadwalDetailID = (
+      SELECT MAX(JadwalDetailID) FROM DashboardPengirimanJadwalDetail
+      WHERE JadwalID = @jadwalId AND SalesOrderID = @so AND IsDeleted = 0
+    )
+    AND (
+      SELECT COUNT(*) FROM DashboardPengirimanJadwalDetail
+      WHERE JadwalID = @jadwalId AND SalesOrderID = @so AND IsDeleted = 0
+    ) > 1
+  `);
+}
+
+/**
+ * Pindahkan satu pesanan (seret di Papan per Kendaraan).
+ * - Asal: Belum Dijadwalkan atau satu pengiriman Draf (alasanTolakEdit).
+ * - Tujuan { jadwalId }: harus Draf. Tujuan { armadaId, jam }: draf armada
+ *   itu di jam persis sama dipakai bila ada (findDraftJadwalByArmadaAndTime),
+ *   kalau tidak dibuat draf baru (createJadwalDraft — aturan overlap/merge
+ *   & jam-tidak-sebelum-SO tetap berlaku).
+ * - Kapasitas: tidak muat → { penuh, pilihan } tanpa perubahan.
+ * - Urutan tulis (fungsi yang ada tidak menerima transaksi): MASUK ke tujuan
+ *   dulu, baru KELUAR dari asal — kegagalan di tengah tidak pernah membuat
+ *   SO hilang dari kedua pengiriman (paling buruk tercatat di dua tempat,
+ *   dan pesan galat menyebutnya). Pola yang sama dengan reschedulePemesanan.
+ */
+export async function pindahkanPesanan(salesOrderId: string, tujuan: TujuanPindah): Promise<HasilPindah> {
+  const info = await getInfoSo(salesOrderId);
+  const asal = periksaInfoSo(info);
+
+  if (tujuan === "belum") {
+    if (asal) await removeSalesOrderFromJadwal(asal.jadwalId, salesOrderId);
+    return { hasil: "dipindah" };
+  }
+
+  const pool = await getPool();
+  let target: PengirimanRingkas;
+  let semua: PengirimanRingkas[];
+  let jadwalTujuan: number | null;
+  let jamBaru: Date | null = null;
+
+  if ("jadwalId" in tujuan) {
+    jadwalTujuan = tujuan.jadwalId;
+  } else {
+    jamBaru = new Date(tujuan.jam);
+    if (Number.isNaN(jamBaru.getTime())) throw new AppError("Jam pengiriman tidak valid.");
+    jadwalTujuan = await findDraftJadwalByArmadaAndTime(tujuan.armadaId, jamBaru);
+  }
+
+  if (jadwalTujuan != null) {
+    const header = await pool
+      .request()
+      .input("jadwalId", sql.Int, jadwalTujuan)
+      .query(`SELECT JamJadwal, Status FROM DashboardPengirimanJadwal WHERE JadwalID = @jadwalId AND IsDeleted = 0`);
+    const h = header.recordset[0] as { JamJadwal: Date; Status: string } | undefined;
+    if (!h) throw new AppError("Pengiriman tujuan sudah tidak ada — muat ulang papan.");
+    if (h.Status !== "Draft") throw new AppError("Pengiriman tujuan sudah Terbit — tidak bisa menerima pesanan.");
+    if (asal && asal.jadwalId === jadwalTujuan) return { hasil: "dipindah" };
+    semua = await getPengirimanRingkasTanggal(getBusinessDateISO(new Date(h.JamJadwal)));
+    const ketemu = semua.find((p) => p.jadwalId === jadwalTujuan);
+    if (!ketemu) throw new AppError("Pengiriman tujuan sudah tidak ada — muat ulang papan.");
+    target = ketemu;
+  } else {
+    const { armadaId } = tujuan as { armadaId: number };
+    const jam = jamBaru as Date;
+    const armada = await pool
+      .request()
+      .input("armadaId", sql.Int, armadaId)
+      .query(`SELECT Nama, KapasitasMaks FROM DashboardArmada WHERE ArmadaID = @armadaId AND IsDeleted = 0`);
+    const a = armada.recordset[0] as { Nama: string; KapasitasMaks: number | null } | undefined;
+    if (!a) throw new AppError("Kendaraan tidak ditemukan — muat ulang papan.");
+    semua = await getPengirimanRingkasTanggal(getBusinessDateISO(jam));
+    target = {
+      jadwalId: -1,
+      armadaId,
+      armadaNama: a.Nama,
+      jam: jam.toISOString(),
+      kapasitas: a.KapasitasMaks == null ? null : Number(a.KapasitasMaks),
+      terisi: 0,
+      draf: true,
+    };
+  }
+
+  if (!muat(target, info.kantong)) {
+    // Pengiriman asal tidak ditawarkan (pesanan sudah di sana).
+    const lain = semua.filter((p) => p.jadwalId !== asal?.jadwalId);
+    return { hasil: "penuh", pilihan: pilihanSaatPenuh(target, lain, info.kantong) };
+  }
+
+  let jadwalBaru: number;
+  if (jadwalTujuan != null) {
+    await addSalesOrdersToJadwal(jadwalTujuan, [salesOrderId]);
+    jadwalBaru = jadwalTujuan;
+  } else {
+    jadwalBaru = await createJadwalDraft({
+      armadaId: target.armadaId,
+      jamJadwal: jamBaru as Date,
+      salesOrderIds: [salesOrderId],
+    });
+  }
+
+  if (asal) {
+    if (jadwalBaru === asal.jadwalId) {
+      // createJadwalDraft menggabungkan ke draf asal (jam baru tumpang tindih
+      // dengan pengiriman asal) — kembalikan seperti semula.
+      await hapusBarisKembar(asal.jadwalId, salesOrderId);
+      throw new AppError(
+        "Jam itu tumpang tindih dengan pengiriman asal kendaraan ini — pesanan tetap di pengiriman asal. Pilih jam lain."
+      );
+    }
+    try {
+      // Lokasi pengiriman stop ikut terbawa (sama dengan reschedulePemesanan).
+      const lokasiLama = await getLokasiStopSalesOrder(asal.jadwalId, salesOrderId);
+      if (lokasiLama != null) await terapkanLokasiStopSalesOrder(jadwalBaru, salesOrderId, lokasiLama);
+      await removeSalesOrderFromJadwal(asal.jadwalId, salesOrderId);
+    } catch (err) {
+      console.error("pindahkanPesanan: keluar dari asal", err);
+      throw new AppError(
+        "Pesanan sudah masuk pengiriman tujuan, tetapi gagal dikeluarkan dari pengiriman asal — muat ulang papan dan keluarkan dari pengiriman asal."
+      );
+    }
+  }
+  return { hasil: "dipindah" };
+}
+
+/**
+ * Ubah qty jual satu varian dari kartu. Hanya SO Belum Dijadwalkan atau di
+ * pengiriman Draf. Bila bertambah dan pengiriman Draf-nya tidak muat →
+ * { penuh, pilihan } (pengiriman lain yang muat untuk total kantong BARU)
+ * tanpa perubahan.
+ */
+export async function ubahQtyPesanan(salesOrderId: string, variant: KantongVariant, qty: number): Promise<HasilUbahQty> {
+  if (variant !== "10kg" && variant !== "5kg") throw new AppError("Varian kantong tidak valid.");
+  if (!qtySah(qty)) throw new AppError("Qty harus bilangan bulat lebih dari 0.");
+  const info = await getInfoSo(salesOrderId);
+  const asal = periksaInfoSo(info);
+  const qtyLama = variant === "10kg" ? info.jual10 : info.jual5;
+  if (qtyLama == null) throw new AppError(`Pesanan ini tidak memiliki baris ${variant === "10kg" ? "10 KG" : "5 KG"}.`);
+  if (qtyLama === qty) return { hasil: "diubah" };
+
+  const selisih = selisihKantong(variant, qtyLama, qty);
+  if (asal && selisih > 0) {
+    const pool = await getPool();
+    const header = await pool
+      .request()
+      .input("jadwalId", sql.Int, asal.jadwalId)
+      .query(`SELECT JamJadwal FROM DashboardPengirimanJadwal WHERE JadwalID = @jadwalId AND IsDeleted = 0`);
+    const h = header.recordset[0] as { JamJadwal: Date } | undefined;
+    if (!h) throw new AppError("Pengiriman pesanan ini sudah tidak ada — muat ulang papan.");
+    const semua = await getPengirimanRingkasTanggal(getBusinessDateISO(new Date(h.JamJadwal)));
+    const sekarang = semua.find((p) => p.jadwalId === asal.jadwalId);
+    if (sekarang && !muat(sekarang, selisih)) {
+      return { hasil: "penuh", pilihan: pilihanSaatPenuh(sekarang, semua, info.kantong + selisih) };
+    }
+  }
+  await updateSalesOrderDetailQty(salesOrderId, variant, qty);
+  return { hasil: "diubah" };
+}
+
+/**
+ * Simpan urutan drop satu pengiriman Draf (updateJadwalUrutan). Daftar harus
+ * persis stop aktif pengiriman itu; muatan cadangan ditaruh di akhir oleh
+ * server juga (aturan Validasi Rute), apa pun urutan kirimannya.
+ */
+export async function aturUrutanDrop(jadwalId: number, urutanJadwalDetailIds: number[]): Promise<void> {
+  const pool = await getPool();
+  const [header, detail] = await Promise.all([
+    pool
+      .request()
+      .input("jadwalId", sql.Int, jadwalId)
+      .query(`SELECT Status FROM DashboardPengirimanJadwal WHERE JadwalID = @jadwalId AND IsDeleted = 0`),
+    pool.request().input("jadwalId", sql.Int, jadwalId).query(`
+      SELECT jd.JadwalDetailID, CASE WHEN ${MITRA_CADANGAN_EXISTS("so")} THEN 1 ELSE 0 END AS IsCadangan
+      FROM DashboardPengirimanJadwalDetail jd
+      JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID
+      WHERE jd.JadwalID = @jadwalId AND jd.IsDeleted = 0
+    `),
+  ]);
+  const status = (header.recordset[0] as { Status: string } | undefined)?.Status;
+  if (!status) throw new AppError("Pengiriman sudah tidak ada — muat ulang papan.");
+  if (status !== "Draft") throw new AppError("Pengiriman sudah Terbit — urutan drop terkunci.");
+  const baris = detail.recordset as { JadwalDetailID: number; IsCadangan: number }[];
+  const cadangan = new Set(baris.filter((b) => b.IsCadangan === 1).map((b) => b.JadwalDetailID));
+  const unik = new Set(urutanJadwalDetailIds);
+  if (
+    unik.size !== urutanJadwalDetailIds.length ||
+    unik.size !== baris.length ||
+    !baris.every((b) => unik.has(b.JadwalDetailID))
+  ) {
+    throw new AppError("Isi pengiriman sudah berubah — muat ulang papan lalu atur ulang urutannya.");
+  }
+  const urutan = [
+    ...urutanJadwalDetailIds.filter((id) => !cadangan.has(id)),
+    ...urutanJadwalDetailIds.filter((id) => cadangan.has(id)),
+  ];
+  await updateJadwalUrutan(jadwalId, urutan);
 }

@@ -33,7 +33,17 @@ import {
 } from "@/lib/queries/sales-order";
 import { getMitraPiutangSummary, type MitraPiutangSummary } from "@/lib/queries/mitra-piutang";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
-import { getBarisKelompokGanda, getPapanKendaraan, type PapanKendaraan } from "@/lib/queries/papan-kendaraan";
+import {
+  aturUrutanDrop,
+  getBarisKelompokGanda,
+  getPapanKendaraan,
+  pindahkanPesanan,
+  ubahQtyPesanan,
+  type HasilPindah,
+  type HasilUbahQty,
+  type PapanKendaraan,
+} from "@/lib/queries/papan-kendaraan";
+import type { TujuanPindah } from "@/lib/papan-kendaraan-edit";
 import { simpanBukanGanda } from "@/lib/queries/pemesanan-sumber";
 
 // Dropdown "Pilih armada" di Buat Pemesanan: status armada sekarang + isi
@@ -70,6 +80,63 @@ export async function getPapanKendaraanAction(businessDate: string): Promise<Act
     const tgl = String(businessDate);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(tgl) || Number.isNaN(Date.parse(tgl))) throw new AppError("Tanggal tidak valid.");
     return getPapanKendaraan(tgl);
+  });
+}
+
+// Edit langsung Papan Kendaraan. Input dari klien disaring bentuknya di
+// sini; semua aturan (Draf saja, kapasitas memblokir, SO terkunci) diperiksa
+// ulang di server (lib/queries/papan-kendaraan.ts).
+function tujuanSah(t: unknown): TujuanPindah {
+  if (t === "belum") return "belum";
+  if (t && typeof t === "object") {
+    const o = t as Record<string, unknown>;
+    if (Number.isInteger(o.jadwalId)) return { jadwalId: o.jadwalId as number };
+    if (Number.isInteger(o.armadaId) && typeof o.jam === "string" && !Number.isNaN(Date.parse(o.jam))) {
+      return { armadaId: o.armadaId as number, jam: o.jam };
+    }
+  }
+  throw new AppError("Tujuan pemindahan tidak valid.");
+}
+
+function revalidatePemesananPengiriman() {
+  revalidatePath("/mkesindo/pemesanan");
+  revalidatePath("/mkesindo/delivery");
+}
+
+export async function pindahkanPesananAction(input: {
+  salesOrderId: string;
+  tujuan: { jadwalId: number } | { armadaId: number; jam: string } | "belum";
+}): Promise<ActionResult<HasilPindah>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    const hasil = await pindahkanPesanan(String(input.salesOrderId), tujuanSah(input.tujuan));
+    if (hasil.hasil === "dipindah") revalidatePemesananPengiriman();
+    return hasil;
+  });
+}
+
+export async function ubahQtyPesananAction(input: {
+  salesOrderId: string;
+  variant: KantongVariant;
+  qty: number;
+}): Promise<ActionResult<HasilUbahQty>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    const hasil = await ubahQtyPesanan(String(input.salesOrderId), input.variant, Number(input.qty));
+    if (hasil.hasil === "diubah") revalidatePemesananPengiriman();
+    return hasil;
+  });
+}
+
+export async function aturUrutanDropAction(jadwalId: number, urutanJadwalDetailIds: number[]): Promise<ActionResult<void>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    if (!Number.isInteger(jadwalId)) throw new AppError("Pengiriman tidak valid.");
+    if (!Array.isArray(urutanJadwalDetailIds) || !urutanJadwalDetailIds.every((id) => Number.isInteger(id))) {
+      throw new AppError("Urutan drop tidak valid.");
+    }
+    await aturUrutanDrop(jadwalId, urutanJadwalDetailIds);
+    revalidatePemesananPengiriman();
   });
 }
 
