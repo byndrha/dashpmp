@@ -72,7 +72,7 @@ export function PemesananGandaPopup({
   const mitra = urut[0]?.CustomerName ?? "";
 
   function alasanGabung(r: SalesOrderListRow): string | null {
-    if (r.HasDO) return "Pesanan ini sudah ber-DO — qty-nya tidak bisa ditambah";
+    if (r.HasDO) return "Pesanan yang sudah ber-DO tidak bisa ditambah qty-nya — hapus pesanan lain atau abaikan";
     const rencana = rencanaGabung(kelompok, r.SalesOrderID);
     if (!rencana.ok) return rencana.alasan;
     if (rencana.dihapus.length === 0) return "Tidak ada pesanan lain yang bisa digabung";
@@ -199,10 +199,15 @@ export function PemesananGandaPopup({
             );
           })}
         </div>
-        {kelompok.filter((s) => s.berjalan || s.punyaDO).length > 1 && (
-          <p className="text-xs text-muted-foreground">
-            Lebih dari satu pesanan sudah berjalan — gabungkan tidak tersedia; bereskan lewat Ubah Pemesanan atau hapus
-            yang belum ber-DO.
+        {/* Alasan tertulis (bukan hanya tooltip) bila tidak ada satu pun tujuan gabung yang mungkin. */}
+        {urut.length > 0 && urut.every((r) => alasanGabung(r) != null) && (
+          <p className="flex items-start gap-1.5 rounded-md bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground">
+            <AlertTriangle className="mt-px size-3.5 shrink-0 text-warning" />
+            {kelompok.filter((s) => s.berjalan || s.punyaDO).length > 1
+              ? "Lebih dari satu pesanan sudah berjalan — gabungkan tidak tersedia; bereskan lewat Ubah Pemesanan atau hapus yang belum ber-DO."
+              : urut.some((r) => r.HasDO)
+                ? "Pesanan yang sudah ber-DO tidak bisa ditambah qty-nya — hapus pesanan lain atau abaikan."
+                : alasanGabung(urut[0])}
           </p>
         )}
 

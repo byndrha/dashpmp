@@ -524,7 +524,11 @@ export async function gabungkanQtySalesOrder(tujuanId: string, sumberIds: string
 
     await transaction.commit();
   } catch (err) {
-    await transaction.rollback();
+    // Transaksi yang sudah dibatalkan server (mis. deadlock) membuat
+    // rollback() ikut melempar — jangan sampai menutupi galat aslinya.
+    try {
+      await transaction.rollback();
+    } catch {}
     throw err;
   }
 }

@@ -794,6 +794,8 @@ async function bersihkanPenjadwalanPemesanan(salesOrderId: string): Promise<void
 
 export interface AnggotaGanda extends SoUntukGanda {
   voucherNo: string;
+  // Punya baris DashboardTakeAwayMuatan aktif (pesanan Ambil Sendiri).
+  takeAway: boolean;
 }
 
 export async function muatKelompokGanda(kunci: string): Promise<AnggotaGanda[]> {
@@ -817,7 +819,10 @@ export async function muatKelompokGanda(kunci: string): Promise<AnggotaGanda[]> 
         ) THEN 1 ELSE 0 END AS Berjalan,
         CASE WHEN EXISTS (
           SELECT 1 FROM DeliveryOrder d WHERE d.SalesOrderID = so.SalesOrderID AND d.IsDeleted = 0
-        ) THEN 1 ELSE 0 END AS PunyaDO
+        ) THEN 1 ELSE 0 END AS PunyaDO,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM DashboardTakeAwayMuatan tam WHERE tam.SalesOrderID = so.SalesOrderID AND tam.IsDeleted = 0
+        ) THEN 1 ELSE 0 END AS TakeAway
       FROM SalesOrder so
       WHERE so.IsDeleted = 0 AND so.BusinessPartnerID = @bp
         -- Pra-saring lewat IX_SalesOrder_TransDate (SalesOrder hanya punya
@@ -840,6 +845,7 @@ export async function muatKelompokGanda(kunci: string): Promise<AnggotaGanda[]> 
     TransDate: Date;
     Berjalan: number;
     PunyaDO: number;
+    TakeAway: number;
   }[];
   return rows
     .map((r) => ({
@@ -849,6 +855,7 @@ export async function muatKelompokGanda(kunci: string): Promise<AnggotaGanda[]> 
       tanggalOperasional: tanggalOperasionalSo(r.DueDate, r.TransDate),
       berjalan: r.Berjalan === 1,
       punyaDO: r.PunyaDO === 1,
+      takeAway: r.TakeAway === 1,
     }))
     .filter((r) => kunciGanda(r.businessPartnerId, r.tanggalOperasional) === kunci);
 }
@@ -857,10 +864,14 @@ export async function muatKelompokGanda(kunci: string): Promise<AnggotaGanda[]> 
 // dihapus dijumlahkan ke tujuan + SO itu di-soft-delete dalam SATU transaksi
 // (gabungkanQtySalesOrder). Pemeriksaan alur hapus (DO, TakeAway sedang
 // dimuat) dijalankan dulu untuk tiap SO yang dihapus; pembersihan jadwal/
-// muatan TakeAway sesudah commit (SO yang dihapus tidak pernah berjalan
-// menurut rencanaGabung, jadi biasanya tidak ada yang perlu dikeluarkan).
-// Mengembalikan peringatan kapasitas (warn-only, sama dengan Ubah
-// Pemesanan) bila draf pengiriman tujuan kini melebihi KapasitasMaks.
+// muatan TakeAway sesudah commit. Langkah sesudah commit TIDAK boleh
+// menggagalkan aksi (penggabungan sudah tersimpan; mengulang akan ditolak
+// "tidak lagi ganda") — galatnya dicatat dan dikembalikan sebagai peringatan.
+// Pesanan Ambil Sendiri (TakeAway) tidak ikut digabung: QtyDipesan di
+// DashboardTakeAwayMuatan (dibaca aplikasi produksi) akan tidak sinkron, dan
+// campuran ambil sendiri + antar tidak punya arti bisnis yang jelas.
+// Peringatan juga memuat kapasitas (warn-only, sama dengan Ubah Pemesanan)
+// bila draf pengiriman tujuan kini melebihi KapasitasMaks.
 export async function gabungkanPesananGanda(
   kunci: string,
   tujuanSalesOrderId: string
@@ -871,15 +882,40 @@ export async function gabungkanPesananGanda(
   if (!rencana.ok) throw new AppError(rencana.alasan);
   const tujuan = kelompok.find((s) => s.salesOrderId === tujuanSalesOrderId)!;
   if (tujuan.punyaDO) {
-    throw new AppError("Pesanan tujuan sudah ber-DO — qty-nya tidak bisa ditambah. Hapus pesanan lain saja.");
+    throw new AppError("Pesanan yang sudah ber-DO tidak bisa ditambah qty-nya — hapus pesanan lain atau abaikan.");
+  }
+  if (kelompok.some((s) => s.takeAway)) {
+    throw new AppError(
+      kelompok.every((s) => s.takeAway)
+        ? "Pesanan Ambil Sendiri tidak bisa digabung dari sini — hapus salah satu atau abaikan."
+        : "Tidak bisa menggabungkan pesanan Ambil Sendiri dengan pesanan antar — hapus salah satu atau abaikan."
+    );
   }
   if (rencana.dihapus.length === 0) throw new AppError("Tidak ada pesanan lain yang bisa digabung.");
 
   for (const id of rencana.dihapus) await periksaBolehHapusPemesanan(id);
   await gabungkanQtySalesOrder(tujuanSalesOrderId, rencana.dihapus);
-  for (const id of rencana.dihapus) await bersihkanPenjadwalanPemesanan(id);
 
-  return { dihapus: rencana.dihapus, peringatan: await peringatanKapasitasSo(tujuanSalesOrderId) };
+  const peringatan: string[] = [];
+  for (const id of rencana.dihapus) {
+    try {
+      await bersihkanPenjadwalanPemesanan(id);
+    } catch (err) {
+      console.error("gabungkanPesananGanda: pembersihan pasca-gabung", id, err);
+      const no = kelompok.find((s) => s.salesOrderId === id)?.voucherNo ?? id;
+      peringatan.push(
+        `Pesanan sudah digabung, tetapi ${no} belum keluar dari jadwal/muatan ambil sendiri — cek di Papan Pengiriman atau aplikasi produksi.`
+      );
+    }
+  }
+  try {
+    const kapasitas = await peringatanKapasitasSo(tujuanSalesOrderId);
+    if (kapasitas) peringatan.push(kapasitas);
+  } catch (err) {
+    console.error("gabungkanPesananGanda: cek kapasitas", err);
+  }
+
+  return { dihapus: rencana.dihapus, peringatan: peringatan.length ? peringatan.join(" ") : null };
 }
 
 // Muatan draf pengiriman SO ini vs KapasitasMaks armadanya (konvensi kantong
