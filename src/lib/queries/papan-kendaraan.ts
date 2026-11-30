@@ -32,7 +32,7 @@ import { KANTONG_VARIANTS, updateSalesOrderDetailQty, type KantongVariant } from
 import { AppError } from "@/lib/action-result";
 import { muat, pilihanSaatPenuh, type PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
 import { alasanTolakEdit, alasanTolakUbahQty, dalamTanggalOperasional, galatKapasitas, qtySah, selisihKantong, type StatusJadwal, type TujuanPindah } from "@/lib/papan-kendaraan-edit";
-import { MITRA_CADANGAN_EXISTS } from "@/lib/queries/mitra-lokasi-pengiriman";
+import { MITRA_CADANGAN_EXISTS, STOP_LOKASI_COLUMNS, STOP_LOKASI_JOIN } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { getBukanGandaSejak } from "@/lib/queries/pemesanan-sumber";
 import { getSalesOrderList, muatKelompokGanda, type SalesOrderListRow } from "@/lib/queries/pemesanan";
 import { getBusinessDateISO, shiftDateISO, utcInstantToWibDisplay } from "@/lib/business-date";
@@ -93,6 +93,8 @@ interface BarisSo {
   TransDate: Date;
   Mitra: string;
   IsCadangan: number;
+  StopWilayah: string | null;
+  StopKecamatan: string | null;
 }
 
 interface BarisQty {
@@ -105,6 +107,10 @@ interface BarisQty {
   Jual5KG: number | null;
   Baris10KG: number;
   Baris5KG: number;
+  Bonus10KG: number;
+  Bonus5KG: number;
+  Utama10KG: number;
+  Utama5KG: number;
 }
 
 // Qty baris JUAL per varian (ItemID jual, bukan baris bonus) — sama dengan
@@ -116,6 +122,16 @@ const QTY_JUAL_KOLOM = `
   SUM(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["5kg"].itemId}' THEN sod.Qty END) AS Jual5KG,
   COUNT(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["10kg"].itemId}' THEN 1 END) AS Baris10KG,
   COUNT(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["5kg"].itemId}' THEN 1 END) AS Baris5KG`;
+
+// Kantong bonus mentah per kemasan (tanpa /2) — klasifikasi sama dengan
+// JADWAL_BONUS_QTY_EXPR: baris bernama "Bonus" seluruhnya bonus, SO lama
+// menitipkan bonus di Custom1 baris utama.
+const BONUS_CUSTOM1 = `ISNULL(TRY_CAST(NULLIF(sod.Custom1, '') AS FLOAT), 0)`;
+const BONUS_PER_KEMASAN = `
+  SUM(CASE WHEN sod.Name LIKE '%5 KG%' THEN 0 WHEN sod.Name LIKE '%Bonus%' THEN sod.Qty ELSE ${BONUS_CUSTOM1} END) AS Bonus10KG,
+  SUM(CASE WHEN sod.Name NOT LIKE '%5 KG%' THEN 0 WHEN sod.Name LIKE '%Bonus%' THEN sod.Qty ELSE ${BONUS_CUSTOM1} END) AS Bonus5KG,
+  SUM(CASE WHEN sod.Name LIKE '%5 KG%' OR sod.Name LIKE '%Bonus%' THEN 0 ELSE sod.Qty END) AS Utama10KG,
+  SUM(CASE WHEN sod.Name LIKE '%5 KG%' AND sod.Name NOT LIKE '%Bonus%' THEN sod.Qty ELSE 0 END) AS Utama5KG`;
 
 /**
  * Papan per kendaraan untuk satu tanggal operasional.
@@ -179,15 +195,18 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
           SELECT 1 FROM DashboardPengirimanStopDelivery sd
           WHERE sd.JadwalDetailID = jd.JadwalDetailID AND sd.JamSelesai IS NOT NULL
         ) THEN 1 ELSE 0 END AS StopSelesai,
-        ${KOLOM_SO}
+        ${KOLOM_SO},
+        -- Wilayah/kecamatan stop: snapshot → lokasi terpilih → utama (sama dengan Validasi Rute).
+        ${STOP_LOKASI_COLUMNS("jd")}
       FROM DashboardPengirimanJadwal j
       JOIN DashboardPengirimanJadwalDetail jd ON jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
       JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID
       LEFT JOIN BusinessPartner bp ON bp.BusinessPartnerID = so.BusinessPartnerID
+      ${STOP_LOKASI_JOIN("jd", "so")}
       WHERE ${WHERE_JADWAL}
     `),
     req().query(`
-      SELECT ${KOLOM_SO},
+      SELECT ${KOLOM_SO}, bp.NPWPName AS StopWilayah, bp.NPWPAddress AS StopKecamatan,
         CASE WHEN EXISTS (
           SELECT 1 FROM DashboardPengirimanJadwalDetail jd
           JOIN DashboardPengirimanJadwal jh ON jh.JadwalID = jd.JadwalID AND jh.IsDeleted = 0
@@ -204,7 +223,8 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
       SELECT sod.SalesOrderID,
              ${JADWAL_KANTONG_EXPR} AS Qty, ${JADWAL_BONUS_QTY_EXPR} AS BonusQty,
              ${JADWAL_KANTONG_10KG_EXPR} AS Qty10KG, ${JADWAL_KANTONG_5KG_EXPR} AS Qty5KG,
-             ${QTY_JUAL_KOLOM}
+             ${QTY_JUAL_KOLOM},
+             ${BONUS_PER_KEMASAN}
       FROM SalesOrderDetail sod
       WHERE sod.SalesOrderID IN (${SO_PAPAN})
       GROUP BY sod.SalesOrderID
@@ -228,12 +248,18 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
       qty10: Number(q?.Qty10KG ?? 0),
       qty5: Number(q?.Qty5KG ?? 0),
       bonus: Number(q?.BonusQty ?? 0),
+      bonus10: Number(q?.Bonus10KG ?? 0),
+      bonus5: Number(q?.Bonus5KG ?? 0),
+      utama10: Number(q?.Utama10KG ?? 0),
+      utama5: Number(q?.Utama5KG ?? 0),
       qtyJual10: q?.Jual10KG == null ? null : Number(q.Jual10KG),
       qtyJual5: q?.Jual5KG == null ? null : Number(q.Jual5KG),
       barisJual10: Number(q?.Baris10KG ?? 0),
       barisJual5: Number(q?.Baris5KG ?? 0),
       cadangan: r.IsCadangan === 1,
       jamDiminta: r.DueDate ? new Date(r.DueDate).toISOString() : null,
+      wilayah: r.StopWilayah,
+      kecamatan: r.StopKecamatan,
     };
   }
 

@@ -28,6 +28,15 @@ export interface KartuPesanan {
   /** Bagian bonus (setara 10 KG, 5 KG = setengah). */
   bonus: number;
   /**
+   * Kantong bonus mentah per kemasan (baris "Bonus" + Custom1 lama) — tampil
+   * menyatu dengan chip qty: [10KG 40 + 3].
+   */
+  bonus10: number;
+  bonus5: number;
+  /** Kantong non-bonus per kemasan (angka utama chip; bonus ditambahkan "+ n"). */
+  utama10: number;
+  utama5: number;
+  /**
    * Qty baris JUAL per varian (tanpa baris bonus) — yang diubah lewat input
    * qty di kartu (updateSalesOrderDetailQty). null = SO tanpa baris jual
    * varian itu (tidak ada yang bisa diubah).
@@ -41,6 +50,9 @@ export interface KartuPesanan {
   sumber: SumberPesanan | null;
   gandaKunci: string | null;
   voucherNo: string;
+  /** Wilayah & kecamatan tujuan (lokasi stop; Belum Dijadwalkan = lokasi utama mitra). */
+  wilayah: string | null;
+  kecamatan: string | null;
   /** Total kantong setara 10 KG (5 KG = setengah) — ukuran yang sama dengan cek kapasitas. */
   kantong: number;
   /** Mitra Cadangan (Complimentary) — muatan cadangan, bukan tujuan antar. */
@@ -114,12 +126,18 @@ export interface PesananMentah {
   qty10: number;
   qty5: number;
   bonus: number;
+  bonus10?: number;
+  bonus5?: number;
+  utama10?: number;
+  utama5?: number;
   qtyJual10?: number | null;
   qtyJual5?: number | null;
   barisJual10?: number;
   barisJual5?: number;
   cadangan: boolean;
   jamDiminta: string | null;
+  wilayah?: string | null;
+  kecamatan?: string | null;
   /** Hanya bermakna untuk stop; Belum Dijadwalkan selalu SO aktif. */
   soTerhapus?: boolean;
 }
@@ -173,6 +191,10 @@ function kartu(
     qty10: p.qty10,
     qty5: p.qty5,
     bonus: p.bonus,
+    bonus10: p.bonus10 ?? 0,
+    bonus5: p.bonus5 ?? 0,
+    utama10: p.utama10 ?? p.qty10,
+    utama5: p.utama5 ?? p.qty5,
     qtyJual10: p.qtyJual10 ?? null,
     qtyJual5: p.qtyJual5 ?? null,
     barisJual10: p.barisJual10 ?? (p.qtyJual10 == null ? 0 : 1),
@@ -181,6 +203,8 @@ function kartu(
     sumber: sumber.get(p.salesOrderId) ?? null,
     gandaKunci: gandaPer.get(p.salesOrderId) ?? null,
     voucherNo: p.voucherNo,
+    wilayah: p.wilayah?.trim() || null,
+    kecamatan: p.kecamatan?.trim() || null,
     kantong: p.kantong,
     cadangan: p.cadangan,
     jamDiminta: p.jamDiminta,
