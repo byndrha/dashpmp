@@ -82,6 +82,29 @@ test("terisi = jumlah kantong semua stop termasuk cadangan; kapasitas dari armad
   assert.equal(p.pesanan[2].cadangan, true);
 });
 
+test("nomorDrop hanya atas stop non-cadangan (sama dengan Validasi Rute); cadangan tetap ikut terisi", () => {
+  const papan = susunPapanKendaraan({
+    businessDate: "2026-11-30",
+    armada: [armada(1, "GM 14")],
+    jadwal: [jadwal(10, 1, "2026-11-30T00:00:00.000Z")],
+    stops: [
+      stop(10, 1, 0, "A"),
+      stop(10, 2, 1, "X", { cadangan: true, kantong: 20 }),
+      stop(10, 3, 2, "B"),
+      stop(10, 4, 3, "C", { soTerhapus: true }),
+    ],
+    belum: [pesanan("Z")],
+    ...kosong,
+  });
+  const p = papan.kendaraan[0].pengiriman[0];
+  assert.deepEqual(p.pesanan.map((k) => [k.salesOrderId, k.nomorDrop]), [["A", 1], ["X", null], ["B", 2], ["C", 3]]);
+  assert.equal(p.terisi, 50);
+  assert.equal(p.pesanan[3].soTerhapus, true);
+  assert.equal(p.pesanan[0].soTerhapus, false);
+  assert.equal(papan.belumDijadwalkan[0].nomorDrop, null);
+  assert.equal(papan.belumDijadwalkan[0].soTerhapus, false);
+});
+
 test("Terbit → draf false", () => {
   const papan = susunPapanKendaraan({
     businessDate: "2026-11-30",

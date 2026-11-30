@@ -27,6 +27,13 @@ export interface KartuPesanan {
   cadangan: boolean;
   /** DueDate SO (instan ISO) — jam kirim yang diminta; null bila tidak ada. */
   jamDiminta: string | null;
+  /**
+   * Nomor drop 1..n (sama dengan Validasi Rute): dihitung hanya atas stop
+   * non-cadangan urut Urutan. null untuk muatan cadangan & Belum Dijadwalkan.
+   */
+  nomorDrop: number | null;
+  /** SO stop ini sudah di-soft-delete (baris jadwal tertinggal) — tampil, ditandai. */
+  soTerhapus: boolean;
 }
 
 export interface PengirimanKendaraan extends PengirimanRingkas {
@@ -76,6 +83,8 @@ export interface PesananMentah {
   bonus: number;
   cadangan: boolean;
   jamDiminta: string | null;
+  /** Hanya bermakna untuk stop; Belum Dijadwalkan selalu SO aktif. */
+  soTerhapus?: boolean;
 }
 
 export interface StopMentah extends PesananMentah {
@@ -112,6 +121,8 @@ function kartu(
     kantong: p.kantong,
     cadangan: p.cadangan,
     jamDiminta: p.jamDiminta,
+    nomorDrop: null,
+    soTerhapus: p.soTerhapus ?? false,
   };
 }
 
@@ -123,7 +134,8 @@ function kartu(
  *   Urut nama (angka alami: GM 2 sebelum GM 14).
  * - Pengiriman: urut jam lalu jadwalId. terisi = jumlah kantong SEMUA stop
  *   (termasuk muatan cadangan) — sama dengan sumSalesOrderQty pada cek kapasitas.
- * - Kartu: urut Urutan lalu jadwalDetailId (urutan yang sama dengan Validasi Rute).
+ * - Kartu: urut Urutan lalu jadwalDetailId (urutan yang sama dengan Validasi Rute);
+ *   nomorDrop berjalan hanya atas stop non-cadangan (cadangan tanpa nomor).
  * - Belum Dijadwalkan: urut jam diminta (tanpa jam di akhir), lalu mitra.
  */
 export function susunPapanKendaraan(input: {
@@ -160,8 +172,14 @@ export function susunPapanKendaraan(input: {
       terisi: stops.reduce((t, s) => t + s.kantong, 0),
       draf: j.status === "Draft",
       status: j.status,
-      pesanan: stops.map((s) => kartu(s, s, sumber, gandaPer)),
+      pesanan: [],
     };
+    let nomor = 0;
+    for (const s of stops) {
+      const k = kartu(s, s, sumber, gandaPer);
+      if (!s.cadangan) k.nomorDrop = ++nomor;
+      p.pesanan.push(k);
+    }
     const daftar = pengirimanPer.get(j.armadaId);
     if (daftar) daftar.push(p);
     else pengirimanPer.set(j.armadaId, [p]);

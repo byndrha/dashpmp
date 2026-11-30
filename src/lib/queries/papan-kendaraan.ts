@@ -116,7 +116,7 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     getArmadaList(),
     req().query(`SELECT j.JadwalID, j.ArmadaID, j.JamJadwal, j.Status FROM DashboardPengirimanJadwal j WHERE ${WHERE_JADWAL}`),
     req().query(`
-      SELECT jd.JadwalID, jd.JadwalDetailID, jd.Urutan, ${KOLOM_SO}
+      SELECT jd.JadwalID, jd.JadwalDetailID, jd.Urutan, CAST(so.IsDeleted AS int) AS SoTerhapus, ${KOLOM_SO}
       FROM DashboardPengirimanJadwal j
       JOIN DashboardPengirimanJadwalDetail jd ON jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
       JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID
@@ -177,9 +177,17 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     status: j.Status === "Draft" ? "Draft" : "Terbit",
   }));
 
-  const stopRows = stopRes.recordset as (BarisSo & { JadwalID: number; JadwalDetailID: number; Urutan: number })[];
+  // Stop yang SO-nya sudah di-soft-delete tetap ditampilkan (dan ikut terisi,
+  // sama dengan cek kapasitas), tetapi ditandai.
+  const stopRows = stopRes.recordset as (BarisSo & {
+    JadwalID: number;
+    JadwalDetailID: number;
+    Urutan: number;
+    SoTerhapus: number;
+  })[];
   const stops: StopMentah[] = stopRows.map((r) => ({
     ...keMentah(r),
+    soTerhapus: r.SoTerhapus === 1,
     jadwalId: r.JadwalID,
     jadwalDetailId: r.JadwalDetailID,
     urutan: r.Urutan,
@@ -205,7 +213,9 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     });
   };
   for (const r of soRows) masuk(r, r.Berjalan === 1);
-  for (const r of stopRows) masuk(r, true);
+  // SO terhapus tidak ikut deteksi ganda — muatKelompokGanda (popup) &
+  // daftar hanya memuat SO aktif; tanpa ini chip tidak pernah hilang.
+  for (const r of stopRows) if (r.SoTerhapus !== 1) masuk(r, true);
   const gandaPer = kunciGandaPerSo(untukGanda, diabaikan);
 
   return susunPapanKendaraan({

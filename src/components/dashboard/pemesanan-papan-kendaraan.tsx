@@ -8,7 +8,7 @@
 // operasional — pilihan tampilan disimpan di localStorage, jadi server tidak
 // tahu tampilan mana yang aktif.
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, CircleDashed, Loader2, Lock, RefreshCw, Truck } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleDashed, Loader2, Lock, Package, RefreshCw, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -69,12 +69,10 @@ function BarKapasitas({ terisi, kapasitas, terkunci }: { terisi: number; kapasit
 
 function Kartu({
   k,
-  nomor,
   belum,
   onGanda,
 }: {
   k: KartuPesanan;
-  nomor: number | null;
   belum: boolean;
   onGanda: (kunci: string) => void;
 }) {
@@ -85,9 +83,18 @@ function Kartu({
       title={k.voucherNo}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        {nomor != null && (
+        {/* Nomor drop sama dengan Validasi Rute: muatan cadangan tanpa nomor, ikon paket. */}
+        {k.nomorDrop != null && (
           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold tabular-nums text-muted-foreground">
-            {nomor}
+            {k.nomorDrop}
+          </span>
+        )}
+        {!belum && k.cadangan && (
+          <span
+            title="Muatan cadangan"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300"
+          >
+            <Package className="size-3" />
           </span>
         )}
         <span className="min-w-0 truncate font-medium" title={k.mitra}>
@@ -105,6 +112,14 @@ function Kartu({
             title="Dibuat marketing dari Aplikasi Marketing — perlu dijadwalkan"
           >
             Marketing
+          </span>
+        )}
+        {k.soTerhapus && (
+          <span
+            className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
+            title="Sales Order ini sudah dihapus, tetapi masih tercatat di pengiriman"
+          >
+            SO terhapus
           </span>
         )}
         {k.cadangan && (
@@ -140,6 +155,7 @@ function Kartu({
 
 function BarisPengiriman({ p, onGanda }: { p: PengirimanKendaraan; onGanda: (kunci: string) => void }) {
   const terkunci = !p.draf;
+  const jumlahCadangan = p.pesanan.filter((k) => k.cadangan).length;
   return (
     <div className={cn("flex flex-col gap-2 px-3 py-2.5 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-4", terkunci && "bg-muted/40")}>
       <div className={cn("flex flex-col gap-1.5", terkunci && "opacity-70")}>
@@ -156,13 +172,16 @@ function BarisPengiriman({ p, onGanda }: { p: PengirimanKendaraan; onGanda: (kun
           ) : (
             <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">Draf</span>
           )}
-          <span className="ml-auto text-[11px] text-muted-foreground">{p.pesanan.length} pesanan</span>
+          <span className="ml-auto text-[11px] text-muted-foreground">
+            {p.pesanan.length - jumlahCadangan} pesanan
+            {jumlahCadangan > 0 && ` +${jumlahCadangan} cadangan`}
+          </span>
         </div>
         <BarKapasitas terisi={p.terisi} kapasitas={p.kapasitas} terkunci={terkunci} />
       </div>
       <div className={cn("flex flex-wrap content-start gap-1.5", terkunci && "opacity-70")}>
-        {p.pesanan.map((k, i) => (
-          <Kartu key={k.jadwalDetailId ?? k.salesOrderId} k={k} nomor={i + 1} belum={false} onGanda={onGanda} />
+        {p.pesanan.map((k) => (
+          <Kartu key={k.jadwalDetailId ?? k.salesOrderId} k={k} belum={false} onGanda={onGanda} />
         ))}
         {p.pesanan.length === 0 && <p className="py-1 text-xs text-muted-foreground">Belum ada pesanan.</p>}
       </div>
@@ -210,7 +229,7 @@ function BarisBelumDijadwalkan({ daftar, onGanda }: { daftar: KartuPesanan[]; on
       </header>
       <div className="flex flex-wrap gap-1.5 p-3">
         {daftar.map((k) => (
-          <Kartu key={k.salesOrderId} k={k} nomor={null} belum onGanda={onGanda} />
+          <Kartu key={k.salesOrderId} k={k} belum onGanda={onGanda} />
         ))}
         {daftar.length === 0 && <p className="text-xs text-muted-foreground">Semua pesanan tanggal ini sudah dijadwalkan.</p>}
       </div>
