@@ -44,7 +44,7 @@ import { getMarketingPerformanceTrend, type MarketingPerformanceTrendData } from
 import { getPangsaPasarTrend, type PangsaPasarTrendData } from "@/lib/queries/pangsa-pasar-trend";
 import { saveVerifiedKunjungan, getVisitLogHistoryForMitra, getLatestVisitLogSnippets } from "@/lib/queries/marketing-visit-log";
 import { getAkunNamaMap } from "@/lib/queries/akun";
-import { combineDateAndTime, getBusinessDateISO, naiveWibToUtcInstant, shiftDateISO } from "@/lib/business-date";
+import { getBusinessDateISO, resolveBusinessDateTimeWib, shiftDateISO } from "@/lib/business-date";
 import {
   createSalesOrderManual,
   softDeleteSalesOrder,
@@ -634,12 +634,11 @@ export async function buatPesananMarketingAction(input: {
     if (!mitra) throw new AppError("Mitra tidak ditemukan.");
     if (mitra.IsSuspended) throw new AppError("Mitra nonaktif — pesanan tidak bisa dibuat.");
 
-    // DueDate disamakan PERSIS dengan Buat Pemesanan dashboard
-    // (pemesanan-form-dialog.tsx mem-parse tanggal+jam di peramban WIB =
-    // instan UTC sungguhan dari jam dinding WIB yang diketik, tanpa
-    // penyesuaian rollover). Server berzona UTC, jadi dibangun dari komponen
-    // lalu digeser -7 jam, bukan di-parse sebagai waktu lokal server.
-    const deliveryDateTime = naiveWibToUtcInstant(combineDateAndTime(tanggal, jam));
+    // `tanggal` = label tanggal operasional (rollover 14.00 WIB, seperti di
+    // seluruh aplikasi): jam ≥ 14.00 jatuh di hari kalender sebelumnya, jadi
+    // tanggalOperasionalSo(DueDate) === tanggal. Dihitung tanpa bergantung
+    // zona proses server (resolveBusinessDateTimeWib).
+    const deliveryDateTime = resolveBusinessDateTimeWib(tanggal, jam);
 
     const salesOrderId = await createSalesOrderManual({
       businessPartnerId: input.businessPartnerId,

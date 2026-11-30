@@ -91,8 +91,14 @@ function tujuanSah(t: unknown): TujuanPindah {
   if (t && typeof t === "object") {
     const o = t as Record<string, unknown>;
     if (Number.isInteger(o.jadwalId)) return { jadwalId: o.jadwalId as number };
-    if (Number.isInteger(o.armadaId) && typeof o.jam === "string" && !Number.isNaN(Date.parse(o.jam))) {
-      return { armadaId: o.armadaId as number, jam: o.jam };
+    if (
+      Number.isInteger(o.armadaId) &&
+      typeof o.jam === "string" &&
+      !Number.isNaN(Date.parse(o.jam)) &&
+      typeof o.tanggal === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(o.tanggal)
+    ) {
+      return { armadaId: o.armadaId as number, jam: o.jam, tanggal: o.tanggal };
     }
   }
   throw new AppError("Tujuan pemindahan tidak valid.");
@@ -105,7 +111,7 @@ function revalidatePemesananPengiriman() {
 
 export async function pindahkanPesananAction(input: {
   salesOrderId: string;
-  tujuan: { jadwalId: number } | { armadaId: number; jam: string } | "belum";
+  tujuan: { jadwalId: number } | { armadaId: number; jam: string; tanggal: string } | "belum";
 }): Promise<ActionResult<HasilPindah>> {
   await requireModuleAccess("pemesanan");
   return runAction(async () => {
@@ -160,6 +166,7 @@ export async function getBarisGandaAction(kunci: string): Promise<ActionResult<S
 // on-demand once an operator picks a mitra, not with the initial page load
 // (this dialog's mitra list can be long, and most selections never need it).
 export async function getMitraPiutangSummaryAction(businessPartnerId: string): Promise<MitraPiutangSummary> {
+  await requireModuleAccess("pemesanan");
   return getMitraPiutangSummary(businessPartnerId);
 }
 
@@ -174,6 +181,7 @@ export async function createPemesananAction(input: CreatePemesananInput): Promis
 }
 
 export async function deletePemesananAction(salesOrderId: string): Promise<ActionResult<void>> {
+  await requireModuleAccess("pemesanan");
   return runAction(async () => {
     await deletePemesanan(salesOrderId);
     revalidatePath("/mkesindo/pemesanan");
@@ -182,8 +190,9 @@ export async function deletePemesananAction(salesOrderId: string): Promise<Actio
 }
 
 export async function createTakeAwayPemesananAction(input: CreateTakeAwayInput): Promise<ActionResult<CreateTakeAwayResult>> {
+  const session = await requireModuleAccess("pemesanan");
   return runAction(async () => {
-    const result = await createTakeAwayPemesanan(input);
+    const result = await createTakeAwayPemesanan(input, String(session.user.id));
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/delivery");
     revalidatePath("/mkesindo/produksi-app");
@@ -232,6 +241,15 @@ export async function updateSalesOrderQtyAction(
   });
 }
 
+// Id SO yang dilihat pengguna di popup ganda (bentuk saja; isinya dicocokkan
+// dengan kelompok di DB oleh server).
+function daftarIdDilihat(ids: unknown): string[] {
+  if (!Array.isArray(ids) || ids.length > 400 || !ids.every((x) => typeof x === "string")) {
+    throw new AppError("Daftar pesanan tidak valid.");
+  }
+  return ids as string[];
+}
+
 // Peringatan Ganda — kelompok selalu dimuat ulang dari DB di server
 // (gabungkanPesananGanda/idKelompokGandaAktif), id dari klien tidak dipercaya.
 // Hasil: peringatan kapasitas (warn-only) bila draf pengiriman tujuan kini
@@ -239,10 +257,15 @@ export async function updateSalesOrderQtyAction(
 export async function gabungkanPesananAction(input: {
   kunci: string;
   tujuanSalesOrderId: string;
+  salesOrderIds: string[];
 }): Promise<ActionResult<{ peringatan: string | null }>> {
   await requireModuleAccess("pemesanan");
   return runAction(async () => {
-    const { peringatan } = await gabungkanPesananGanda(String(input.kunci), String(input.tujuanSalesOrderId));
+    const { peringatan } = await gabungkanPesananGanda(
+      String(input.kunci),
+      String(input.tujuanSalesOrderId),
+      daftarIdDilihat(input.salesOrderIds)
+    );
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/delivery");
     return { peringatan };
@@ -259,10 +282,10 @@ export async function hapusPesananGandaAction(salesOrderId: string): Promise<Act
   });
 }
 
-export async function abaikanGandaAction(kunci: string): Promise<ActionResult<void>> {
+export async function abaikanGandaAction(kunci: string, salesOrderIds: string[]): Promise<ActionResult<void>> {
   const session = await requireModuleAccess("pemesanan");
   return runAction(async () => {
-    const ids = await idKelompokGandaAktif(String(kunci));
+    const ids = await idKelompokGandaAktif(String(kunci), daftarIdDilihat(salesOrderIds));
     await simpanBukanGanda(String(kunci), ids, String(session.user.id));
     revalidatePath("/mkesindo/pemesanan");
   });

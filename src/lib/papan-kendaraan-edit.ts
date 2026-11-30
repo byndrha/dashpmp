@@ -5,8 +5,24 @@
 
 export type StatusJadwal = "Draft" | "Terbit";
 
-/** Tujuan pindah pesanan — bentuk yang sama dengan input pindahkanPesananAction. */
-export type TujuanPindah = { jadwalId: number } | { armadaId: number; jam: string } | "belum";
+export const PESAN_QTY_BARIS_JAMAK = "Lebih dari satu baris — ubah lewat Ubah Pemesanan";
+
+/**
+ * Ubah qty dari kartu hanya untuk SO dengan TEPAT satu baris jual varian itu
+ * (updateSalesOrderDetailQty mengubah satu baris; qty kartu = jumlah semua
+ * baris). null = boleh; selain itu alasan penolakan.
+ */
+export function alasanTolakUbahQty(jumlahBarisJual: number): string | null {
+  if (jumlahBarisJual > 1) return `${PESAN_QTY_BARIS_JAMAK}.`;
+  return null;
+}
+
+/**
+ * Tujuan pindah pesanan — bentuk yang sama dengan input pindahkanPesananAction.
+ * `tanggal` (pengiriman baru) = tanggal operasional papan; server menolak bila
+ * `jam` jatuh di luar jendela tanggal itu.
+ */
+export type TujuanPindah = { jadwalId: number } | { armadaId: number; jam: string; tanggal?: string } | "belum";
 
 /** Wadah kartu di papan: baris Belum Dijadwalkan, pengiriman nyata, atau slot pengiriman baru (klien saja). */
 export type WadahSeret =
@@ -132,6 +148,19 @@ export function galatKapasitas(pesan: string): boolean {
  * Jam awal "Kirim di pengiriman berikutnya": instan (ms) dibulatkan ke atas
  * ke kelipatan `langkahMenit` berikutnya. NaN/tak hingga → null.
  */
+/**
+ * Instan (ms) berada di jendela tanggal operasional `businessDate`
+ * (rollover 14.00 WIB): (d-1) 14.00 WIB ≤ t < d 14.00 WIB, yaitu
+ * (d-1) 07.00 UTC ≤ t < d 07.00 UTC. Aritmetika murni, tanpa zona proses.
+ */
+export function dalamTanggalOperasional(ms: number, businessDate: string): boolean {
+  if (!Number.isFinite(ms) || !/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) return false;
+  const [y, m, d] = businessDate.split("-").map(Number);
+  const akhir = Date.UTC(y, m - 1, d, 7, 0, 0);
+  const awal = akhir - 24 * 60 * 60 * 1000;
+  return ms >= awal && ms < akhir;
+}
+
 export function bulatkanKeAtas(ms: number, langkahMenit: number): number | null {
   if (!Number.isFinite(ms) || !(langkahMenit > 0)) return null;
   const langkah = langkahMenit * 60 * 1000;

@@ -265,6 +265,16 @@ export function resolveBusinessDateTime(businessDate: string, timeHHMM: string):
   return new Date(`${calendarDate}T${timeHHMM}:00`);
 }
 
+// Sama dengan resolveBusinessDateTime, tetapi tidak bergantung zona proses:
+// hasilnya instan UTC sungguhan dari jam dinding WIB (aman dipanggil di
+// server berzona UTC). Label tanggal operasional + jam ≥ ROLLOVER_HOUR →
+// hari kalender sebelumnya, sehingga getBusinessDateISO(hasil) === businessDate.
+export function resolveBusinessDateTimeWib(businessDate: string, timeHHMM: string): Date {
+  const hour = Number(timeHHMM.slice(0, 2));
+  const calendarDate = hour >= ROLLOVER_HOUR ? shiftDateISO(businessDate, -1) : businessDate;
+  return naiveWibToUtcInstant(combineDateAndTime(calendarDate, timeHHMM));
+}
+
 /**
  * UTC-midnight boundary for the 1st of the month `monthsOffset` months from
  * the WIB business month containing `wibDate` (itself expected to already be

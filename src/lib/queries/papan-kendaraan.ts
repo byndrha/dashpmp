@@ -25,7 +25,7 @@ import {
 import { KANTONG_VARIANTS, updateSalesOrderDetailQty, type KantongVariant } from "@/lib/queries/sales-order";
 import { AppError } from "@/lib/action-result";
 import { muat, pilihanSaatPenuh, type PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
-import { alasanTolakEdit, galatKapasitas, qtySah, selisihKantong, type StatusJadwal, type TujuanPindah } from "@/lib/papan-kendaraan-edit";
+import { alasanTolakEdit, alasanTolakUbahQty, dalamTanggalOperasional, galatKapasitas, qtySah, selisihKantong, type StatusJadwal, type TujuanPindah } from "@/lib/papan-kendaraan-edit";
 import { MITRA_CADANGAN_EXISTS } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { getBukanGandaSejak } from "@/lib/queries/pemesanan-sumber";
 import { getSalesOrderList, muatKelompokGanda, type SalesOrderListRow } from "@/lib/queries/pemesanan";
@@ -96,13 +96,19 @@ interface BarisQty {
   Qty5KG: number;
   Jual10KG: number | null;
   Jual5KG: number | null;
+  Baris10KG: number;
+  Baris5KG: number;
 }
 
 // Qty baris JUAL per varian (ItemID jual, bukan baris bonus) — sama dengan
-// getEditableSalesOrderQty; NULL bila SO tidak punya baris itu.
+// getEditableSalesOrderQty; NULL bila SO tidak punya baris itu. Baris* =
+// jumlah baris jual per varian: updateSalesOrderDetailQty hanya mengubah
+// satu baris, jadi > 1 baris tidak bisa diubah dari kartu.
 const QTY_JUAL_KOLOM = `
   SUM(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["10kg"].itemId}' THEN sod.Qty END) AS Jual10KG,
-  SUM(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["5kg"].itemId}' THEN sod.Qty END) AS Jual5KG`;
+  SUM(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["5kg"].itemId}' THEN sod.Qty END) AS Jual5KG,
+  COUNT(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["10kg"].itemId}' THEN 1 END) AS Baris10KG,
+  COUNT(CASE WHEN sod.ItemID = '${KANTONG_VARIANTS["5kg"].itemId}' THEN 1 END) AS Baris5KG`;
 
 /**
  * Papan per kendaraan untuk satu tanggal operasional.
@@ -189,6 +195,8 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
       bonus: Number(q?.BonusQty ?? 0),
       qtyJual10: q?.Jual10KG == null ? null : Number(q.Jual10KG),
       qtyJual5: q?.Jual5KG == null ? null : Number(q.Jual5KG),
+      barisJual10: Number(q?.Baris10KG ?? 0),
+      barisJual5: Number(q?.Baris5KG ?? 0),
       cadangan: r.IsCadangan === 1,
       jamDiminta: r.DueDate ? new Date(r.DueDate).toISOString() : null,
     };
@@ -346,6 +354,8 @@ interface InfoSo {
   kantong: number;
   jual10: number | null;
   jual5: number | null;
+  baris10: number;
+  baris5: number;
   penugasan: { jadwalId: number; status: StatusJadwal }[];
 }
 
@@ -359,7 +369,7 @@ async function getInfoSo(salesOrderId: string): Promise<InfoSo> {
         CASE WHEN EXISTS (
           SELECT 1 FROM DashboardTakeAwayMuatan tam WHERE tam.SalesOrderID = so.SalesOrderID AND tam.IsDeleted = 0
         ) THEN 1 ELSE 0 END AS TakeAway,
-        q.Kantong, q.Jual10KG, q.Jual5KG
+        q.Kantong, q.Jual10KG, q.Jual5KG, q.Baris10KG, q.Baris5KG
       FROM SalesOrder so
       OUTER APPLY (
         SELECT ISNULL(${JADWAL_KANTONG_EXPR}, 0) AS Kantong, ${QTY_JUAL_KOLOM}
@@ -375,7 +385,16 @@ async function getInfoSo(salesOrderId: string): Promise<InfoSo> {
     `),
   ]);
   const so = soRes.recordset[0] as
-    | { Terhapus: number; PunyaDO: number; TakeAway: number; Kantong: number; Jual10KG: number | null; Jual5KG: number | null }
+    | {
+        Terhapus: number;
+        PunyaDO: number;
+        TakeAway: number;
+        Kantong: number;
+        Jual10KG: number | null;
+        Jual5KG: number | null;
+        Baris10KG: number | null;
+        Baris5KG: number | null;
+      }
     | undefined;
   return {
     ada: !!so,
@@ -385,6 +404,8 @@ async function getInfoSo(salesOrderId: string): Promise<InfoSo> {
     kantong: Number(so?.Kantong ?? 0),
     jual10: so?.Jual10KG == null ? null : Number(so.Jual10KG),
     jual5: so?.Jual5KG == null ? null : Number(so.Jual5KG),
+    baris10: Number(so?.Baris10KG ?? 0),
+    baris5: Number(so?.Baris5KG ?? 0),
     penugasan: (jdRes.recordset as { JadwalID: number; Status: string }[]).map((r) => ({
       jadwalId: r.JadwalID,
       status: r.Status === "Draft" ? "Draft" : "Terbit",
@@ -502,6 +523,11 @@ export async function pindahkanPesanan(salesOrderId: string, tujuan: TujuanPinda
   } else {
     jamBaru = new Date(tujuan.jam);
     if (Number.isNaN(jamBaru.getTime())) throw new AppError("Jam pengiriman tidak valid.");
+    // Pengiriman baru dari papan: jam harus di jendela tanggal operasional
+    // papan itu (mis. jam HH:mm yang ditafsirkan ke hari yang salah).
+    if (tujuan.tanggal != null && !dalamTanggalOperasional(jamBaru.getTime(), tujuan.tanggal)) {
+      throw new AppError("Jam pengiriman di luar tanggal operasional papan ini — pilih jam lain.");
+    }
     jadwalTujuan = await findDraftJadwalByArmadaAndTime(tujuan.armadaId, jamBaru);
     if (jadwalTujuan != null && asalId === jadwalTujuan) return { hasil: "dipindah" };
     if (jadwalTujuan == null) {
@@ -612,6 +638,8 @@ export async function ubahQtyPesanan(salesOrderId: string, variant: KantongVaria
   const asal = periksaInfoSo(info);
   const qtyLama = variant === "10kg" ? info.jual10 : info.jual5;
   if (qtyLama == null) throw new AppError(`Pesanan ini tidak memiliki baris ${variant === "10kg" ? "10 KG" : "5 KG"}.`);
+  const tolakBaris = alasanTolakUbahQty(variant === "10kg" ? info.baris10 : info.baris5);
+  if (tolakBaris) throw new AppError(tolakBaris);
   if (qtyLama === qty) return { hasil: "diubah" };
 
   const selisih = selisihKantong(variant, qtyLama, qty);

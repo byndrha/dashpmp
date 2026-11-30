@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { resolveBusinessDateTimeWib } from "../business-date";
 import {
+  himpunanIdSama,
   kelompokGanda,
   kunciGanda,
   rencanaGabung,
@@ -120,4 +122,24 @@ test("uraiKunciGanda: kebalikan kunciGanda", () => {
   assert.equal(uraiKunciGanda("tanpa-pemisah"), null);
   assert.equal(uraiKunciGanda("BP1|30-11-2026"), null);
   assert.equal(uraiKunciGanda("|2026-11-30"), null);
+});
+
+test("himpunanIdSama: urutan & duplikat diabaikan, anggota beda ditolak", () => {
+  assert.equal(himpunanIdSama(["A", "B"], ["B", "A"]), true);
+  assert.equal(himpunanIdSama(["A", "B"], ["A", "B", "B"]), true);
+  assert.equal(himpunanIdSama(["A", "B"], ["A"]), false);
+  assert.equal(himpunanIdSama(["A", "B"], ["A", "B", "C"]), false);
+  assert.equal(himpunanIdSama(["A", "B"], ["A", "C"]), false);
+});
+
+test("resolveBusinessDateTimeWib: tanggalOperasionalSo(DueDate) === label tanggal", () => {
+  const tanggal = "2026-12-01";
+  for (const jam of ["00:00", "06:30", "13:59", "14:00", "17:45", "23:59"]) {
+    const due = resolveBusinessDateTimeWib(tanggal, jam);
+    assert.equal(tanggalOperasionalSo(due, "2026-11-30T00:00:00Z"), tanggal, jam);
+  }
+  // jam ≥ 14.00 jatuh di hari kalender sebelumnya (WIB): 30 Nov 17.45 WIB = 30 Nov 10.45 UTC
+  assert.equal(resolveBusinessDateTimeWib(tanggal, "17:45").toISOString(), "2026-11-30T10:45:00.000Z");
+  // jam < 14.00 di hari label: 1 Des 06.30 WIB = 30 Nov 23.30 UTC
+  assert.equal(resolveBusinessDateTimeWib(tanggal, "06:30").toISOString(), "2026-11-30T23:30:00.000Z");
 });

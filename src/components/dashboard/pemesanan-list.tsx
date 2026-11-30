@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { Loader2, Search, Truck } from "lucide-react";
 import { formatDateWib, formatRupiah } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -32,7 +33,7 @@ import { SiPreviewDialog, type SiPreviewTarget } from "@/components/dashboard/si
 import { useTampilanPemesanan } from "@/components/dashboard/pemesanan-tampilan";
 import { useKueriPemesanan } from "@/components/dashboard/pemesanan-cari";
 import { cocokkanPesanan, parseKueriPemesanan, type KodeDokumen } from "@/lib/pencarian-pemesanan";
-import { cariPemesananDokumenAction } from "@/app/mkesindo/(dashboard)/pemesanan/actions";
+import { cariPemesananDokumenAction, getBarisGandaAction } from "@/app/mkesindo/(dashboard)/pemesanan/actions";
 import { useTerbitkanBarisPemesanan } from "@/components/dashboard/pemesanan-ekspor";
 import { PemesananGandaPopup } from "@/components/dashboard/pemesanan-ganda-popup";
 
@@ -188,7 +189,8 @@ export function PemesananList({
   const [editingTransDateTarget, setEditingTransDateTarget] = useState<UbahTanggalPemesananTarget | null>(null);
   const [openSalesReturnId, setOpenSalesReturnId] = useState<string | null>(null);
   const [siPreview, setSiPreview] = useState<SiPreviewTarget | null>(null);
-  const [gandaKunci, setGandaKunci] = useState<string | null>(null);
+  const [ganda, setGanda] = useState<{ kunci: string; baris: SalesOrderListRow[] } | null>(null);
+  const [memuatGanda, setMemuatGanda] = useState(false);
 
   // Pencarian: nama mitra & nomor tanpa periode disaring dari data yang
   // tampil; nomor berperiode dicari ke server di semua tanggal (lihat
@@ -228,14 +230,26 @@ export function PemesananList({
     return { tampilRows, cocokPer };
   }, [rows, kueri, kunciServer, hasilSiap]);
   const mencari = kueri.jenis !== "kosong";
-  // Popup pesanan ganda: anggota kelompok diambil dari SEMUA baris termuat
-  // (bukan hanya yang lolos pencarian nama), supaya perbandingannya lengkap.
-  const barisGanda = useMemo(() => {
-    if (!gandaKunci) return [];
-    const unik = new Map<string, SalesOrderListRow>();
-    for (const r of [...rows, ...(hasilSiap?.rows ?? [])]) if (r.GandaKunci === gandaKunci) unik.set(r.SalesOrderID, r);
-    return [...unik.values()];
-  }, [gandaKunci, rows, hasilSiap]);
+  // Popup pesanan ganda: anggota kelompok dimuat dari server (semua SO aktif
+  // mitra & tanggal itu, sama dengan tampilan Kendaraan) — bukan dari baris
+  // termuat/tersaring, supaya yang dibandingkan = yang akan ditindak server.
+  async function bukaGanda(k: string) {
+    if (memuatGanda) return;
+    setMemuatGanda(true);
+    const res = await getBarisGandaAction(k).catch(() => null);
+    setMemuatGanda(false);
+    if (!res || !res.success) {
+      toast.error(res && !res.success ? res.error : "Gagal memuat pesanan ganda.");
+      return;
+    }
+    if (res.data.length < 2) {
+      toast.info("Pesanan ini tidak lagi ganda.");
+      setHasilServer(null);
+      router.refresh();
+      return;
+    }
+    setGanda({ kunci: k, baris: res.data });
+  }
   // Baris yang tampil = isi tombol Export .xlsx di bilah atas halaman.
   useTerbitkanBarisPemesanan(tampilRows);
 
@@ -284,7 +298,7 @@ export function PemesananList({
           aksiFor={aksiFor}
           cocokPer={cocokPer}
           adaInfo={mencari}
-          onGanda={setGandaKunci}
+          onGanda={bukaGanda}
         />
       ) : (
         <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
@@ -298,7 +312,7 @@ export function PemesananList({
                 terlambat={(t === "belum" || t === "dijadwalkan") && tanggalISO(r.TransDate) < todayISO}
                 aksi={aksiFor(r)}
                 cocok={cocokPer.get(r.SalesOrderID)}
-                onGanda={setGandaKunci}
+                onGanda={bukaGanda}
               />
             );
           })}
@@ -330,10 +344,10 @@ export function PemesananList({
       />
       <SiPreviewDialog target={siPreview} onOpenChange={(open) => !open && setSiPreview(null)} />
       <PemesananGandaPopup
-        kunci={gandaKunci}
-        baris={barisGanda}
+        kunci={ganda?.kunci ?? null}
+        baris={ganda?.baris ?? []}
         onSelesai={(berubah) => {
-          setGandaKunci(null);
+          setGanda(null);
           if (berubah) {
             setHasilServer(null);
             router.refresh();

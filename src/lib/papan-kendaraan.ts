@@ -24,6 +24,9 @@ export interface KartuPesanan {
    */
   qtyJual10: number | null;
   qtyJual5: number | null;
+  /** Jumlah baris jual per varian — > 1: qty tidak bisa diubah dari kartu (alasanTolakUbahQty). */
+  barisJual10: number;
+  barisJual5: number;
   urutan: number | null;
   sumber: SumberPesanan | null;
   gandaKunci: string | null;
@@ -90,6 +93,8 @@ export interface PesananMentah {
   bonus: number;
   qtyJual10?: number | null;
   qtyJual5?: number | null;
+  barisJual10?: number;
+  barisJual5?: number;
   cadangan: boolean;
   jamDiminta: string | null;
   /** Hanya bermakna untuk stop; Belum Dijadwalkan selalu SO aktif. */
@@ -125,6 +130,8 @@ function kartu(
     bonus: p.bonus,
     qtyJual10: p.qtyJual10 ?? null,
     qtyJual5: p.qtyJual5 ?? null,
+    barisJual10: p.barisJual10 ?? (p.qtyJual10 == null ? 0 : 1),
+    barisJual5: p.barisJual5 ?? (p.qtyJual5 == null ? 0 : 1),
     urutan: stop?.urutan ?? null,
     sumber: sumber.get(p.salesOrderId) ?? null,
     gandaKunci: gandaPer.get(p.salesOrderId) ?? null,

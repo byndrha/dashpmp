@@ -27,6 +27,15 @@ export function uraiKunciGanda(kunci: string): { businessPartnerId: string; tang
   return { businessPartnerId, tanggalOperasional };
 }
 
+/** Dua daftar id berisi himpunan yang sama (urutan & duplikat diabaikan). */
+export function himpunanIdSama(a: readonly string[], b: readonly string[]): boolean {
+  const sa = new Set(a);
+  const sb = new Set(b);
+  if (sa.size !== sb.size) return false;
+  for (const x of sa) if (!sb.has(x)) return false;
+  return true;
+}
+
 export interface SoUntukGanda {
   salesOrderId: string;
   businessPartnerId: string;

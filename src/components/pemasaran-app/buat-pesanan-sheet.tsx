@@ -55,14 +55,23 @@ export function BuatPesananSheet({
     };
   }, [open, mitra.BusinessPartnerID, harga.untuk]);
 
+  // Bawaan tiap kali dibuka (induk membuka lewat prop `open`, bukan lewat
+  // handleOpenChange): tanggal operasional & jam WIB sekarang. Disesuaikan
+  // saat render (pola "state dari prop sebelumnya"), bukan setState di effect.
+  const [bukaSebelumnya, setBukaSebelumnya] = useState(open);
+  if (open !== bukaSebelumnya) {
+    setBukaSebelumnya(open);
+    if (open) {
+      setTanggal(getBusinessDateISO());
+      setJam(getWibTimeHHmm());
+      setError(null);
+    }
+  }
+
   function handleOpenChange(next: boolean) {
     if (!next) {
       setQty("");
       setError(null);
-    } else {
-      // Bawaan tiap kali dibuka: tanggal operasional & jam WIB sekarang.
-      setTanggal(getBusinessDateISO());
-      setJam(getWibTimeHHmm());
     }
     onOpenChange(next);
   }
@@ -71,7 +80,8 @@ export function BuatPesananSheet({
   const qtyAngka = Number(qty);
   const qtyValid = qty !== "" && Number.isInteger(qtyAngka) && qtyAngka > 0;
   const hargaSatuan = harga.data?.[variant] ?? null;
-  const bisaKirim = qtyValid && !!tanggal && tanggal >= hariIni && /^\d{2}:\d{2}$/.test(jam) && !pending;
+  const tanggalLewat = !!tanggal && tanggal < hariIni;
+  const bisaKirim = qtyValid && !!tanggal && !tanggalLewat && /^\d{2}:\d{2}$/.test(jam) && !pending;
 
   function kirim() {
     if (!bisaKirim) return;
@@ -149,7 +159,7 @@ export function BuatPesananSheet({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pesanan-tanggal">Tanggal kirim</Label>
+              <Label htmlFor="pesanan-tanggal">Tanggal operasional</Label>
               <Input
                 id="pesanan-tanggal"
                 type="date"
@@ -163,6 +173,14 @@ export function BuatPesananSheet({
               <Label htmlFor="pesanan-jam">Jam kirim</Label>
               <TimeInput id="pesanan-jam" value={jam} onChange={setJam} />
             </div>
+            <p className="col-span-2 text-xs text-muted-foreground">
+              Jam 14.00 ke atas = sore/malam hari sebelumnya (tutup hari 14.00 WIB).
+            </p>
+            {tanggalLewat && (
+              <p className="col-span-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                Tanggal operasional sudah lewat — pilih hari ini atau sesudahnya.
+              </p>
+            )}
           </div>
 
           <p className="text-xs text-muted-foreground">

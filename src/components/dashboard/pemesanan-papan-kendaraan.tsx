@@ -50,7 +50,7 @@ import { formatDateWib, formatTime } from "@/lib/format";
 import { getWibTimeHHmm, resolveBusinessDateTime, shiftDateISO } from "@/lib/business-date";
 import { semuaPengiriman, type KartuPesanan, type KendaraanPapan, type PapanKendaraan, type PengirimanKendaraan } from "@/lib/papan-kendaraan";
 import type { PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
-import { bulatkanKeAtas, putuskanSeret, qtySah, type TujuanPindah, type WadahSeret } from "@/lib/papan-kendaraan-edit";
+import { PESAN_QTY_BARIS_JAMAK, bulatkanKeAtas, dalamTanggalOperasional, putuskanSeret, qtySah, type TujuanPindah, type WadahSeret } from "@/lib/papan-kendaraan-edit";
 import type { SalesOrderListRow } from "@/lib/queries/pemesanan";
 import type { KantongVariant } from "@/lib/queries/sales-order";
 import {
@@ -202,15 +202,19 @@ function InputQty({
   label,
   nilai,
   disabled,
+  terkunci,
   onSimpan,
 }: {
   label: string;
   nilai: number;
   disabled: boolean;
+  /** Alasan qty tidak bisa diubah di sini (mis. > 1 baris jual) — input hanya-baca. */
+  terkunci?: string | null;
   onSimpan: (qty: number) => Promise<boolean>;
 }) {
   const [teks, setTeks] = useState(String(nilai));
   async function simpan() {
+    if (terkunci) return;
     const qty = Number(teks.trim());
     if (qty === nilai) return;
     if (!qtySah(qty)) {
@@ -222,13 +226,17 @@ function InputQty({
     if (!(await onSimpan(qty))) setTeks(String(nilai));
   }
   return (
-    <label className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+    <label
+      className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+      title={terkunci ?? undefined}
+    >
       {label}
       <input
         type="text"
         inputMode="numeric"
         value={teks}
         disabled={disabled}
+        readOnly={!!terkunci}
         onChange={(e) => setTeks(e.target.value.replace(/[^\d]/g, ""))}
         onBlur={() => void simpan()}
         onKeyDown={(e) => {
@@ -322,6 +330,7 @@ function IsiKartu({
             label="10KG"
             nilai={k.qtyJual10 as number}
             disabled={sibuk}
+            terkunci={k.barisJual10 > 1 ? PESAN_QTY_BARIS_JAMAK : null}
             onSimpan={(qty) => onUbahQty(k, "10kg", qty)}
           />
         ) : (
@@ -337,6 +346,7 @@ function IsiKartu({
             label="5KG"
             nilai={k.qtyJual5 as number}
             disabled={sibuk}
+            terkunci={k.barisJual5 > 1 ? PESAN_QTY_BARIS_JAMAK : null}
             onSimpan={(qty) => onUbahQty(k, "5kg", qty)}
           />
         ) : (
@@ -597,6 +607,7 @@ function BarisBelumDijadwalkan({ daftar, aksi }: { daftar: KartuPesanan[]; aksi:
           {daftar.length.toLocaleString("id-ID")}
         </span>
         <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{angka(total)} kantong</span>
+        <p className="w-full text-[11px] text-muted-foreground">Ambil Sendiri &amp; pesanan ber-DO tidak tampil di sini.</p>
       </header>
       <WadahLepas wadah={wadah} disabled={false} className="flex min-h-12 flex-wrap gap-1.5 p-3">
         {daftar.map((k) => (
@@ -632,15 +643,18 @@ function PilihanPengiriman({ p, disabled, onPilih }: { p: PengirimanRingkas; dis
 // terakhir kendaraan itu (dari server — jendela sibuk yang sama dengan aturan
 // overlap, jadi jam ini tidak digabungkan ke pengiriman sebelumnya),
 // dibulatkan ke atas 15 menit. Hanya bila perkiraan tidak tersedia: jam
-// pengiriman terakhir/tujuan + 2 jam.
-function jamBerikutnyaAwal(data: DialogPenuh, papan: PapanKendaraan | null): string {
+// pengiriman terakhir/tujuan + 2 jam. null = jam itu lewat tanggal
+// operasional papan (HH:mm-nya akan ditafsirkan ke hari yang salah) —
+// tidak diisi, pengguna memilih sendiri.
+function jamBerikutnyaAwal(data: DialogPenuh, papan: PapanKendaraan | null): string | null {
+  const sah = (ms: number) => !papan || dalamTanggalOperasional(ms, papan.businessDate);
   const perkiraan = data.jamBerikutnya ? bulatkanKeAtas(Date.parse(data.jamBerikutnya), 15) : null;
-  if (perkiraan != null) return getWibTimeHHmm(new Date(perkiraan));
+  if (perkiraan != null) return sah(perkiraan) ? getWibTimeHHmm(new Date(perkiraan)) : null;
   const jamArmada = papan?.kendaraan.find((k) => k.armadaId === data.armadaId)?.pengiriman.map((p) => Date.parse(p.jam)) ?? [];
   const dasar = Math.max(Date.parse(data.jam) || 0, ...jamArmada.filter((t) => !Number.isNaN(t)));
   const cadangan = bulatkanKeAtas(dasar + 2 * 60 * 60 * 1000, 15);
   if (dasar <= 0 || cadangan == null) return "10:00";
-  return getWibTimeHHmm(new Date(cadangan));
+  return sah(cadangan) ? getWibTimeHHmm(new Date(cadangan)) : null;
 }
 
 function DialogKapasitasPenuh({
@@ -656,14 +670,21 @@ function DialogKapasitasPenuh({
   onPilih: (tujuan: TujuanPindah) => void;
   onTutup: () => void;
 }) {
+  // "" = belum dipilih (perkiraan lewat tanggal operasional) — tombol nonaktif sampai jam dipilih.
   const [jam, setJam] = useState("10:00");
+  const [lewatTanggal, setLewatTanggal] = useState(false);
   const [kunciJam, setKunciJam] = useState<string | null>(null);
   // Jam awal "pengiriman berikutnya" diisi ulang setiap dialog dibuka untuk pesanan/tujuan lain.
   const kunci = data ? `${data.salesOrderId}#${data.jam}#${data.keterangan}` : null;
   if (kunci !== kunciJam) {
     setKunciJam(kunci);
-    if (data) setJam(jamBerikutnyaAwal(data, papan));
+    if (data) {
+      const awal = jamBerikutnyaAwal(data, papan);
+      setJam(awal ?? "");
+      setLewatTanggal(awal == null);
+    }
   }
+  const jamSah = /^\d{2}:\d{2}$/.test(jam);
   const kosong = !!data && data.pilihan.kendaraanSama.length === 0 && data.pilihan.jamSama.length === 0;
   return (
     <Dialog open={!!data} onOpenChange={(o) => !o && !sibuk && onTutup()}>
@@ -701,9 +722,9 @@ function DialogKapasitasPenuh({
                 <Button
                   size="sm"
                   className="h-8"
-                  disabled={sibuk || !papan}
+                  disabled={sibuk || !papan || !jamSah}
                   onClick={() => {
-                    if (!papan) return;
+                    if (!papan || !jamSah) return;
                     onPilih({ armadaId: data.armadaId, jam: resolveBusinessDateTime(papan.businessDate, jam).toISOString() });
                   }}
                 >
@@ -711,6 +732,11 @@ function DialogKapasitasPenuh({
                   Kirim di jam ini
                 </Button>
               </div>
+              {lewatTanggal && !jamSah && (
+                <p className="text-xs text-warning">
+                  Perkiraan kembali kendaraan ini lewat tanggal operasional — pilih jamnya sendiri.
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -851,7 +877,10 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
     if (!papan) return;
     setSibuk(true);
     setSementara(papanSetelahPindah(papan, kartu, tujuan));
-    const res = await pindahkanPesananAction({ salesOrderId: kartu.salesOrderId, tujuan }).catch(() => null);
+    // Pengiriman baru membawa tanggal operasional papan — server menolak jam di luar jendelanya.
+    const tujuanKirim =
+      typeof tujuan === "object" && "armadaId" in tujuan ? { ...tujuan, tanggal: papan.businessDate } : tujuan;
+    const res = await pindahkanPesananAction({ salesOrderId: kartu.salesOrderId, tujuan: tujuanKirim }).catch(() => null);
     setSibuk(false);
     if (!res || !res.success) {
       gagal(res && !res.success ? res.error : "Gagal memindah pesanan.");

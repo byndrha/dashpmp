@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   alasanTolakEdit,
+  alasanTolakUbahQty,
   bulatkanKeAtas,
+  dalamTanggalOperasional,
   galatKapasitas,
   putuskanSeret,
   qtySah,
@@ -158,4 +160,22 @@ test("bulatkanKeAtas: ke kelipatan 15 menit berikutnya, pas tetap", () => {
   const pas = Date.parse("2026-11-30T03:15:00.000Z");
   assert.equal(bulatkanKeAtas(pas, 15), pas);
   assert.equal(bulatkanKeAtas(Number.NaN, 15), null);
+});
+
+test("alasanTolakUbahQty: hanya satu baris jual yang boleh diubah dari kartu", () => {
+  assert.equal(alasanTolakUbahQty(1), null);
+  assert.equal(alasanTolakUbahQty(0), null);
+  assert.match(alasanTolakUbahQty(2) ?? "", /Lebih dari satu baris/);
+});
+
+test("dalamTanggalOperasional: jendela (d-1) 14.00 WIB s/d d 14.00 WIB", () => {
+  const d = "2026-11-30";
+  // 29 Nov 14.00 WIB = 29 Nov 07.00 UTC (awal, termasuk)
+  assert.equal(dalamTanggalOperasional(Date.parse("2026-11-29T07:00:00Z"), d), true);
+  assert.equal(dalamTanggalOperasional(Date.parse("2026-11-29T06:59:59Z"), d), false);
+  // 30 Nov 13.59 WIB masih masuk; 30 Nov 14.00 WIB (akhir) sudah tanggal berikutnya
+  assert.equal(dalamTanggalOperasional(Date.parse("2026-11-30T06:59:00Z"), d), true);
+  assert.equal(dalamTanggalOperasional(Date.parse("2026-11-30T07:00:00Z"), d), false);
+  assert.equal(dalamTanggalOperasional(Number.NaN, d), false);
+  assert.equal(dalamTanggalOperasional(Date.parse("2026-11-30T00:00:00Z"), "bukan-tanggal"), false);
 });

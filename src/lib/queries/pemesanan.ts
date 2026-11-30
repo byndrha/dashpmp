@@ -23,6 +23,7 @@ import { shiftDateISO } from "@/lib/business-date";
 import { getAkunNamaMap } from "@/lib/queries/akun";
 import { gabungkanQtySalesOrder } from "@/lib/queries/sales-order";
 import {
+  himpunanIdSama,
   kelompokGanda,
   kelompokTerbuka,
   kunciGanda,
@@ -76,9 +77,9 @@ export interface CreatePemesananResult {
 // user never asked for.
 //
 // akunId = akun pemanggil (sesi), dicatat sebagai sumber "OO" di
-// DashboardSalesOrderSumber. createSalesOrderManual memakai transaksinya
-// sendiri, jadi pencatatan dilakukan tepat sesudahnya di dalam try: bila
-// gagal, SO ikut di-soft-delete seperti kegagalan penjadwalan.
+// DashboardSalesOrderSumber. Pencatatan sumber "OO" best-effort: tenant
+// tanpa tabel itu (atau galat lain) hanya dicatat di log — pesanan tetap
+// dibuat (hanya jalur marketing yang wajib, Pesanan saya bergantung padanya).
 export async function createPemesanan(input: CreatePemesananInput, akunId: string): Promise<CreatePemesananResult> {
   const salesOrderId = await createSalesOrderManual({
     businessPartnerId: input.businessPartnerId,
@@ -88,10 +89,14 @@ export async function createPemesanan(input: CreatePemesananInput, akunId: strin
     deliveryDateTime: input.deliveryDateTime,
   });
 
-  let createdJadwalId: number | null = null;
   try {
     await catatSumberSo(await getPool(), salesOrderId, "OO", akunId);
+  } catch (err) {
+    console.error("createPemesanan: catat sumber OO", salesOrderId, err);
+  }
 
+  let createdJadwalId: number | null = null;
+  try {
     const existingJadwalId = await findDraftJadwalByArmadaAndTime(input.armadaId, input.jamJadwal);
     if (existingJadwalId != null) {
       // Buat Pemesanan: kapasitas penuh hanya diperingatkan di UI, tidak
@@ -862,12 +867,18 @@ export async function muatKelompokGanda(kunci: string): Promise<AnggotaGanda[]> 
 // campuran ambil sendiri + antar tidak punya arti bisnis yang jelas.
 // Peringatan juga memuat kapasitas (warn-only, sama dengan Ubah Pemesanan)
 // bila draf pengiriman tujuan kini melebihi KapasitasMaks.
+// idDilihat = SalesOrderID yang tampil di popup pengguna — ditolak bila
+// kelompok aktif di DB sudah berbeda (pesanan baru/terhapus sejak dibuka).
+const PESAN_KELOMPOK_BERUBAH = "Kelompok pesanan berubah — muat ulang.";
+
 export async function gabungkanPesananGanda(
   kunci: string,
-  tujuanSalesOrderId: string
+  tujuanSalesOrderId: string,
+  idDilihat: string[]
 ): Promise<{ dihapus: string[]; peringatan: string | null }> {
   const kelompok = await muatKelompokGanda(kunci);
   if (kelompok.length < 2) throw new AppError("Kelompok ini tidak lagi ganda — muat ulang halaman.");
+  if (!himpunanIdSama(kelompok.map((s) => s.salesOrderId), idDilihat)) throw new AppError(PESAN_KELOMPOK_BERUBAH);
   const rencana = rencanaGabung(kelompok, tujuanSalesOrderId);
   if (!rencana.ok) throw new AppError(rencana.alasan);
   const tujuan = kelompok.find((s) => s.salesOrderId === tujuanSalesOrderId)!;
@@ -935,9 +946,11 @@ async function peringatanKapasitasSo(salesOrderId: string): Promise<string | nul
 }
 
 // Id SO aktif kelompok saat ini (dari DB) — untuk "Bukan ganda — abaikan".
-export async function idKelompokGandaAktif(kunci: string): Promise<string[]> {
+// Ditolak bila berbeda dari idDilihat (yang tampil di popup pengguna).
+export async function idKelompokGandaAktif(kunci: string, idDilihat: string[]): Promise<string[]> {
   const kelompok = await muatKelompokGanda(kunci);
   if (kelompok.length < 2) throw new AppError("Kelompok ini tidak lagi ganda — muat ulang halaman.");
+  if (!himpunanIdSama(kelompok.map((s) => s.salesOrderId), idDilihat)) throw new AppError(PESAN_KELOMPOK_BERUBAH);
   return kelompok.map((s) => s.salesOrderId);
 }
 

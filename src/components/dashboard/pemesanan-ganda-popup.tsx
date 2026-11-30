@@ -4,7 +4,9 @@
 // sama dengan tanggal operasional yang sama, dengan tiga tindakan —
 // Gabungkan ke SO X, Hapus SO Y, Bukan ganda — abaikan. Aturan boleh-tidaknya
 // (rencanaGabung) juga dihitung di sini hanya untuk menonaktifkan tombol;
-// server memuat ulang kelompok dari DB dan memeriksa ulang semuanya.
+// server memuat ulang kelompok dari DB dan memeriksa ulang semuanya. Id SO
+// yang tampil ikut dikirim: server menolak bila kelompok aktif sudah berbeda
+// (pesanan baru/terhapus sejak popup dibuka).
 import { useState, useTransition } from "react";
 import { AlertTriangle, EyeOff, Merge, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -89,7 +91,11 @@ export function PemesananGandaPopup({
     if (!ok) return;
     setSedang(r.SalesOrderID);
     startTransition(async () => {
-      const res = await gabungkanPesananAction({ kunci, tujuanSalesOrderId: r.SalesOrderID });
+      const res = await gabungkanPesananAction({
+        kunci,
+        tujuanSalesOrderId: r.SalesOrderID,
+        salesOrderIds: urut.map((x) => x.SalesOrderID),
+      });
       setSedang(null);
       if (!res.success) {
         toast.error(res.error);
@@ -123,7 +129,10 @@ export function PemesananGandaPopup({
     if (!kunci) return;
     setSedang("abaikan");
     startTransition(async () => {
-      const res = await abaikanGandaAction(kunci);
+      const res = await abaikanGandaAction(
+        kunci,
+        urut.map((x) => x.SalesOrderID)
+      );
       setSedang(null);
       if (!res.success) {
         toast.error(res.error);
