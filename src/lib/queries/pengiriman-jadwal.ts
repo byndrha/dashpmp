@@ -1339,6 +1339,34 @@ async function findOverlappingJadwalForArmada(
   return null;
 }
 
+// Papan per Kendaraan (Pemesanan): pratinjau baca-saja keputusan overlap
+// createJadwalDraft — Jadwal armada itu yang jendela sibuknya tumpang tindih
+// dengan keberangkatan baru berisi salesOrderIds pada jamJadwal (perhitungan
+// persis sama dengan createJadwalDraft), supaya pemanggil bisa mengecek
+// kapasitas draf yang AKAN digabungi sebelum menulis apa pun.
+export async function cariJadwalTumpangTindih(
+  armadaId: number,
+  jamJadwal: Date,
+  salesOrderIds: string[]
+): Promise<{ jadwalId: number; status: JadwalStatus; end: Date } | null> {
+  const pool = await getPool();
+  const pabrikLocation = await getPabrikLocation();
+  const pabrikLatLng: LatLng = { lat: pabrikLocation.latitude, lng: pabrikLocation.longitude };
+  const menit = await estimateBusyMinutes(pool, pabrikLatLng, salesOrderIds, null);
+  const akhir = new Date(jamJadwal.getTime() + menit * 60 * 1000);
+  const w = await findOverlappingJadwalForArmada(pool, pabrikLatLng, armadaId, jamJadwal, akhir, null);
+  return w ? { jadwalId: w.jadwalId, status: w.status, end: w.end } : null;
+}
+
+// Perkiraan selesai (kembali ke pabrik) satu Jadwal — akhir jendela sibuk
+// yang sama dengan aturan overlap (Cek Datang nyata bila sudah ada).
+export async function perkiraanSelesaiJadwal(jadwalId: number): Promise<Date | null> {
+  const pool = await getPool();
+  const pabrikLocation = await getPabrikLocation();
+  const w = await getJadwalBusyWindow(pool, { lat: pabrikLocation.latitude, lng: pabrikLocation.longitude }, jadwalId);
+  return w?.end ?? null;
+}
+
 export interface ArmadaConflictInfo {
   jadwalId: number;
   jamJadwal: string;

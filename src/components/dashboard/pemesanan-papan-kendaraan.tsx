@@ -50,7 +50,7 @@ import { formatDateWib, formatTime } from "@/lib/format";
 import { getWibTimeHHmm, resolveBusinessDateTime, shiftDateISO } from "@/lib/business-date";
 import { semuaPengiriman, type KartuPesanan, type KendaraanPapan, type PapanKendaraan, type PengirimanKendaraan } from "@/lib/papan-kendaraan";
 import type { PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
-import { putuskanSeret, qtySah, type TujuanPindah, type WadahSeret } from "@/lib/papan-kendaraan-edit";
+import { bulatkanKeAtas, putuskanSeret, qtySah, type TujuanPindah, type WadahSeret } from "@/lib/papan-kendaraan-edit";
 import type { SalesOrderListRow } from "@/lib/queries/pemesanan";
 import type { KantongVariant } from "@/lib/queries/sales-order";
 import {
@@ -87,6 +87,8 @@ interface DialogPenuh {
   jam: string;
   keterangan: string;
   pilihan: { kendaraanSama: PengirimanRingkas[]; jamSama: PengirimanRingkas[] };
+  /** Perkiraan kembali pengiriman terakhir kendaraan itu (server, aturan overlap); null = tidak diketahui. */
+  jamBerikutnya: string | null;
   /** Ubah qty yang menunggu: dijalankan setelah pesanan dipindah ke pilihan. */
   qtyTertunda: { variant: KantongVariant; qty: number } | null;
 }
@@ -626,11 +628,19 @@ function PilihanPengiriman({ p, disabled, onPilih }: { p: PengirimanRingkas; dis
   );
 }
 
-function jamBerikutnyaAwal(papan: PapanKendaraan | null, armadaId: number, jamTujuan: string): string {
-  const jamArmada = papan?.kendaraan.find((k) => k.armadaId === armadaId)?.pengiriman.map((p) => Date.parse(p.jam)) ?? [];
-  const dasar = Math.max(Date.parse(jamTujuan) || 0, ...jamArmada.filter((t) => !Number.isNaN(t)));
-  if (!Number.isFinite(dasar) || dasar <= 0) return "10:00";
-  return getWibTimeHHmm(new Date(dasar + 2 * 60 * 60 * 1000));
+// Jam awal "Kirim di pengiriman berikutnya" = perkiraan kembali pengiriman
+// terakhir kendaraan itu (dari server — jendela sibuk yang sama dengan aturan
+// overlap, jadi jam ini tidak digabungkan ke pengiriman sebelumnya),
+// dibulatkan ke atas 15 menit. Hanya bila perkiraan tidak tersedia: jam
+// pengiriman terakhir/tujuan + 2 jam.
+function jamBerikutnyaAwal(data: DialogPenuh, papan: PapanKendaraan | null): string {
+  const perkiraan = data.jamBerikutnya ? bulatkanKeAtas(Date.parse(data.jamBerikutnya), 15) : null;
+  if (perkiraan != null) return getWibTimeHHmm(new Date(perkiraan));
+  const jamArmada = papan?.kendaraan.find((k) => k.armadaId === data.armadaId)?.pengiriman.map((p) => Date.parse(p.jam)) ?? [];
+  const dasar = Math.max(Date.parse(data.jam) || 0, ...jamArmada.filter((t) => !Number.isNaN(t)));
+  const cadangan = bulatkanKeAtas(dasar + 2 * 60 * 60 * 1000, 15);
+  if (dasar <= 0 || cadangan == null) return "10:00";
+  return getWibTimeHHmm(new Date(cadangan));
 }
 
 function DialogKapasitasPenuh({
@@ -652,7 +662,7 @@ function DialogKapasitasPenuh({
   const kunci = data ? `${data.salesOrderId}#${data.jam}#${data.keterangan}` : null;
   if (kunci !== kunciJam) {
     setKunciJam(kunci);
-    if (data) setJam(jamBerikutnyaAwal(papan, data.armadaId, data.jam));
+    if (data) setJam(jamBerikutnyaAwal(data, papan));
   }
   const kosong = !!data && data.pilihan.kendaraanSama.length === 0 && data.pilihan.jamSama.length === 0;
   return (
@@ -783,9 +793,12 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
     setGanda({ kunci: k, baris: res.data });
   }
 
+  // Gagal → kartu kembali ke asal DAN data dimuat ulang: server bisa sudah
+  // berubah sebagian (kompensasi pindah, urutan tersimpan sebagian, pengguna lain).
   function gagal(pesan: string) {
     setSementara(null);
     toast.error(pesan);
+    muatUlang();
   }
 
   // Ubah qty yang menunggu dijalankan setelah pindah berhasil (pilihan dari dialog penuh karena qty).
@@ -800,7 +813,6 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
     setSibuk(false);
     if (!res || !res.success) {
       gagal(res && !res.success ? res.error : "Gagal menyimpan qty.");
-      muatUlang();
       return false;
     }
     if (res.data.hasil === "penuh") {
@@ -811,6 +823,7 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
           ...info,
           keterangan: `Qty baru tidak muat di pengiriman ${info.armadaNama} ${formatTime(info.jam)}.`,
           pilihan: res.data.pilihan,
+          jamBerikutnya: res.data.jamBerikutnya,
           qtyTertunda: { variant, qty },
         });
       }
@@ -854,6 +867,7 @@ export function PemesananPapanKendaraan({ todayISO }: { todayISO: string }) {
         jam: info?.jam ?? new Date().toISOString(),
         keterangan: info?.keterangan ?? "Pengiriman tujuan tidak muat.",
         pilihan: res.data.pilihan,
+        jamBerikutnya: res.data.jamBerikutnya,
         qtyTertunda,
       });
       return;

@@ -118,3 +118,22 @@ export function selisihKantong(variant: "10kg" | "5kg", qtyLama: number, qtyBaru
 export function qtySah(qty: number): boolean {
   return Number.isInteger(qty) && qty > 0 && qty <= 100_000;
 }
+
+/**
+ * Galat batas keras kapasitas dari assertWithinCapacity (pengiriman-jadwal.ts:
+ * "Total muatan (…) melebihi kapasitas maksimum armada (…)") — dipakai untuk
+ * mengubahnya menjadi jawaban "penuh" + pilihan, bukan toast galat.
+ */
+export function galatKapasitas(pesan: string): boolean {
+  return /melebihi kapasitas/i.test(pesan);
+}
+
+/**
+ * Jam awal "Kirim di pengiriman berikutnya": instan (ms) dibulatkan ke atas
+ * ke kelipatan `langkahMenit` berikutnya. NaN/tak hingga → null.
+ */
+export function bulatkanKeAtas(ms: number, langkahMenit: number): number | null {
+  if (!Number.isFinite(ms) || !(langkahMenit > 0)) return null;
+  const langkah = langkahMenit * 60 * 1000;
+  return Math.ceil(ms / langkah) * langkah;
+}

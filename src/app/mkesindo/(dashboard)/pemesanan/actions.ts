@@ -109,9 +109,15 @@ export async function pindahkanPesananAction(input: {
 }): Promise<ActionResult<HasilPindah>> {
   await requireModuleAccess("pemesanan");
   return runAction(async () => {
-    const hasil = await pindahkanPesanan(String(input.salesOrderId), tujuanSah(input.tujuan));
-    if (hasil.hasil === "dipindah") revalidatePemesananPengiriman();
-    return hasil;
+    try {
+      const hasil = await pindahkanPesanan(String(input.salesOrderId), tujuanSah(input.tujuan));
+      if (hasil.hasil === "dipindah") revalidatePemesananPengiriman();
+      return hasil;
+    } catch (err) {
+      // Galat bisa terjadi setelah sebagian tulis (masuk tujuan/kompensasi).
+      revalidatePemesananPengiriman();
+      throw err;
+    }
   });
 }
 
@@ -135,8 +141,12 @@ export async function aturUrutanDropAction(jadwalId: number, urutanJadwalDetailI
     if (!Array.isArray(urutanJadwalDetailIds) || !urutanJadwalDetailIds.every((id) => Number.isInteger(id))) {
       throw new AppError("Urutan drop tidak valid.");
     }
-    await aturUrutanDrop(jadwalId, urutanJadwalDetailIds);
-    revalidatePemesananPengiriman();
+    try {
+      await aturUrutanDrop(jadwalId, urutanJadwalDetailIds);
+    } finally {
+      // updateJadwalUrutan menulis per baris — bisa berhenti di tengah.
+      revalidatePemesananPengiriman();
+    }
   });
 }
 

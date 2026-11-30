@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   alasanTolakEdit,
+  bulatkanKeAtas,
+  galatKapasitas,
   putuskanSeret,
   qtySah,
   selisihKantong,
@@ -143,4 +145,17 @@ test("qtySah: bilangan bulat positif saja", () => {
   assert.equal(qtySah(2.5), false);
   assert.equal(qtySah(Number.NaN), false);
   assert.equal(qtySah(100_001), false);
+});
+
+test("galatKapasitas: mengenali pesan assertWithinCapacity saja", () => {
+  assert.equal(galatKapasitas("Total muatan (180 kantong) melebihi kapasitas maksimum armada (175 kantong)."), true);
+  assert.equal(galatKapasitas("Keberangkatan ini sudah berangkat, tidak bisa menambah SO."), false);
+});
+
+test("bulatkanKeAtas: ke kelipatan 15 menit berikutnya, pas tetap", () => {
+  const t = Date.parse("2026-11-30T03:07:00.000Z");
+  assert.equal(new Date(bulatkanKeAtas(t, 15) as number).toISOString(), "2026-11-30T03:15:00.000Z");
+  const pas = Date.parse("2026-11-30T03:15:00.000Z");
+  assert.equal(bulatkanKeAtas(pas, 15), pas);
+  assert.equal(bulatkanKeAtas(Number.NaN, 15), null);
 });

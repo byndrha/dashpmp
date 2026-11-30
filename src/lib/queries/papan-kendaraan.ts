@@ -13,9 +13,11 @@ import {
   JADWAL_KANTONG_5KG_EXPR,
   JADWAL_KANTONG_EXPR,
   addSalesOrdersToJadwal,
+  cariJadwalTumpangTindih,
   createJadwalDraft,
   findDraftJadwalByArmadaAndTime,
   getLokasiStopSalesOrder,
+  perkiraanSelesaiJadwal,
   removeSalesOrderFromJadwal,
   terapkanLokasiStopSalesOrder,
   updateJadwalUrutan,
@@ -23,11 +25,12 @@ import {
 import { KANTONG_VARIANTS, updateSalesOrderDetailQty, type KantongVariant } from "@/lib/queries/sales-order";
 import { AppError } from "@/lib/action-result";
 import { muat, pilihanSaatPenuh, type PengirimanRingkas } from "@/lib/kapasitas-pengiriman";
-import { alasanTolakEdit, qtySah, selisihKantong, type StatusJadwal, type TujuanPindah } from "@/lib/papan-kendaraan-edit";
+import { alasanTolakEdit, galatKapasitas, qtySah, selisihKantong, type StatusJadwal, type TujuanPindah } from "@/lib/papan-kendaraan-edit";
 import { MITRA_CADANGAN_EXISTS } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { getBukanGandaSejak } from "@/lib/queries/pemesanan-sumber";
 import { getSalesOrderList, muatKelompokGanda, type SalesOrderListRow } from "@/lib/queries/pemesanan";
-import { getBusinessDateISO, shiftDateISO } from "@/lib/business-date";
+import { getBusinessDateISO, shiftDateISO, utcInstantToWibDisplay } from "@/lib/business-date";
+import { formatTime } from "@/lib/format";
 import { kunciGandaPerSo, tanggalOperasionalSo, uraiKunciGanda, type SoUntukGanda } from "@/lib/pemesanan-ganda";
 import {
   susunPapanKendaraan,
@@ -284,8 +287,14 @@ export async function getBarisKelompokGanda(kunci: string): Promise<SalesOrderLi
 // pengaman bila dua pengguna mengisi pengiriman yang sama bersamaan.
 
 export type PilihanPenuh = { kendaraanSama: PengirimanRingkas[]; jamSama: PengirimanRingkas[] };
-export type HasilPindah = { hasil: "dipindah" } | { hasil: "penuh"; pilihan: PilihanPenuh };
-export type HasilUbahQty = { hasil: "diubah" } | { hasil: "penuh"; pilihan: PilihanPenuh };
+/**
+ * jamBerikutnya: perkiraan kembali (akhir jendela sibuk, aturan overlap yang
+ * sama) pengiriman terakhir kendaraan itu pada tanggal tujuan — jam awal
+ * "Kirim di pengiriman berikutnya". null bila tidak ada / gagal diperkirakan.
+ */
+export type HasilPenuh = { hasil: "penuh"; pilihan: PilihanPenuh; jamBerikutnya: string | null };
+export type HasilPindah = { hasil: "dipindah" } | HasilPenuh;
+export type HasilUbahQty = { hasil: "diubah" } | HasilPenuh;
 
 /**
  * Semua pengiriman SATU tanggal operasional dalam bentuk ringkas (untuk
@@ -407,29 +416,81 @@ async function hapusBarisKembar(jadwalId: number, salesOrderId: string): Promise
   `);
 }
 
+/** Pengiriman Draf tujuan + semua pengiriman tanggal operasionalnya. */
+async function ringkasJadwalTujuan(jadwalId: number): Promise<{ target: PengirimanRingkas; semua: PengirimanRingkas[] }> {
+  const pool = await getPool();
+  const header = await pool
+    .request()
+    .input("jadwalId", sql.Int, jadwalId)
+    .query(`SELECT JamJadwal, Status FROM DashboardPengirimanJadwal WHERE JadwalID = @jadwalId AND IsDeleted = 0`);
+  const h = header.recordset[0] as { JamJadwal: Date; Status: string } | undefined;
+  if (!h) throw new AppError("Pengiriman tujuan sudah tidak ada — muat ulang papan.");
+  if (h.Status !== "Draft") throw new AppError("Pengiriman tujuan sudah Terbit — tidak bisa menerima pesanan.");
+  const semua = await getPengirimanRingkasTanggal(getBusinessDateISO(new Date(h.JamJadwal)));
+  const target = semua.find((p) => p.jadwalId === jadwalId);
+  if (!target) throw new AppError("Pengiriman tujuan sudah tidak ada — muat ulang papan.");
+  return { target, semua };
+}
+
+async function jamBerikutnya(semua: PengirimanRingkas[], armadaId: number): Promise<string | null> {
+  const milik = semua
+    .filter((p) => p.armadaId === armadaId && !Number.isNaN(Date.parse(p.jam)))
+    .sort((a, b) => Date.parse(a.jam) - Date.parse(b.jam));
+  const terakhir = milik[milik.length - 1];
+  if (!terakhir) return null;
+  try {
+    const selesai = await perkiraanSelesaiJadwal(terakhir.jadwalId);
+    return selesai ? new Date(selesai).toISOString() : null;
+  } catch (err) {
+    console.error("jamBerikutnya: perkiraan selesai", err);
+    return null;
+  }
+}
+
+/** Jawaban "penuh": pilihan (tanpa pengiriman asal — pesanan sudah di sana) + jam awal pengiriman berikutnya. */
+async function jawabPenuh(
+  target: PengirimanRingkas,
+  semua: PengirimanRingkas[],
+  kantong: number,
+  asalJadwalId: number | null
+): Promise<HasilPenuh> {
+  const lain = semua.filter((p) => p.jadwalId !== asalJadwalId);
+  return {
+    hasil: "penuh",
+    pilihan: pilihanSaatPenuh(target, lain, kantong),
+    jamBerikutnya: await jamBerikutnya(semua, target.armadaId),
+  };
+}
+
 /**
  * Pindahkan satu pesanan (seret di Papan per Kendaraan).
  * - Asal: Belum Dijadwalkan atau satu pengiriman Draf (alasanTolakEdit).
- * - Tujuan { jadwalId }: harus Draf. Tujuan { armadaId, jam }: draf armada
- *   itu di jam persis sama dipakai bila ada (findDraftJadwalByArmadaAndTime),
- *   kalau tidak dibuat draf baru (createJadwalDraft — aturan overlap/merge
- *   & jam-tidak-sebelum-SO tetap berlaku).
- * - Kapasitas: tidak muat → { penuh, pilihan } tanpa perubahan.
+ * - Tujuan { jadwalId }: harus Draf. Tujuan { armadaId, jam }: (1) draf
+ *   armada itu di jam persis sama (findDraftJadwalByArmadaAndTime), lalu
+ *   (2) draf yang jendela sibuknya tumpang tindih (cariJadwalTumpangTindih —
+ *   draf yang akan digabungi createJadwalDraft) — keduanya diperlakukan
+ *   sebagai tujuan nyata sehingga kapasitasnya dicek; (3) kalau tidak ada,
+ *   draf baru (createJadwalDraft) dicek terhadap truk kosong.
+ * - Kapasitas: tidak muat → { penuh, pilihan } tanpa perubahan. Galat
+ *   kapasitas keras dari add/create (dua pengguna bersamaan) juga dijadikan
+ *   "penuh", bukan galat.
  * - Urutan tulis (fungsi yang ada tidak menerima transaksi): MASUK ke tujuan
- *   dulu, baru KELUAR dari asal — kegagalan di tengah tidak pernah membuat
- *   SO hilang dari kedua pengiriman (paling buruk tercatat di dua tempat,
- *   dan pesan galat menyebutnya). Pola yang sama dengan reschedulePemesanan.
+ *   dulu, baru KELUAR dari asal. Bila keluar gagal (mis. asal baru saja
+ *   Selesai Muat → removeSalesOrderFromJadwal menolak), masuknya
+ *   dikompensasi (dikeluarkan lagi dari tujuan; draf baru yang jadi kosong
+ *   ikut terhapus). Hanya bila kompensasi juga gagal SO tercatat di dua
+ *   tempat — galatnya menunjuk Papan Pengiriman untuk membereskannya.
  */
 export async function pindahkanPesanan(salesOrderId: string, tujuan: TujuanPindah): Promise<HasilPindah> {
   const info = await getInfoSo(salesOrderId);
   const asal = periksaInfoSo(info);
+  const asalId = asal?.jadwalId ?? null;
 
   if (tujuan === "belum") {
     if (asal) await removeSalesOrderFromJadwal(asal.jadwalId, salesOrderId);
     return { hasil: "dipindah" };
   }
 
-  const pool = await getPool();
   let target: PengirimanRingkas;
   let semua: PengirimanRingkas[];
   let jadwalTujuan: number | null;
@@ -437,28 +498,36 @@ export async function pindahkanPesanan(salesOrderId: string, tujuan: TujuanPinda
 
   if ("jadwalId" in tujuan) {
     jadwalTujuan = tujuan.jadwalId;
+    if (asalId === jadwalTujuan) return { hasil: "dipindah" };
   } else {
     jamBaru = new Date(tujuan.jam);
     if (Number.isNaN(jamBaru.getTime())) throw new AppError("Jam pengiriman tidak valid.");
     jadwalTujuan = await findDraftJadwalByArmadaAndTime(tujuan.armadaId, jamBaru);
+    if (jadwalTujuan != null && asalId === jadwalTujuan) return { hasil: "dipindah" };
+    if (jadwalTujuan == null) {
+      const tumpang = await cariJadwalTumpangTindih(tujuan.armadaId, jamBaru, [salesOrderId]);
+      if (tumpang?.status === "Terbit") {
+        throw new AppError(
+          `Kendaraan ini diperkirakan masih dalam perjalanan (estimasi kembali ${formatTime(utcInstantToWibDisplay(tumpang.end))}) — pilih jam lain.`
+        );
+      }
+      if (tumpang) {
+        if (tumpang.jadwalId === asalId) {
+          throw new AppError(
+            "Jam itu tumpang tindih dengan pengiriman asal kendaraan ini — pesanan tetap di pengiriman asal. Pilih jam lain."
+          );
+        }
+        jadwalTujuan = tumpang.jadwalId;
+      }
+    }
   }
 
   if (jadwalTujuan != null) {
-    const header = await pool
-      .request()
-      .input("jadwalId", sql.Int, jadwalTujuan)
-      .query(`SELECT JamJadwal, Status FROM DashboardPengirimanJadwal WHERE JadwalID = @jadwalId AND IsDeleted = 0`);
-    const h = header.recordset[0] as { JamJadwal: Date; Status: string } | undefined;
-    if (!h) throw new AppError("Pengiriman tujuan sudah tidak ada — muat ulang papan.");
-    if (h.Status !== "Draft") throw new AppError("Pengiriman tujuan sudah Terbit — tidak bisa menerima pesanan.");
-    if (asal && asal.jadwalId === jadwalTujuan) return { hasil: "dipindah" };
-    semua = await getPengirimanRingkasTanggal(getBusinessDateISO(new Date(h.JamJadwal)));
-    const ketemu = semua.find((p) => p.jadwalId === jadwalTujuan);
-    if (!ketemu) throw new AppError("Pengiriman tujuan sudah tidak ada — muat ulang papan.");
-    target = ketemu;
+    ({ target, semua } = await ringkasJadwalTujuan(jadwalTujuan));
   } else {
     const { armadaId } = tujuan as { armadaId: number };
     const jam = jamBaru as Date;
+    const pool = await getPool();
     const armada = await pool
       .request()
       .input("armadaId", sql.Int, armadaId)
@@ -477,28 +546,30 @@ export async function pindahkanPesanan(salesOrderId: string, tujuan: TujuanPinda
     };
   }
 
-  if (!muat(target, info.kantong)) {
-    // Pengiriman asal tidak ditawarkan (pesanan sudah di sana).
-    const lain = semua.filter((p) => p.jadwalId !== asal?.jadwalId);
-    return { hasil: "penuh", pilihan: pilihanSaatPenuh(target, lain, info.kantong) };
-  }
+  if (!muat(target, info.kantong)) return jawabPenuh(target, semua, info.kantong, asalId);
 
   let jadwalBaru: number;
-  if (jadwalTujuan != null) {
-    await addSalesOrdersToJadwal(jadwalTujuan, [salesOrderId]);
-    jadwalBaru = jadwalTujuan;
-  } else {
-    jadwalBaru = await createJadwalDraft({
-      armadaId: target.armadaId,
-      jamJadwal: jamBaru as Date,
-      salesOrderIds: [salesOrderId],
-    });
+  try {
+    if (jadwalTujuan != null) {
+      await addSalesOrdersToJadwal(jadwalTujuan, [salesOrderId]);
+      jadwalBaru = jadwalTujuan;
+    } else {
+      jadwalBaru = await createJadwalDraft({
+        armadaId: target.armadaId,
+        jamJadwal: jamBaru as Date,
+        salesOrderIds: [salesOrderId],
+      });
+    }
+  } catch (err) {
+    // Batas keras kapasitas (assertWithinCapacity) gagal sebelum baris apa pun ditulis.
+    if (err instanceof AppError && galatKapasitas(err.message)) return jawabPenuh(target, semua, info.kantong, asalId);
+    throw err;
   }
 
   if (asal) {
     if (jadwalBaru === asal.jadwalId) {
-      // createJadwalDraft menggabungkan ke draf asal (jam baru tumpang tindih
-      // dengan pengiriman asal) — kembalikan seperti semula.
+      // Pengaman balapan: createJadwalDraft tetap menggabungkan ke draf asal
+      // (jendela sibuk berubah sejak pratinjau) — kembalikan seperti semula.
       await hapusBarisKembar(asal.jadwalId, salesOrderId);
       throw new AppError(
         "Jam itu tumpang tindih dengan pengiriman asal kendaraan ini — pesanan tetap di pengiriman asal. Pilih jam lain."
@@ -508,12 +579,21 @@ export async function pindahkanPesanan(salesOrderId: string, tujuan: TujuanPinda
       // Lokasi pengiriman stop ikut terbawa (sama dengan reschedulePemesanan).
       const lokasiLama = await getLokasiStopSalesOrder(asal.jadwalId, salesOrderId);
       if (lokasiLama != null) await terapkanLokasiStopSalesOrder(jadwalBaru, salesOrderId, lokasiLama);
+      // removeSalesOrderFromJadwal membaca ulang status asal sebelum menulis
+      // dan menolak bila asal sudah Terbit.
       await removeSalesOrderFromJadwal(asal.jadwalId, salesOrderId);
     } catch (err) {
       console.error("pindahkanPesanan: keluar dari asal", err);
-      throw new AppError(
-        "Pesanan sudah masuk pengiriman tujuan, tetapi gagal dikeluarkan dari pengiriman asal — muat ulang papan dan keluarkan dari pengiriman asal."
-      );
+      try {
+        await removeSalesOrderFromJadwal(jadwalBaru, salesOrderId);
+      } catch (errKompensasi) {
+        console.error("pindahkanPesanan: kompensasi", errKompensasi);
+        throw new AppError(
+          "Pesanan kini tercatat di dua pengiriman (asal dan tujuan). Keluarkan dari salah satunya lewat Papan Pengiriman (modul Pengiriman)."
+        );
+      }
+      const alasan = err instanceof AppError ? ` (${err.message})` : "";
+      throw new AppError(`Pemindahan dibatalkan — pesanan gagal dikeluarkan dari pengiriman asal${alasan}. Pesanan tetap di pengiriman asal.`);
     }
   }
   return { hasil: "dipindah" };
@@ -546,7 +626,11 @@ export async function ubahQtyPesanan(salesOrderId: string, variant: KantongVaria
     const semua = await getPengirimanRingkasTanggal(getBusinessDateISO(new Date(h.JamJadwal)));
     const sekarang = semua.find((p) => p.jadwalId === asal.jadwalId);
     if (sekarang && !muat(sekarang, selisih)) {
-      return { hasil: "penuh", pilihan: pilihanSaatPenuh(sekarang, semua, info.kantong + selisih) };
+      return {
+        hasil: "penuh",
+        pilihan: pilihanSaatPenuh(sekarang, semua, info.kantong + selisih),
+        jamBerikutnya: await jamBerikutnya(semua, sekarang.armadaId),
+      };
     }
   }
   await updateSalesOrderDetailQty(salesOrderId, variant, qty);
