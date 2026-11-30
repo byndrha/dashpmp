@@ -12,7 +12,8 @@ import { FilterBar } from "@/components/dashboard/filter-bar";
 import { PemesananDocFilterDaftar } from "@/components/dashboard/pemesanan-doc-filter";
 import { PemesananFormDialog } from "@/components/dashboard/pemesanan-form-dialog";
 import { PemesananList } from "@/components/dashboard/pemesanan-list";
-import { TombolTampilanPemesanan } from "@/components/dashboard/pemesanan-tampilan";
+import { IsiTampilanPemesanan, TombolTampilanPemesanan } from "@/components/dashboard/pemesanan-tampilan";
+import { PemesananPapanKendaraan } from "@/components/dashboard/pemesanan-papan-kendaraan";
 import { KotakCariPemesanan } from "@/components/dashboard/pemesanan-cari";
 import { EksporPemesanan } from "@/components/dashboard/pemesanan-ekspor";
 
@@ -91,7 +92,7 @@ export default async function PemesananPage({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Baris atas: pilihan tampilan (Papan/Daftar) menggantikan judul di kiri;
+      {/* Baris atas: pilihan tampilan (Papan/Daftar/Kendaraan) menggantikan judul di kiri;
           tombol Buat Pemesanan lalu tombol ikon Filter di kanan. Judul halaman
           tetap ada untuk pembaca layar (sr-only). */}
       <h1 className="sr-only">Pemesanan</h1>
@@ -121,9 +122,14 @@ export default async function PemesananPage({
         <PemesananDocFilterDaftar />
       </div>
 
-      <Suspense fallback={<PemesananListLoadingBar />}>
-        <PemesananListSection filter={soListFilter} armadaList={armadaList} drivers={drivers} todayISO={todayISO} />
-      </Suspense>
+      {/* Tampilan Kendaraan memuat datanya sendiri dari klien (tanggal
+          operasional tunggal, bukan rentang filter) — daftar di bawah tidak
+          dipasang selama tampilan itu aktif. */}
+      <IsiTampilanPemesanan kendaraan={<PemesananPapanKendaraan todayISO={todayISO} />}>
+        <Suspense fallback={<PemesananListLoadingBar />}>
+          <PemesananListSection filter={soListFilter} armadaList={armadaList} drivers={drivers} todayISO={todayISO} />
+        </Suspense>
+      </IsiTampilanPemesanan>
     </div>
   );
 }

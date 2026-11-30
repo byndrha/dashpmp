@@ -32,7 +32,8 @@ import {
   type KantongVariant,
 } from "@/lib/queries/sales-order";
 import { getMitraPiutangSummary, type MitraPiutangSummary } from "@/lib/queries/mitra-piutang";
-import { runAction, type ActionResult } from "@/lib/action-result";
+import { AppError, runAction, type ActionResult } from "@/lib/action-result";
+import { getBarisKelompokGanda, getPapanKendaraan, type PapanKendaraan } from "@/lib/queries/papan-kendaraan";
 import { simpanBukanGanda } from "@/lib/queries/pemesanan-sumber";
 
 // Dropdown "Pilih armada" di Buat Pemesanan: status armada sekarang + isi
@@ -58,6 +59,24 @@ export async function getArmadaKetersediaanAction(
 export async function cariPemesananDokumenAction(teks: string): Promise<ActionResult<SalesOrderListRow[]>> {
   await requireModuleAccess("pemesanan");
   return runAction(() => cariPemesananByNomorDokumen(String(teks).slice(0, 80)));
+}
+
+// Tampilan Kendaraan: pilihan tampilan disimpan di localStorage (tidak
+// diketahui server), jadi datanya dimuat dari klien lewat action ini hanya
+// saat tampilan Kendaraan aktif — Papan/Daftar tidak ikut melambat.
+export async function getPapanKendaraanAction(businessDate: string): Promise<ActionResult<PapanKendaraan>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    const tgl = String(businessDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tgl) || Number.isNaN(Date.parse(tgl))) throw new AppError("Tanggal tidak valid.");
+    return getPapanKendaraan(tgl);
+  });
+}
+
+// Baris lengkap kelompok ganda untuk popup perbandingan dari Papan Kendaraan.
+export async function getBarisGandaAction(kunci: string): Promise<ActionResult<SalesOrderListRow[]>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(() => getBarisKelompokGanda(String(kunci).slice(0, 64)));
 }
 
 // Powers the mitra-info card in the "Buat Pemesanan" dialog — fetched

@@ -24,6 +24,7 @@ import { getAkunNamaMap } from "@/lib/queries/akun";
 import { gabungkanQtySalesOrder } from "@/lib/queries/sales-order";
 import {
   kelompokGanda,
+  kelompokTerbuka,
   kunciGanda,
   rencanaGabung,
   tanggalOperasionalSo,
@@ -328,17 +329,6 @@ async function getBukanGandaRentang(from: string): Promise<Map<string, string[]>
     console.error("getBukanGandaSejak", err);
     return new Map();
   }
-}
-
-// Hanya kelompok yang masih bisa dibereskan: minimal satu SO belum ber-DO.
-// Diukur live 2026-11-30 (November, 4.951 SO): tanpa saringan ini 756
-// kelompok / 1.837 SO "ganda" — 746 di antaranya semua SO-nya sudah ber-DO
-// (mitra memang dikirim >1 kali sehari, sudah selesai, tidak ada tindakan
-// yang mungkin). Dengan saringan: 10 kelompok.
-function kelompokTerbuka(kelompok: Map<string, string[]>, per: Map<string, SoUntukGanda>): Map<string, string[]> {
-  const hasil = new Map<string, string[]>();
-  for (const [kunci, ids] of kelompok) if (ids.some((id) => !per.get(id)?.punyaDO)) hasil.set(kunci, ids);
-  return hasil;
 }
 
 // Deteksi ganda untuk baris daftar (spec "Deteksi ganda"): kelompok mitra +

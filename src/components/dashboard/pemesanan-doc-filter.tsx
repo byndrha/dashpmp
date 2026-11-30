@@ -68,7 +68,7 @@ export function PemesananDocFilterDaftar() {
   const adaFilter = FIELDS.some((f) => searchParams.has(f.key));
 
   useEffect(() => {
-    if (tampilan !== "papan" || !adaFilter) return;
+    if (tampilan === "daftar" || !adaFilter) return;
     const params = new URLSearchParams(searchParams.toString());
     for (const f of FIELDS) params.delete(f.key);
     const qs = params.toString();

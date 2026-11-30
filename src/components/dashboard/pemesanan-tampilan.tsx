@@ -1,16 +1,16 @@
 "use client";
 
-// Pilihan tampilan /mkesindo/pemesanan (Papan | Daftar), dipakai bersama oleh
+// Pilihan tampilan /mkesindo/pemesanan (Papan | Daftar | Kendaraan), dipakai bersama oleh
 // tombol di toolbar atas dan isi daftar — keduanya komponen terpisah, jadi
 // state-nya disimpan di localStorage + event, dibaca lewat
 // useSyncExternalStore (render server = Papan, bawaan; tanpa setState di
 // effect). Ini kenyamanan per peramban, bukan data bersama. Semua akses
 // localStorage dibungkus try karena bisa tidak tersedia (mode privat).
-import { useSyncExternalStore } from "react";
-import { KanbanSquare, List } from "lucide-react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { KanbanSquare, List, Truck } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type TampilanPemesanan = "papan" | "daftar";
+export type TampilanPemesanan = "papan" | "daftar" | "kendaraan";
 
 const KEY = "pemesanan:tampilan";
 const EVENT = "pemesanan:tampilan-berubah";
@@ -18,7 +18,8 @@ const BAWAAN: TampilanPemesanan = "papan";
 
 function baca(): TampilanPemesanan {
   try {
-    return localStorage.getItem(KEY) === "daftar" ? "daftar" : BAWAAN;
+    const v = localStorage.getItem(KEY);
+    return v === "daftar" || v === "kendaraan" ? v : BAWAAN;
   } catch {
     return BAWAAN;
   }
@@ -48,13 +49,14 @@ export function useTampilanPemesanan(): TampilanPemesanan {
 
 export function TombolTampilanPemesanan() {
   const value = useTampilanPemesanan();
-  const opsi: { v: TampilanPemesanan; label: string; icon: typeof List }[] = [
-    { v: "papan", label: "Papan", icon: KanbanSquare },
-    { v: "daftar", label: "Daftar", icon: List },
+  const opsi: { v: TampilanPemesanan; label: string; lengkap: string; icon: typeof List }[] = [
+    { v: "papan", label: "Papan", lengkap: "Papan Pemesanan", icon: KanbanSquare },
+    { v: "daftar", label: "Daftar", lengkap: "Daftar Pemesanan", icon: List },
+    { v: "kendaraan", label: "Kendaraan", lengkap: "Papan Kendaraan", icon: Truck },
   ];
   return (
     <div className="inline-flex h-9 shrink-0 rounded-lg border bg-muted/40 p-0.5" role="group" aria-label="Tampilan">
-      {opsi.map(({ v, label, icon: Icon }) => (
+      {opsi.map(({ v, label, lengkap, icon: Icon }) => (
         <button
           key={v}
           type="button"
@@ -67,9 +69,17 @@ export function TombolTampilanPemesanan() {
         >
           <Icon className="size-3.5" />
           {/* Opsi aktif ditulis lengkap ("Papan Pemesanan"), yang lain singkat. */}
-          {value === v ? `${label} Pemesanan` : label}
+          {value === v ? lengkap : label}
         </button>
       ))}
     </div>
   );
+}
+
+// Saklar isi halaman: tampilan Kendaraan memuat datanya sendiri dari klien
+// (lihat getPapanKendaraanAction), jadi daftar pemesanan (children, di balik
+// Suspense-nya) tidak dipasang selama tampilan itu aktif.
+export function IsiTampilanPemesanan({ kendaraan, children }: { kendaraan: ReactNode; children: ReactNode }) {
+  const value = useTampilanPemesanan();
+  return <>{value === "kendaraan" ? kendaraan : children}</>;
 }
