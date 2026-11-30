@@ -6,16 +6,20 @@ export const ROLLOVER_HOUR = 14; // 14:00 WIB — after this, "today's" transact
  * regardless of the server process's own timezone (Coolify containers
  * commonly run UTC).
  */
+// Satu formatter dipakai ulang: membuat Intl.DateTimeFormat baru per panggilan
+// mahal (±0,2 ms) — terasa saat dipanggil ribuan kali (tanggal operasional
+// tiap SO di getSalesOrderList, diukur 2026-11-30: ±1,2 dtk untuk 4.951 SO).
+const WIB_PARTS_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: WIB_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  hour12: false,
+});
+
 function getWibParts(now: Date): { year: number; month: number; day: number; hour: number } {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: WIB_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hour12: false,
-  });
-  const parts = Object.fromEntries(formatter.formatToParts(now).map((p) => [p.type, p.value]));
+  const parts = Object.fromEntries(WIB_PARTS_FORMATTER.formatToParts(now).map((p) => [p.type, p.value]));
   return {
     year: Number(parts.year),
     month: Number(parts.month),

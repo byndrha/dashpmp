@@ -8,6 +8,8 @@ import {
   updateSalesOrderTransDate,
   getSalesReturnDetail,
   cariPemesananByNomorDokumen,
+  gabungkanPesananGanda,
+  idKelompokGandaAktif,
   type SalesOrderListRow,
   type CreatePemesananInput,
   type CreatePemesananResult,
@@ -31,6 +33,7 @@ import {
 } from "@/lib/queries/sales-order";
 import { getMitraPiutangSummary, type MitraPiutangSummary } from "@/lib/queries/mitra-piutang";
 import { runAction, type ActionResult } from "@/lib/action-result";
+import { simpanBukanGanda } from "@/lib/queries/pemesanan-sumber";
 
 // Dropdown "Pilih armada" di Buat Pemesanan: status armada sekarang + isi
 // keberangkatan (batch) yang bentrok dengan jam pengiriman yang dipilih.
@@ -130,6 +133,42 @@ export async function updateSalesOrderQtyAction(
     await updateSalesOrderDetailQty(salesOrderId, variant, newQty);
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/delivery");
+  });
+}
+
+// Peringatan Ganda — kelompok selalu dimuat ulang dari DB di server
+// (gabungkanPesananGanda/idKelompokGandaAktif), id dari klien tidak dipercaya.
+// Hasil: peringatan kapasitas (warn-only) bila draf pengiriman tujuan kini
+// melebihi kapasitas armada.
+export async function gabungkanPesananAction(input: {
+  kunci: string;
+  tujuanSalesOrderId: string;
+}): Promise<ActionResult<{ peringatan: string | null }>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    const { peringatan } = await gabungkanPesananGanda(String(input.kunci), String(input.tujuanSalesOrderId));
+    revalidatePath("/mkesindo/pemesanan");
+    revalidatePath("/mkesindo/delivery");
+    return { peringatan };
+  });
+}
+
+export async function hapusPesananGandaAction(salesOrderId: string): Promise<ActionResult<void>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    // deletePemesanan sendiri menolak SO ber-DO / TakeAway yang sedang dimuat.
+    await deletePemesanan(String(salesOrderId));
+    revalidatePath("/mkesindo/pemesanan");
+    revalidatePath("/mkesindo/delivery");
+  });
+}
+
+export async function abaikanGandaAction(kunci: string): Promise<ActionResult<void>> {
+  const session = await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    const ids = await idKelompokGandaAktif(String(kunci));
+    await simpanBukanGanda(String(kunci), ids, String(session.user.id));
+    revalidatePath("/mkesindo/pemesanan");
   });
 }
 

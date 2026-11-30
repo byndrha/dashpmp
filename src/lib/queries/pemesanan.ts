@@ -18,7 +18,18 @@ import {
 } from "@/lib/queries/pengiriman-jadwal";
 import { AppError } from "@/lib/action-result";
 import { softDeleteTakeAwayMuatanForSalesOrder, isTakeAwayMuatanStarted } from "@/lib/queries/takeaway-muatan";
-import { catatSumberSo } from "@/lib/queries/pemesanan-sumber";
+import { catatSumberSo, getBukanGandaSejak, type SumberSo } from "@/lib/queries/pemesanan-sumber";
+import { shiftDateISO } from "@/lib/business-date";
+import { getAkunNamaMap } from "@/lib/queries/akun";
+import { gabungkanQtySalesOrder } from "@/lib/queries/sales-order";
+import {
+  kelompokGanda,
+  kunciGanda,
+  rencanaGabung,
+  tanggalOperasionalSo,
+  uraiKunciGanda,
+  type SoUntukGanda,
+} from "@/lib/pemesanan-ganda";
 
 export interface CreatePemesananInput {
   businessPartnerId: string;
@@ -200,6 +211,20 @@ export interface SalesOrderListRow {
   // SI pesanan ini sudah lunas (SalesInvoice.Paid >= Netto, Netto > 0 —
   // konvensi sama dengan sales-cards.ts). null bila belum ada SI.
   SiLunas: boolean | null;
+  // Peringatan Ganda (spec 2026-11-30 "B"). TanggalOperasional = tanggal
+  // rollover 14.00 WIB dari DueDate (tanggalOperasionalSo). GandaKunci =
+  // kunciGanda(mitra, tanggal) bila SO ini anggota kelompok ganda yang belum
+  // diabaikan — dihitung di antara SO yang termuat di daftar ini saja
+  // (rentang TransDate filter); null bila bukan ganda.
+  BusinessPartnerID: string;
+  TanggalOperasional: string;
+  GandaKunci: string | null;
+  // DashboardSalesOrderSumber — null = tidak diketahui (SO lama/ERP, atau
+  // tabelnya belum dibuat di tenant ini). Nama/pada hanya diisi untuk baris
+  // ganda (dipakai popup perbandingan).
+  Sumber: SumberSo | null;
+  SumberAkunNama: string | null;
+  SumberPada: string | null;
 }
 
 export interface SalesOrderListFilter {
@@ -265,6 +290,108 @@ async function getReturQtyByDo(pool: sql.ConnectionPool, from: string, to: strin
   return map;
 }
 
+interface BarisSumber {
+  SalesOrderID: string;
+  Sumber: SumberSo;
+  AkunID: string;
+  CreatedAt: Date;
+}
+
+// Sumber SO (DashboardSalesOrderSumber) untuk SO dalam rentang — satu query
+// sub-query rentang, bukan getSumberSo(ids) yang memecah ribuan id per 1000.
+// Gagal (mis. tabel belum dibuat di tenant ini) → Map kosong: daftar tetap
+// tampil, hanya tanpa chip Marketing/info pembuat.
+async function getSumberRentang(pool: sql.ConnectionPool, from: string, to: string): Promise<Map<string, BarisSumber>> {
+  try {
+    const result = await pool
+      .request()
+      .input("from", sql.Date, from)
+      .input("to", sql.Date, to)
+      .query(`
+        SELECT SalesOrderID, Sumber, AkunID, CreatedAt
+        FROM DashboardSalesOrderSumber
+        WHERE SalesOrderID IN (${SO_RENTANG})
+      `);
+    return new Map((result.recordset as BarisSumber[]).map((r) => [r.SalesOrderID, r]));
+  } catch (err) {
+    console.error("getSumberRentang", err);
+    return new Map();
+  }
+}
+
+// Tanda "bukan ganda" yang mungkin relevan untuk rentang ini (tanggal
+// operasional bisa 1 hari sebelum tanggal TransDate). Gagal → tanpa tanda.
+async function getBukanGandaRentang(from: string): Promise<Map<string, string[]>> {
+  try {
+    return await getBukanGandaSejak(shiftDateISO(from, -2));
+  } catch (err) {
+    console.error("getBukanGandaSejak", err);
+    return new Map();
+  }
+}
+
+// Hanya kelompok yang masih bisa dibereskan: minimal satu SO belum ber-DO.
+// Diukur live 2026-11-30 (November, 4.951 SO): tanpa saringan ini 756
+// kelompok / 1.837 SO "ganda" — 746 di antaranya semua SO-nya sudah ber-DO
+// (mitra memang dikirim >1 kali sehari, sudah selesai, tidak ada tindakan
+// yang mungkin). Dengan saringan: 10 kelompok.
+function kelompokTerbuka(kelompok: Map<string, string[]>, per: Map<string, SoUntukGanda>): Map<string, string[]> {
+  const hasil = new Map<string, string[]>();
+  for (const [kunci, ids] of kelompok) if (ids.some((id) => !per.get(id)?.punyaDO)) hasil.set(kunci, ids);
+  return hasil;
+}
+
+// Deteksi ganda untuk baris daftar (spec "Deteksi ganda"): kelompok mitra +
+// tanggal operasional, ≥ 2 SO, dikurangi yang diabaikan. Sumber SO & tanda
+// diabaikan sudah dimuat sejajar dengan query utama (getSumberRentang /
+// getBukanGandaRentang); sesudahnya hanya nama akun pembuat baris ganda
+// (Postgres, biasanya sedikit). Semuanya boleh gagal tanpa menggagalkan daftar.
+async function hitungGanda(
+  rows: { SalesOrderID: string; BusinessPartnerID: string; DueDate: string | Date | null; TransDate: string | Date; Status: SalesOrderStatus; DeliveryOrderID: string | null }[],
+  sumberPromise: Promise<Map<string, BarisSumber>>,
+  diabaikanPromise: Promise<Map<string, string[]>>
+): Promise<{
+  tanggalPer: Map<string, string>;
+  kunciPer: Map<string, string>;
+  sumber: Map<string, BarisSumber>;
+  namaAkun: Map<number, string>;
+}> {
+  const tanggalPer = new Map<string, string>();
+  // Satu baris per SO (kelompokGanda tidak men-dedupe).
+  const unik = new Map<string, SoUntukGanda>();
+  for (const r of rows) {
+    const tanggal = tanggalOperasionalSo(r.DueDate, r.TransDate);
+    tanggalPer.set(r.SalesOrderID, tanggal);
+    if (unik.has(r.SalesOrderID) || !r.BusinessPartnerID) continue;
+    unik.set(r.SalesOrderID, {
+      salesOrderId: r.SalesOrderID,
+      businessPartnerId: r.BusinessPartnerID,
+      tanggalOperasional: tanggal,
+      berjalan: r.Status !== "Belum Dijadwalkan",
+      punyaDO: r.DeliveryOrderID != null,
+    });
+  }
+  const sos = [...unik.values()];
+  const diabaikan = await diabaikanPromise;
+  const kelompok = kelompokTerbuka(kelompokGanda(sos, diabaikan), unik);
+  const kunciPer = new Map<string, string>();
+  for (const [kunci, ids] of kelompok) for (const id of ids) kunciPer.set(id, kunci);
+
+  const sumber = await sumberPromise;
+  let namaAkun = new Map<number, string>();
+  const akunIds = [...kunciPer.keys()]
+    .map((id) => Number(sumber.get(id)?.AkunID))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  if (akunIds.length > 0) {
+    try {
+      namaAkun = await getAkunNamaMap(akunIds);
+    } catch {
+      // Postgres tak terjangkau — pembuat tampil tanpa nama.
+    }
+  }
+  return { tanggalPer, kunciPer, sumber, namaAkun };
+}
+
 function getDocumentIdMaps(
   pool: sql.ConnectionPool,
   from: string,
@@ -326,9 +453,13 @@ export async function getSalesOrderList(filter: SalesOrderListFilter): Promise<S
   // Jika query utama gagal lebih dulu, galat peta tidak boleh jadi unhandled
   // rejection; galatnya tetap muncul saat petaPromise di-await di bawah.
   petaPromise.catch(() => {});
+  // Sumber SO juga dibatasi sub-query rentang (satu putaran, sejajar).
+  const sumberPromise = getSumberRentang(pool, filter.from, filter.to);
+  const diabaikanPromise = getBukanGandaRentang(filter.from);
   const result = await request.query(`
     SELECT
         so.SalesOrderID,
+        so.BusinessPartnerID,
         so.VoucherNo,
         so.TransDate,
         so.DueDate,
@@ -388,8 +519,23 @@ export async function getSalesOrderList(filter: SalesOrderListFilter): Promise<S
 
   const rows = result.recordset as (Omit<
     SalesOrderListRow,
-    "HasDO" | "InvoiceToken" | "HasSoInvoice" | "HasDoInvoice" | "SalesReturnId" | "ReturQty" | "SiVoucherNo" | "SrVoucherNo" | "SiLunas"
+    | "HasDO"
+    | "InvoiceToken"
+    | "HasSoInvoice"
+    | "HasDoInvoice"
+    | "SalesReturnId"
+    | "ReturQty"
+    | "SiVoucherNo"
+    | "SrVoucherNo"
+    | "SiLunas"
+    | "TanggalOperasional"
+    | "GandaKunci"
+    | "Sumber"
+    | "SumberAkunNama"
+    | "SumberPada"
   > & { DeliveryOrderID: string | null })[];
+
+  const ganda = await hitungGanda(rows, sumberPromise, diabaikanPromise);
 
   // SalesInvoice/SalesReturn have 200K+/9K+ rows and no index on
   // SalesOrderID/DeliveryOrderID (only PK and TransDate). Joining either
@@ -411,8 +557,15 @@ export async function getSalesOrderList(filter: SalesOrderListFilter): Promise<S
     const invoice = soInvoiceId ?? doInvoiceId;
     const retur = hasDO ? doReturnMap.get(DeliveryOrderID) : undefined;
     const salesReturnId = retur?.id ?? null;
+    const sumber = ganda.sumber.get(r.SalesOrderID);
+    const gandaKunci = ganda.kunciPer.get(r.SalesOrderID) ?? null;
     return {
       ...rest,
+      TanggalOperasional: ganda.tanggalPer.get(r.SalesOrderID)!,
+      GandaKunci: gandaKunci,
+      Sumber: sumber?.Sumber ?? null,
+      SumberAkunNama: gandaKunci && sumber ? (ganda.namaAkun.get(Number(sumber.AkunID)) ?? null) : null,
+      SumberPada: gandaKunci && sumber ? new Date(sumber.CreatedAt).toISOString() : null,
       HasDO: hasDO,
       InvoiceToken: invoice ? encodeInvoiceToken(invoice.id) : null,
       HasSoInvoice: soInvoiceId != null,
@@ -593,6 +746,15 @@ export async function updateSalesOrderTransDate(salesOrderId: string, transDate:
 // entirely) wouldn't be caught by it — checked separately here so this
 // can't silently soft-delete an SO a real DO already exists against.
 export async function deletePemesanan(salesOrderId: string): Promise<void> {
+  await periksaBolehHapusPemesanan(salesOrderId);
+  await bersihkanPenjadwalanPemesanan(salesOrderId);
+  await softDeleteSalesOrder(salesOrderId);
+}
+
+// Pemeriksaan alur hapus deletePemesanan — dipakai juga Gabungkan (ganda)
+// sebelum transaksinya, supaya SO yang tidak boleh dihapus ditolak dengan
+// aturan & pesan yang sama.
+async function periksaBolehHapusPemesanan(salesOrderId: string): Promise<void> {
   const pool = await getPool();
   const doCheck = await pool
     .request()
@@ -611,7 +773,10 @@ export async function deletePemesanan(salesOrderId: string): Promise<void> {
   if (await isTakeAwayMuatanStarted(salesOrderId)) {
     throw new AppError("Order TakeAway ini sedang diproses di aplikasi produksi — tidak bisa dibatalkan sekarang.");
   }
+}
 
+// Bagian non-SO alur hapus: keluarkan dari draf pengiriman & muatan TakeAway.
+async function bersihkanPenjadwalanPemesanan(salesOrderId: string): Promise<void> {
   const current = await getCurrentAssignment(salesOrderId);
   if (current) {
     await removeSalesOrderFromJadwal(current.jadwalId, salesOrderId);
@@ -619,7 +784,135 @@ export async function deletePemesanan(salesOrderId: string): Promise<void> {
   // No-op for a non-TakeAway SO (no matching row) — see
   // softDeleteTakeAwayMuatanForSalesOrder's own comment.
   await softDeleteTakeAwayMuatanForSalesOrder(salesOrderId);
-  await softDeleteSalesOrder(salesOrderId);
+}
+
+// ---------------------------------------------------------------------------
+// Peringatan Ganda — tindakan (spec 2026-11-30 "B" & "Gabungkan").
+// Kelompok SELALU dimuat ulang dari DB di server (id dari klien tidak
+// dipercaya): semua SO aktif mitra itu yang tanggal operasionalnya = tanggal
+// kunci — tidak dibatasi rentang filter halaman.
+
+export interface AnggotaGanda extends SoUntukGanda {
+  voucherNo: string;
+}
+
+export async function muatKelompokGanda(kunci: string): Promise<AnggotaGanda[]> {
+  const urai = uraiKunciGanda(kunci);
+  if (!urai) throw new AppError("Kunci kelompok ganda tidak valid.");
+  const pool = await getPool();
+  // Jendela DueDate tanggal operasional d = (d-1) 14.00 WIB s/d d 14.00 WIB
+  // = (d-1) 07.00 UTC s/d d 07.00 UTC (sama dengan getAvailableSalesOrders);
+  // SO tanpa DueDate memakai tanggal TransDate. Disaring ulang di JS dengan
+  // tanggalOperasionalSo yang sama dengan daftar.
+  const result = await pool
+    .request()
+    .input("bp", sql.VarChar(16), urai.businessPartnerId)
+    .input("tgl", sql.Date, urai.tanggalOperasional)
+    .query(`
+      SELECT so.SalesOrderID, so.VoucherNo, so.BusinessPartnerID, so.DueDate, so.TransDate,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM DashboardPengirimanJadwalDetail jd
+          JOIN DashboardPengirimanJadwal j ON j.JadwalID = jd.JadwalID AND j.IsDeleted = 0
+          WHERE jd.SalesOrderID = so.SalesOrderID AND jd.IsDeleted = 0
+        ) THEN 1 ELSE 0 END AS Berjalan,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM DeliveryOrder d WHERE d.SalesOrderID = so.SalesOrderID AND d.IsDeleted = 0
+        ) THEN 1 ELSE 0 END AS PunyaDO
+      FROM SalesOrder so
+      WHERE so.IsDeleted = 0 AND so.BusinessPartnerID = @bp
+        -- Pra-saring lewat IX_SalesOrder_TransDate (SalesOrder hanya punya
+        -- indeks PK & TransDate; tanpa ini ±1,7 dtk pindai penuh). Pesanan
+        -- dibuat paling lama sebulan sebelum tanggal kirim; +7 hari untuk
+        -- TransDate yang tergeser edit ERP.
+        AND so.TransDate >= DATEADD(DAY, -31, CAST(@tgl AS DATETIME))
+        AND so.TransDate < DATEADD(DAY, 7, CAST(@tgl AS DATETIME))
+        AND (
+          (so.DueDate >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@tgl AS DATETIME)))
+            AND so.DueDate < DATEADD(HOUR, 7, CAST(@tgl AS DATETIME)))
+          OR (so.DueDate IS NULL AND so.TransDate >= @tgl AND so.TransDate < DATEADD(DAY, 1, CAST(@tgl AS DATETIME)))
+        )
+    `);
+  const rows = result.recordset as {
+    SalesOrderID: string;
+    VoucherNo: string;
+    BusinessPartnerID: string;
+    DueDate: Date | null;
+    TransDate: Date;
+    Berjalan: number;
+    PunyaDO: number;
+  }[];
+  return rows
+    .map((r) => ({
+      salesOrderId: r.SalesOrderID,
+      voucherNo: r.VoucherNo,
+      businessPartnerId: r.BusinessPartnerID,
+      tanggalOperasional: tanggalOperasionalSo(r.DueDate, r.TransDate),
+      berjalan: r.Berjalan === 1,
+      punyaDO: r.PunyaDO === 1,
+    }))
+    .filter((r) => kunciGanda(r.businessPartnerId, r.tanggalOperasional) === kunci);
+}
+
+// Gabungkan: rencanaGabung atas kelompok dari DB, lalu qty semua SO yang
+// dihapus dijumlahkan ke tujuan + SO itu di-soft-delete dalam SATU transaksi
+// (gabungkanQtySalesOrder). Pemeriksaan alur hapus (DO, TakeAway sedang
+// dimuat) dijalankan dulu untuk tiap SO yang dihapus; pembersihan jadwal/
+// muatan TakeAway sesudah commit (SO yang dihapus tidak pernah berjalan
+// menurut rencanaGabung, jadi biasanya tidak ada yang perlu dikeluarkan).
+// Mengembalikan peringatan kapasitas (warn-only, sama dengan Ubah
+// Pemesanan) bila draf pengiriman tujuan kini melebihi KapasitasMaks.
+export async function gabungkanPesananGanda(
+  kunci: string,
+  tujuanSalesOrderId: string
+): Promise<{ dihapus: string[]; peringatan: string | null }> {
+  const kelompok = await muatKelompokGanda(kunci);
+  if (kelompok.length < 2) throw new AppError("Kelompok ini tidak lagi ganda — muat ulang halaman.");
+  const rencana = rencanaGabung(kelompok, tujuanSalesOrderId);
+  if (!rencana.ok) throw new AppError(rencana.alasan);
+  const tujuan = kelompok.find((s) => s.salesOrderId === tujuanSalesOrderId)!;
+  if (tujuan.punyaDO) {
+    throw new AppError("Pesanan tujuan sudah ber-DO — qty-nya tidak bisa ditambah. Hapus pesanan lain saja.");
+  }
+  if (rencana.dihapus.length === 0) throw new AppError("Tidak ada pesanan lain yang bisa digabung.");
+
+  for (const id of rencana.dihapus) await periksaBolehHapusPemesanan(id);
+  await gabungkanQtySalesOrder(tujuanSalesOrderId, rencana.dihapus);
+  for (const id of rencana.dihapus) await bersihkanPenjadwalanPemesanan(id);
+
+  return { dihapus: rencana.dihapus, peringatan: await peringatanKapasitasSo(tujuanSalesOrderId) };
+}
+
+// Muatan draf pengiriman SO ini vs KapasitasMaks armadanya (konvensi kantong
+// JADWAL_KANTONG_EXPR). null bila tidak terjadwal, tanpa batas, atau muat.
+async function peringatanKapasitasSo(salesOrderId: string): Promise<string | null> {
+  const current = await getCurrentAssignment(salesOrderId);
+  if (!current) return null;
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input("jadwalId", sql.Int, current.jadwalId)
+    .input("armadaId", sql.Int, current.armadaId)
+    .query(`
+      SELECT
+        (SELECT KapasitasMaks FROM DashboardArmada WHERE ArmadaID = @armadaId AND IsDeleted = 0) AS KapasitasMaks,
+        (SELECT ISNULL(${JADWAL_KANTONG_EXPR}, 0)
+           FROM SalesOrderDetail sod
+           WHERE sod.SalesOrderID IN (
+             SELECT jd.SalesOrderID FROM DashboardPengirimanJadwalDetail jd
+             JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID AND so.IsDeleted = 0
+             WHERE jd.JadwalID = @jadwalId AND jd.IsDeleted = 0
+           )) AS Muatan
+    `);
+  const r = result.recordset[0] as { KapasitasMaks: number | null; Muatan: number } | undefined;
+  if (!r || r.KapasitasMaks == null || Number(r.Muatan) <= r.KapasitasMaks) return null;
+  return `Muatan pengiriman kini ${Number(r.Muatan).toLocaleString("id-ID")} kantong, melebihi kapasitas armada (${r.KapasitasMaks.toLocaleString("id-ID")}).`;
+}
+
+// Id SO aktif kelompok saat ini (dari DB) — untuk "Bukan ganda — abaikan".
+export async function idKelompokGandaAktif(kunci: string): Promise<string[]> {
+  const kelompok = await muatKelompokGanda(kunci);
+  if (kelompok.length < 2) throw new AppError("Kelompok ini tidak lagi ganda — muat ulang halaman.");
+  return kelompok.map((s) => s.salesOrderId);
 }
 
 export interface SalesReturnDetailLine {

@@ -1,5 +1,31 @@
 // Logika murni deteksi & penggabungan pesanan ganda (mitra sama, tanggal operasional sama).
 // Tanpa import "@/..." agar bisa diuji langsung dengan node --test.
+import { getBusinessDateISO } from "./business-date";
+
+/**
+ * Tanggal operasional (rollover 14.00 WIB) pengiriman satu SO.
+ * DueDate = instan UTC sebenarnya (dibuat dari jam WIB di peramban, lihat
+ * pemesanan-form-dialog.tsx) → getBusinessDateISO, jendela yang sama dengan
+ * getAvailableSalesOrders ((d-1) 14.00 s/d d 14.00 WIB). Tanpa DueDate:
+ * tanggal TransDate (naive WIB yang tanggalnya sudah label rollover).
+ */
+export function tanggalOperasionalSo(dueDate: string | Date | null, transDate: string | Date): string {
+  if (dueDate) {
+    const d = new Date(dueDate);
+    if (!Number.isNaN(d.getTime())) return getBusinessDateISO(d);
+  }
+  return new Date(transDate).toISOString().slice(0, 10);
+}
+
+/** Pecah kunci "bpId|YYYY-MM-DD"; null bila bentuknya tidak sah. */
+export function uraiKunciGanda(kunci: string): { businessPartnerId: string; tanggalOperasional: string } | null {
+  const i = kunci.lastIndexOf("|");
+  if (i <= 0) return null;
+  const businessPartnerId = kunci.slice(0, i);
+  const tanggalOperasional = kunci.slice(i + 1);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggalOperasional) || businessPartnerId.length > 16) return null;
+  return { businessPartnerId, tanggalOperasional };
+}
 
 export interface SoUntukGanda {
   salesOrderId: string;

@@ -141,6 +141,29 @@ export async function getBukanGanda(kunci: string[]): Promise<Map<string, string
   return hasil;
 }
 
+/**
+ * Semua tanda "bukan ganda" yang tanggal operasional kuncinya (bagian
+ * "|YYYY-MM-DD") ≥ tanggalMin. Dipakai getSalesOrderList agar bisa berjalan
+ * sejajar dengan query utama (tanpa menunggu daftar kunci) — tabelnya kecil
+ * (hanya berisi kelompok yang diabaikan manual).
+ */
+export async function getBukanGandaSejak(tanggalMin: string): Promise<Map<string, string[]>> {
+  const pool = await getPool();
+  const res = await pool
+    .request()
+    .input("min", sql.VarChar(10), tanggalMin)
+    .query(`
+      SELECT KunciGanda, SalesOrderIDs
+      FROM DashboardPemesananBukanGanda
+      WHERE RIGHT(KunciGanda, 10) >= @min
+    `);
+  const hasil = new Map<string, string[]>();
+  for (const r of res.recordset as { KunciGanda: string; SalesOrderIDs: string }[]) {
+    hasil.set(r.KunciGanda, r.SalesOrderIDs.split(",").map((s) => s.trim()).filter(Boolean));
+  }
+  return hasil;
+}
+
 /** Simpan (MERGE) tanda "bukan ganda" untuk satu kelompok, menimpa daftar SO sebelumnya. */
 export async function simpanBukanGanda(kunci: string, salesOrderIds: string[], akunId: string): Promise<void> {
   if (!kunci || kunci.length > 64) throw new AppError("Kunci kelompok ganda tidak valid.");

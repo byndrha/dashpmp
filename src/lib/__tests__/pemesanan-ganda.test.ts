@@ -4,6 +4,8 @@ import {
   kelompokGanda,
   kunciGanda,
   rencanaGabung,
+  tanggalOperasionalSo,
+  uraiKunciGanda,
   type SoUntukGanda,
 } from "../pemesanan-ganda";
 
@@ -96,4 +98,26 @@ test("rencanaGabung: SO ber-DO tidak pernah dihapus", () => {
   const hasil = rencanaGabung(kelompok, "A");
   assert.deepEqual(hasil, { ok: true, dihapus: ["B", "C"] });
   if (hasil.ok) assert.ok(!hasil.dihapus.includes("A"));
+});
+
+test("tanggalOperasionalSo: DueDate UTC mengikuti rollover 14.00 WIB", () => {
+  // 06.00 WIB 1 Des = 23.00 UTC 30 Nov → tanggal operasional 1 Des.
+  assert.equal(tanggalOperasionalSo("2026-11-30T23:00:00.000Z", "2026-11-30T20:00:00.000Z"), "2026-12-01");
+  // 13.59 WIB 1 Des masih 1 Des; 14.00 WIB 1 Des sudah 2 Des.
+  assert.equal(tanggalOperasionalSo("2026-12-01T06:59:00.000Z", "2026-12-01T00:00:00.000Z"), "2026-12-01");
+  assert.equal(tanggalOperasionalSo("2026-12-01T07:00:00.000Z", "2026-12-01T00:00:00.000Z"), "2026-12-02");
+});
+
+test("tanggalOperasionalSo: tanpa DueDate → tanggal TransDate", () => {
+  assert.equal(tanggalOperasionalSo(null, "2026-12-01T19:30:00.000Z"), "2026-12-01");
+});
+
+test("uraiKunciGanda: kebalikan kunciGanda", () => {
+  assert.deepEqual(uraiKunciGanda(kunciGanda("0001234", "2026-11-30")), {
+    businessPartnerId: "0001234",
+    tanggalOperasional: "2026-11-30",
+  });
+  assert.equal(uraiKunciGanda("tanpa-pemisah"), null);
+  assert.equal(uraiKunciGanda("BP1|30-11-2026"), null);
+  assert.equal(uraiKunciGanda("|2026-11-30"), null);
 });

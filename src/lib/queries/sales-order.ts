@@ -391,6 +391,144 @@ export async function updateSalesOrderDetailQty(salesOrderId: string, variant: K
   }
 }
 
+// Barang yang boleh ikut digabung: jual & bonus kedua varian (lihat
+// KANTONG_VARIANTS / BONUS_ITEM_VARIANTS). SO sumber berisi barang lain
+// ditolak — penggabungan otomatisnya tidak jelas, bereskan manual.
+const ITEM_GABUNG = [
+  KANTONG_VARIANTS["10kg"].itemId,
+  KANTONG_VARIANTS["5kg"].itemId,
+  BONUS_ITEM_VARIANTS["10kg"].itemId,
+  BONUS_ITEM_VARIANTS["5kg"].itemId,
+];
+
+// Peringatan Ganda "Gabungkan" (spec 2026-11-30 "Gabungkan"): qty tiap baris
+// SO sumber (per ItemID — 10 KG & 5 KG terpisah, baris bonus ikut dijumlahkan
+// ke baris bonus) ditambahkan ke SO tujuan, lalu SO sumber di-soft-delete —
+// SEMUANYA dalam satu transaksi, jadi qty tidak pernah hilang atau terhitung
+// dua kali. Baris tujuan yang sudah ada: Qty bertambah, Amount dihitung ulang
+// dari Price baris tujuan sendiri (aturan updateSalesOrderDetailQty: harga
+// yang sudah dikutip tidak berubah). Varian yang belum ada di tujuan: baris
+// baru memakai Name/Unit/Price baris sumber pertama. Header Amount/Netto
+// disamakan dengan jumlah detail. Ditolak bila tujuan atau sumber ber-DO.
+//
+// Pembersihan non-SO milik alur hapus (keluarkan dari draf pengiriman,
+// muatan TakeAway) BUKAN di sini — pemanggil (gabungkanPesananGanda,
+// pemesanan.ts) menjalankannya sesudah commit lewat langkah yang sama dengan
+// deletePemesanan.
+export async function gabungkanQtySalesOrder(tujuanId: string, sumberIds: string[]): Promise<void> {
+  const sumber = [...new Set(sumberIds)].filter((id) => id && id !== tujuanId);
+  if (sumber.length === 0) throw new AppError("Tidak ada pesanan lain untuk digabung.");
+
+  const pool = await getPool();
+  const transaction = new sql.Transaction(pool);
+  await transaction.begin();
+  try {
+    const req = () => new sql.Request(transaction);
+    const semua = [tujuanId, ...sumber];
+    const daftarParam = (r: sql.Request) =>
+      semua
+        .map((id, i) => {
+          r.input(`so${i}`, sql.VarChar(16), id);
+          return `@so${i}`;
+        })
+        .join(",");
+
+    const rDo = req();
+    const doRes = await rDo.query(
+      `SELECT DISTINCT SalesOrderID FROM DeliveryOrder WHERE IsDeleted = 0 AND SalesOrderID IN (${daftarParam(rDo)})`
+    );
+    if (doRes.recordset.length > 0) {
+      throw new AppError("Salah satu pesanan sudah ber-DO — qty tidak bisa digabung dari sini.");
+    }
+
+    const rHdr = req();
+    const hdr = await rHdr.query(
+      `SELECT SalesOrderID FROM SalesOrder WITH (UPDLOCK) WHERE IsDeleted = 0 AND SalesOrderID IN (${daftarParam(rHdr)})`
+    );
+    if (hdr.recordset.length !== semua.length) {
+      throw new AppError("Sebagian pesanan sudah dihapus atau berubah — muat ulang halaman.");
+    }
+
+    const rDet = req();
+    const det = await rDet.query(`
+      SELECT SalesOrderDetailID, SalesOrderID, ItemID, Name, Qty, Unit, Price
+      FROM SalesOrderDetail WITH (UPDLOCK)
+      WHERE SalesOrderID IN (${daftarParam(rDet)})
+      ORDER BY SalesOrderDetailID
+    `);
+    const baris = det.recordset as {
+      SalesOrderDetailID: string;
+      SalesOrderID: string;
+      ItemID: string;
+      Name: string;
+      Qty: number;
+      Unit: string;
+      Price: number;
+    }[];
+    const barisSumber = baris.filter((b) => b.SalesOrderID !== tujuanId);
+    const asing = barisSumber.find((b) => !ITEM_GABUNG.includes(b.ItemID));
+    if (asing) {
+      throw new AppError(`Pesanan lain berisi barang "${asing.Name}" — gabungkan manual lewat Ubah Pemesanan.`);
+    }
+
+    for (const itemId of ITEM_GABUNG) {
+      const dariSumber = barisSumber.filter((b) => b.ItemID === itemId);
+      const tambah = dariSumber.reduce((s, b) => s + Number(b.Qty), 0);
+      if (dariSumber.length === 0 || tambah === 0) continue;
+      const milikTujuan = baris.find((b) => b.SalesOrderID === tujuanId && b.ItemID === itemId);
+      if (milikTujuan) {
+        const qtyBaru = Number(milikTujuan.Qty) + tambah;
+        await req()
+          .input("detailId", sql.VarChar(16), milikTujuan.SalesOrderDetailID)
+          .input("qty", sql.Float, qtyBaru)
+          .input("amount", sql.Float, qtyBaru * Number(milikTujuan.Price))
+          .query(`UPDATE SalesOrderDetail SET Qty = @qty, Amount = @amount WHERE SalesOrderDetailID = @detailId`);
+      } else {
+        const contoh = dariSumber[0];
+        const maxRes = await req().query(`SELECT MAX(TRY_CAST(SalesOrderDetailID AS INT)) AS MaxID FROM SalesOrderDetail`);
+        const detailId = String(((maxRes.recordset[0]?.MaxID as number | null) ?? 0) + 1).padStart(8, "0");
+        await req()
+          .input("id", sql.VarChar(16), detailId)
+          .input("soId", sql.VarChar(16), tujuanId)
+          .input("itemId", sql.VarChar(150), itemId)
+          .input("name", sql.VarChar(150), contoh.Name)
+          .input("qty", sql.Float, tambah)
+          .input("unit", sql.VarChar(16), contoh.Unit)
+          .input("price", sql.Float, Number(contoh.Price))
+          .input("amount", sql.Float, tambah * Number(contoh.Price)).query(`
+            INSERT INTO SalesOrderDetail
+              (SalesOrderDetailID, SalesOrderID, ItemID, Name, Qty, Unit, Price, Disc, DiscValue, DiscRp,
+               Ratio, Amount, FlagClosed)
+            VALUES
+              (@id, @soId, @itemId, @name, @qty, @unit, @price, 0, 0, 0,
+               1, @amount, '')
+          `);
+      }
+    }
+
+    await req()
+      .input("soId", sql.VarChar(16), tujuanId)
+      .query(`
+        UPDATE SalesOrder SET
+          Amount = (SELECT ISNULL(SUM(Amount), 0) FROM SalesOrderDetail WHERE SalesOrderID = @soId),
+          Netto = (SELECT ISNULL(SUM(Amount), 0) FROM SalesOrderDetail WHERE SalesOrderID = @soId),
+          ModifiedDate = GETDATE()
+        WHERE SalesOrderID = @soId
+      `);
+
+    for (const id of sumber) {
+      await req()
+        .input("id", sql.VarChar(16), id)
+        .query(`UPDATE SalesOrder SET IsDeleted = 1, ModifiedDate = GETDATE() WHERE SalesOrderID = @id`);
+    }
+
+    await transaction.commit();
+  } catch (err) {
+    await transaction.rollback();
+    throw err;
+  }
+}
+
 // Soft-deletes a SalesOrder — compensating cleanup for createPemesanan
 // (pemesanan.ts) when the scheduling step after SO creation fails, matching
 // createJadwalDraft's own cleanup discipline in pengiriman-jadwal.ts.

@@ -21,6 +21,8 @@ import {
   SorotSo,
   TahapBadge,
   ChipSi,
+  ChipGanda,
+  ChipMarketing,
   infoPengiriman,
   labelRetur,
   tahapPesanan,
@@ -32,6 +34,7 @@ import { useKueriPemesanan } from "@/components/dashboard/pemesanan-cari";
 import { cocokkanPesanan, parseKueriPemesanan, type KodeDokumen } from "@/lib/pencarian-pemesanan";
 import { cariPemesananDokumenAction } from "@/app/mkesindo/(dashboard)/pemesanan/actions";
 import { useTerbitkanBarisPemesanan } from "@/components/dashboard/pemesanan-ekspor";
+import { PemesananGandaPopup } from "@/components/dashboard/pemesanan-ganda-popup";
 
 // Kolom bersama kepala tabel & baris (layar lebar); di HP tiap baris jadi
 // kartu bertumpuk. Tahap memakai lencana yang sama dengan kolom Papan.
@@ -61,13 +64,16 @@ function PemesananRow({
   terlambat,
   aksi,
   cocok,
+  onGanda,
 }: {
   row: SalesOrderListRow;
   terlambat: boolean;
   aksi: PemesananAksiHandlers;
   cocok?: KodeDokumen[];
+  onGanda: (kunci: string) => void;
 }) {
   const kirim = infoPengiriman(row);
+  const gandaKunci = row.GandaKunci;
   return (
     <div className={cn("flex flex-col gap-2 px-3 py-2.5 text-sm hover:bg-muted/30", KOLOM_DAFTAR)}>
       {/* Pesanan */}
@@ -99,6 +105,8 @@ function PemesananRow({
       {/* Tahap */}
       <div className="flex flex-wrap items-center gap-1">
         <TahapBadge row={row} />
+        {gandaKunci && <ChipGanda onClick={() => onGanda(gandaKunci)} />}
+        <ChipMarketing row={row} />
         <ChipSi row={row} />
         {row.SalesReturnId && (
           <span
@@ -180,6 +188,7 @@ export function PemesananList({
   const [editingTransDateTarget, setEditingTransDateTarget] = useState<UbahTanggalPemesananTarget | null>(null);
   const [openSalesReturnId, setOpenSalesReturnId] = useState<string | null>(null);
   const [siPreview, setSiPreview] = useState<SiPreviewTarget | null>(null);
+  const [gandaKunci, setGandaKunci] = useState<string | null>(null);
 
   // Pencarian: nama mitra & nomor tanpa periode disaring dari data yang
   // tampil; nomor berperiode dicari ke server di semua tanggal (lihat
@@ -219,6 +228,14 @@ export function PemesananList({
     return { tampilRows, cocokPer };
   }, [rows, kueri, kunciServer, hasilSiap]);
   const mencari = kueri.jenis !== "kosong";
+  // Popup pesanan ganda: anggota kelompok diambil dari SEMUA baris termuat
+  // (bukan hanya yang lolos pencarian nama), supaya perbandingannya lengkap.
+  const barisGanda = useMemo(() => {
+    if (!gandaKunci) return [];
+    const unik = new Map<string, SalesOrderListRow>();
+    for (const r of [...rows, ...(hasilSiap?.rows ?? [])]) if (r.GandaKunci === gandaKunci) unik.set(r.SalesOrderID, r);
+    return [...unik.values()];
+  }, [gandaKunci, rows, hasilSiap]);
   // Baris yang tampil = isi tombol Export .xlsx di bilah atas halaman.
   useTerbitkanBarisPemesanan(tampilRows);
 
@@ -261,7 +278,14 @@ export function PemesananList({
         />
       )}
       {tampilan === "papan" ? (
-        <PemesananPapan rows={tampilRows} todayISO={todayISO} aksiFor={aksiFor} cocokPer={cocokPer} adaInfo={mencari} />
+        <PemesananPapan
+          rows={tampilRows}
+          todayISO={todayISO}
+          aksiFor={aksiFor}
+          cocokPer={cocokPer}
+          adaInfo={mencari}
+          onGanda={setGandaKunci}
+        />
       ) : (
         <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
           <KepalaDaftar />
@@ -274,6 +298,7 @@ export function PemesananList({
                 terlambat={(t === "belum" || t === "dijadwalkan") && tanggalISO(r.TransDate) < todayISO}
                 aksi={aksiFor(r)}
                 cocok={cocokPer.get(r.SalesOrderID)}
+                onGanda={setGandaKunci}
               />
             );
           })}
@@ -304,6 +329,17 @@ export function PemesananList({
         onOpenChange={(open) => !open && setOpenSalesReturnId(null)}
       />
       <SiPreviewDialog target={siPreview} onOpenChange={(open) => !open && setSiPreview(null)} />
+      <PemesananGandaPopup
+        kunci={gandaKunci}
+        baris={barisGanda}
+        onSelesai={(berubah) => {
+          setGandaKunci(null);
+          if (berubah) {
+            setHasilServer(null);
+            router.refresh();
+          }
+        }}
+      />
     </>
   );
 }

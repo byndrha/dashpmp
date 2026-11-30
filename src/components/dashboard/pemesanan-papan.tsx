@@ -6,7 +6,7 @@
 // sengaja TIDAK bisa digeser: memindah tahap berarti membuat dokumen ERP
 // (jadwal/DO/SI), jadi tetap lewat aksi & Papan Pengiriman yang sudah ada.
 import { useState } from "react";
-import { Check, CircleDashed, CalendarClock, Truck, ReceiptText, FileText, CalendarDays, MapPin, Undo2, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Check, CircleDashed, CalendarClock, Truck, ReceiptText, FileText, CalendarDays, MapPin, Undo2, type LucideIcon } from "lucide-react";
 import { formatDate, formatDateWib, formatRupiah, formatTime, formatTimeWib } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { SalesOrderListRow } from "@/lib/queries/pemesanan";
@@ -204,6 +204,37 @@ export function ChipSi({ row }: { row: SalesOrderListRow }) {
   );
 }
 
+// Chip "⚠ Ganda" — SO ini anggota kelompok pesanan ganda (mitra & tanggal
+// kirim sama, lihat GandaKunci). Klik → PemesananGandaPopup. Dipakai kartu
+// Papan & baris Daftar.
+export function ChipGanda({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-0.5 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning hover:bg-warning/25"
+      title="Ada pesanan lain untuk mitra & tanggal kirim yang sama — klik untuk membandingkan"
+    >
+      <AlertTriangle className="size-3" strokeWidth={2.5} />
+      Ganda
+    </button>
+  );
+}
+
+// Chip "Marketing" — SO Belum Dijadwalkan yang dibuat dari Aplikasi
+// Marketing, supaya OO mudah melihat yang perlu dijadwalkan.
+export function ChipMarketing({ row }: { row: SalesOrderListRow }) {
+  if (row.Sumber !== "MARKETING" || row.Status !== "Belum Dijadwalkan") return null;
+  return (
+    <span
+      className="rounded bg-chart-2/15 px-1.5 py-0.5 text-[10px] font-semibold text-chart-2"
+      title={`Dibuat marketing${row.SumberAkunNama ? ` (${row.SumberAkunNama})` : ""} dari Aplikasi Marketing — perlu dijadwalkan`}
+    >
+      Marketing
+    </span>
+  );
+}
+
 export function TahapBadge({ row }: { row: SalesOrderListRow }) {
   const t = TAHAP.find((x) => x.key === tahapPesanan(row))!;
   const Icon = t.icon;
@@ -228,13 +259,16 @@ function KartuPesanan({
   terlambat,
   aksi,
   cocok,
+  onGanda,
 }: {
   row: SalesOrderListRow;
   terlambat: boolean;
   aksi: PemesananAksiHandlers;
   cocok?: KodeDokumen[];
+  onGanda?: (kunci: string) => void;
 }) {
   const kirim = infoPengiriman(row);
+  const gandaKunci = row.GandaKunci;
   return (
     <div className="flex flex-col gap-2 rounded-lg border bg-card p-2.5 text-sm shadow-xs">
       <div className="flex items-start justify-between gap-2">
@@ -263,6 +297,8 @@ function KartuPesanan({
       </p>
       <NomorCocok row={row} cocok={cocok} />
       <div className="flex flex-wrap items-center gap-1">
+        {gandaKunci && onGanda && <ChipGanda onClick={() => onGanda(gandaKunci)} />}
+        <ChipMarketing row={row} />
         <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
           <MapPin className="size-3" />
           {row.Wilayah}
@@ -320,12 +356,14 @@ function KolomTahap({
   todayISO,
   aksiFor,
   cocokPer,
+  onGanda,
 }: {
   tahap: Tahap;
   rows: SalesOrderListRow[];
   todayISO: string;
   aksiFor: (row: SalesOrderListRow) => PemesananAksiHandlers;
   cocokPer?: Map<string, KodeDokumen[]>;
+  onGanda?: (kunci: string) => void;
 }) {
   const [tampil, setTampil] = useState(HALAMAN);
   const total = rows.reduce((s, r) => s + r.Amount, 0);
@@ -388,6 +426,7 @@ function KolomTahap({
             terlambat={belumKirim && tanggalISO(r.TransDate) < todayISO}
             aksi={aksiFor(r)}
             cocok={cocokPer?.get(r.SalesOrderID)}
+            onGanda={onGanda}
           />
         ))}
         {rows.length === 0 && <p className="py-6 text-center text-xs text-muted-foreground">Tidak ada pesanan.</p>}
@@ -411,11 +450,13 @@ export function PemesananPapan({
   aksiFor,
   cocokPer,
   adaInfo = false,
+  onGanda,
 }: {
   rows: SalesOrderListRow[];
   todayISO: string;
   aksiFor: (row: SalesOrderListRow) => PemesananAksiHandlers;
   cocokPer?: Map<string, KodeDokumen[]>;
+  onGanda?: (kunci: string) => void; // klik chip Ganda → popup perbandingan
   adaInfo?: boolean; // baris keterangan pencarian tampil di atas papan → papan dipendekkan
 }) {
   const perTahap: Record<TahapKey, SalesOrderListRow[]> = { belum: [], dijadwalkan: [], dikirim: [], terfaktur: [], retur: [] };
@@ -450,6 +491,7 @@ export function PemesananPapan({
             todayISO={todayISO}
             aksiFor={aksiFor}
             cocokPer={cocokPer}
+            onGanda={onGanda}
           />
         ))}
       </div>
