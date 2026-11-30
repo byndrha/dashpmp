@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, MapPin, Pencil } from "lucide-react";
+import { ArrowLeft, MapPin, Pencil, ShoppingCart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -10,6 +11,7 @@ import type { MitraRow } from "@/lib/queries/mitra";
 import { getRiwayatTitikAction, type MitraKonteksPemasaran } from "@/app/mkesindo/pemasaran-app/actions";
 import { ChipStatusTitik, RiwayatTitikMitra } from "@/components/riwayat-titik-mitra";
 import type { StatusTitik } from "@/lib/titik-mitra";
+import { BuatPesananSheet } from "@/components/pemasaran-app/buat-pesanan-sheet";
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -66,6 +68,7 @@ export function MitraDetail({
   statusTitik?: StatusTitik | null;
 }) {
   const router = useRouter();
+  const [buatPesananBuka, setBuatPesananBuka] = useState(false);
   const identitas = konteks?.identitas ?? null;
   const nik = !konteks ? "-" : konteks.akses.lihat ? (identitas?.nik ?? "-") : "Tersembunyi";
   const kompetitor = konteks?.kompetitorDipilih.map((k) => k.nama) ?? [];
@@ -133,11 +136,22 @@ export function MitraDetail({
         </section>
       </div>
 
-      <div className="mt-auto p-4">
-        <Button render={<Link href={`/mkesindo/pemasaran-app/mitra/${mitra.BusinessPartnerID}/edit`} />} className="w-full gap-1.5">
+      <div className="mt-auto flex flex-col gap-2 p-4">
+        {!mitra.IsSuspended && (
+          <Button onClick={() => setBuatPesananBuka(true)} className="w-full gap-1.5">
+            <ShoppingCart className="size-4" /> Buat Pesanan
+          </Button>
+        )}
+        <Button
+          variant={mitra.IsSuspended ? "default" : "outline"}
+          render={<Link href={`/mkesindo/pemasaran-app/mitra/${mitra.BusinessPartnerID}/edit`} />}
+          className="w-full gap-1.5"
+        >
           <Pencil className="size-4" /> Edit Data Mitra
         </Button>
       </div>
+
+      <BuatPesananSheet open={buatPesananBuka} onOpenChange={setBuatPesananBuka} mitra={mitra} />
     </div>
   );
 }

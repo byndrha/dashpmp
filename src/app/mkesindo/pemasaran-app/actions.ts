@@ -44,7 +44,17 @@ import { getMarketingPerformanceTrend, type MarketingPerformanceTrendData } from
 import { getPangsaPasarTrend, type PangsaPasarTrendData } from "@/lib/queries/pangsa-pasar-trend";
 import { saveVerifiedKunjungan, getVisitLogHistoryForMitra, getLatestVisitLogSnippets } from "@/lib/queries/marketing-visit-log";
 import { getAkunNamaMap } from "@/lib/queries/akun";
-import { getBusinessDateISO } from "@/lib/business-date";
+import { combineDateAndTime, getBusinessDateISO, naiveWibToUtcInstant, shiftDateISO } from "@/lib/business-date";
+import {
+  createSalesOrderManual,
+  softDeleteSalesOrder,
+  KANTONG_VARIANTS,
+  type KantongVariant,
+} from "@/lib/queries/sales-order";
+import { deletePemesanan, getSalesOrderList } from "@/lib/queries/pemesanan";
+import { getCurrentAssignment } from "@/lib/queries/pengiriman-jadwal";
+import { catatSumberSo, getSoSumberMilikAkun, getSumberSo } from "@/lib/queries/pemesanan-sumber";
+import { getPool } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 
 function ownMitra(all: MitraRow[], marketingName: string): MitraRow[] {
@@ -526,5 +536,192 @@ export async function getVisitLogHistoryForMitraAction(businessPartnerId: string
     const akunIds = [...new Set(history.map((h) => Number(h.CreatedByUserID)))].filter((id) => !Number.isNaN(id));
     const namaMap = await getAkunNamaMap(akunIds);
     return history.map((h) => ({ ...h, dicatatOlehNama: namaMap.get(Number(h.CreatedByUserID)) ?? "Tidak diketahui" }));
+  });
+}
+
+// ─── Pesanan langsung dari Aplikasi Marketing ───────────────────────────────
+// Spec: docs/superpowers/specs/2026-11-30-pemesanan-marketing-ganda-papan-kendaraan-design.md
+// bagian "A. SO dari Aplikasi Marketing" & "Keputusan kecil". SO langsung
+// terbit lewat createSalesOrderManual (harga dari PriceLevel mitra, tanpa
+// bonus, tanpa draf pengiriman) → muncul di "Belum Dijadwalkan" Pemesanan.
+// Kepemilikan mitra memakai pastikanBolehLihatMitra (daftar Mitra milik
+// marketing ATAU roster hari ini): marketing tidak pernah boleh membuat SO
+// untuk mitra marketing lain.
+
+export type TahapPesananSaya = "Belum Dijadwalkan" | "Dijadwalkan" | "Dikirim" | "Terfaktur";
+
+export interface PesananSayaRow {
+  salesOrderId: string;
+  voucherNo: string;
+  mitraNama: string;
+  qty10KG: number;
+  qty5KG: number;
+  amount: number;
+  // Waktu kirim yang diminta (SalesOrder.DueDate) — instan UTC sungguhan
+  // (lihat buatPesananMarketingAction), tampilkan dengan zona Asia/Jakarta.
+  dueDate: string | null;
+  dibuatPada: string;
+  tahap: TahapPesananSaya;
+}
+
+// Batas atas tanggal kirim — mencegah salah ketik tahun/bulan.
+const PESANAN_MAKS_HARI_KE_DEPAN = 30;
+const PESANAN_SAYA_HARI = 30;
+
+// Harga info per varian (PriceLevel mitra) untuk sheet "Buat Pesanan" —
+// null bila PriceLevel/harga varian belum diatur (createSalesOrderManual
+// akan menolak dengan pesan yang jelas).
+export async function getHargaPesananMitraAction(
+  businessPartnerId: string
+): Promise<ActionResult<Record<KantongVariant, number | null>>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    await pastikanBolehLihatMitra(session.user, businessPartnerId);
+    const mitra = await getMitraDetail(businessPartnerId);
+    if (!mitra) throw new AppError("Mitra tidak ditemukan.");
+    const level = mitra.PriceLevel;
+    if (level == null) return { "10kg": null, "5kg": null };
+    const [harga10, harga5] = await Promise.all([
+      getPriceLevelOptions(KANTONG_VARIANTS["10kg"].name),
+      getPriceLevelOptions(KANTONG_VARIANTS["5kg"].name),
+    ]);
+    return {
+      "10kg": harga10.find((p) => p.Level === level)?.Price ?? null,
+      "5kg": harga5.find((p) => p.Level === level)?.Price ?? null,
+    };
+  });
+}
+
+export async function buatPesananMarketingAction(input: {
+  businessPartnerId: string;
+  variant: KantongVariant;
+  qtyKantong: number;
+  tanggalKirim: string;
+  jamKirim: string;
+}): Promise<ActionResult<{ salesOrderId: string }>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    const akunId = String(session.user.id);
+
+    if (!input.businessPartnerId) throw new AppError("Mitra belum dipilih.");
+    if (input.variant !== "10kg" && input.variant !== "5kg") throw new AppError("Varian kantong tidak valid.");
+    const qty = Number(input.qtyKantong);
+    if (!Number.isInteger(qty) || qty <= 0) throw new AppError("Qty harus bilangan bulat lebih dari 0.");
+    if (qty > 100000) throw new AppError("Qty terlalu besar.");
+    const tanggal = String(input.tanggalKirim ?? "");
+    const jam = String(input.jamKirim ?? "");
+    const cekTanggal = new Date(`${tanggal}T00:00:00Z`);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(tanggal) ||
+      Number.isNaN(cekTanggal.getTime()) ||
+      cekTanggal.toISOString().slice(0, 10) !== tanggal
+    ) {
+      throw new AppError("Tanggal kirim tidak valid.");
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(jam)) throw new AppError("Jam kirim tidak valid.");
+
+    // Tidak boleh di masa lalu — dibanding tanggal operasional hari ini
+    // (WIB, rollover 14.00, dihitung di server). Toleransi hari ini: jam
+    // berapa pun pada tanggal hari ini tetap diterima.
+    const hariIni = getBusinessDateISO();
+    if (tanggal < hariIni) throw new AppError("Tanggal kirim tidak boleh sebelum hari ini.");
+    if (tanggal > shiftDateISO(hariIni, PESANAN_MAKS_HARI_KE_DEPAN)) {
+      throw new AppError(`Tanggal kirim paling jauh ${PESANAN_MAKS_HARI_KE_DEPAN} hari ke depan.`);
+    }
+
+    await pastikanBolehLihatMitra(session.user, input.businessPartnerId);
+    const mitra = await getMitraDetail(input.businessPartnerId);
+    if (!mitra) throw new AppError("Mitra tidak ditemukan.");
+    if (mitra.IsSuspended) throw new AppError("Mitra nonaktif — pesanan tidak bisa dibuat.");
+
+    // DueDate disamakan PERSIS dengan Buat Pemesanan dashboard
+    // (pemesanan-form-dialog.tsx mem-parse tanggal+jam di peramban WIB =
+    // instan UTC sungguhan dari jam dinding WIB yang diketik, tanpa
+    // penyesuaian rollover). Server berzona UTC, jadi dibangun dari komponen
+    // lalu digeser -7 jam, bukan di-parse sebagai waktu lokal server.
+    const deliveryDateTime = naiveWibToUtcInstant(combineDateAndTime(tanggal, jam));
+
+    const salesOrderId = await createSalesOrderManual({
+      businessPartnerId: input.businessPartnerId,
+      variant: input.variant,
+      qtyKantong: qty,
+      bonusQty: 0,
+      deliveryDateTime,
+    });
+    // createSalesOrderManual memakai pool-nya sendiri (tanpa transaksi yang
+    // bisa dibagi), jadi sumber dicatat tepat sesudahnya — pola sama dengan
+    // createPemesanan: bila gagal, SO di-soft-delete agar tidak ada SO
+    // marketing tanpa sumber (tidak akan muncul di "Pesanan saya").
+    try {
+      await catatSumberSo(await getPool(), salesOrderId, "MARKETING", akunId);
+    } catch (err) {
+      await softDeleteSalesOrder(salesOrderId);
+      throw err;
+    }
+
+    revalidatePath("/mkesindo/pemesanan");
+    revalidatePath("/mkesindo/pemasaran-app/pemasaran");
+    return { salesOrderId };
+  });
+}
+
+// Tahap sama dengan tahapPesanan (pemesanan-papan.tsx — modul klien, tidak
+// bisa dipanggil di server), tanpa kolom Retur: pesanan ber-SR tetap tampil
+// sebagai Dikirim/Terfaktur menurut SI-nya.
+function tahapDari(row: { Status: string; InvoiceToken: string | null }): TahapPesananSaya {
+  if (row.Status === "Belum Dijadwalkan") return "Belum Dijadwalkan";
+  if (row.Status === "Draft") return "Dijadwalkan";
+  return row.InvoiceToken ? "Terfaktur" : "Dikirim";
+}
+
+export async function getPesananSayaAction(): Promise<ActionResult<PesananSayaRow[]>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    const milik = await getSoSumberMilikAkun("MARKETING", String(session.user.id), PESANAN_SAYA_HARI);
+    if (milik.length === 0) return [];
+    const dibuat = new Map(milik.map((m) => [m.salesOrderId, m.createdAt]));
+    // Rentang TransDate (wajib di getSalesOrderList) dilebarkan 2 hari di
+    // kedua sisi jendela CreatedAt agar selisih zona/rollover aman.
+    const hariIni = getBusinessDateISO();
+    const rows = await getSalesOrderList({
+      from: shiftDateISO(hariIni, -(PESANAN_SAYA_HARI + 2)),
+      to: shiftDateISO(hariIni, 2),
+      salesOrderIds: milik.map((m) => m.salesOrderId),
+    });
+    return rows
+      .map((r) => ({
+        salesOrderId: r.SalesOrderID,
+        voucherNo: r.VoucherNo,
+        mitraNama: r.CustomerName,
+        qty10KG: Number(r.Qty10KG) || 0,
+        qty5KG: Number(r.Qty5KG) || 0,
+        amount: Number(r.Amount) || 0,
+        dueDate: r.DueDate ? new Date(r.DueDate).toISOString() : null,
+        dibuatPada: dibuat.get(r.SalesOrderID) ?? new Date(r.TransDate).toISOString(),
+        tahap: tahapDari(r),
+      }))
+      .sort((a, b) => b.dibuatPada.localeCompare(a.dibuatPada));
+  });
+}
+
+// Batalkan pesanan sendiri — hanya SO bersumber MARKETING milik akun ini dan
+// masih Belum Dijadwalkan; setelah dijadwalkan perubahan lewat OO.
+export async function batalkanPesananSayaAction(salesOrderId: string): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    if (!salesOrderId) throw new AppError("Pesanan tidak ditemukan.");
+    const sumber = (await getSumberSo([salesOrderId])).get(salesOrderId);
+    if (!sumber || sumber.sumber !== "MARKETING" || sumber.akunId !== String(session.user.id)) {
+      throw new AppError("Pesanan ini bukan pesanan Anda.");
+    }
+    // Belum Dijadwalkan = tanpa jadwal Draft (dicek di sini) dan tanpa DO
+    // (deletePemesanan sendiri menolak SO ber-DO; jadwal Terbit selalu
+    // disertai DO).
+    if (await getCurrentAssignment(salesOrderId)) {
+      throw new AppError("Pesanan sudah dijadwalkan — hubungi OO untuk mengubah atau membatalkan.");
+    }
+    await deletePemesanan(salesOrderId);
+    revalidatePath("/mkesindo/pemesanan");
+    revalidatePath("/mkesindo/pemasaran-app/pemasaran");
   });
 }

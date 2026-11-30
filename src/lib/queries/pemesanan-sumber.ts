@@ -83,6 +83,36 @@ export async function getSumberSo(ids: string[]): Promise<Map<string, InfoSumber
   return hasil;
 }
 
+/**
+ * SO yang dicatat dengan sumber tertentu oleh satu akun dalam `hariTerakhir`
+ * hari terakhir (menurut CreatedAt, jam server DB), terbaru dulu. Dipakai
+ * "Pesanan saya" Aplikasi Marketing. Dibatasi 500 baris (jauh di atas volume
+ * wajar satu marketing per 30 hari) agar aman untuk daftar IN berikutnya.
+ */
+export async function getSoSumberMilikAkun(
+  sumber: SumberSo,
+  akunId: string,
+  hariTerakhir: number
+): Promise<{ salesOrderId: string; createdAt: string }[]> {
+  const pool = await getPool();
+  const res = await pool
+    .request()
+    .input("sumber", sql.VarChar(12), sumber)
+    .input("akunId", sql.VarChar(16), akunId)
+    .input("hari", sql.Int, hariTerakhir)
+    .query(`
+      SELECT TOP 500 SalesOrderID, CreatedAt
+      FROM DashboardSalesOrderSumber
+      WHERE Sumber = @sumber AND AkunID = @akunId
+        AND CreatedAt >= DATEADD(day, -@hari, GETDATE())
+      ORDER BY CreatedAt DESC
+    `);
+  return (res.recordset as { SalesOrderID: string; CreatedAt: Date }[]).map((r) => ({
+    salesOrderId: r.SalesOrderID,
+    createdAt: new Date(r.CreatedAt).toISOString(),
+  }));
+}
+
 /** Daftar SO yang diabaikan per KunciGanda; kunci tanpa baris tidak ada di Map. */
 export async function getBukanGanda(kunci: string[]): Promise<Map<string, string[]>> {
   const unik = [...new Set(kunci.filter(Boolean))];
