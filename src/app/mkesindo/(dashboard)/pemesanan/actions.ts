@@ -65,8 +65,9 @@ export async function getMitraPiutangSummaryAction(businessPartnerId: string): P
 }
 
 export async function createPemesananAction(input: CreatePemesananInput): Promise<ActionResult<CreatePemesananResult>> {
+  const session = await requireModuleAccess("pemesanan");
   return runAction(async () => {
-    const result = await createPemesanan(input);
+    const result = await createPemesanan(input, String(session.user.id));
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/delivery");
     return result;

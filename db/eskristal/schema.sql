@@ -1,4 +1,4 @@
--- Skema inti tenant Es Kristal (94 tabel + 2 modul SQL).
+-- Skema inti tenant Es Kristal (96 tabel + 2 modul SQL).
 -- DIHASILKAN OTOMATIS oleh scripts/saas-dump-eskristal-schema.ts -- jangan edit manual.
 -- Pemisah batch: baris "GO".
 
@@ -1266,6 +1266,15 @@ CREATE TABLE [dbo].[DashboardPengirimanTerkendala] (
 );
 GO
 
+CREATE TABLE [dbo].[DashboardPemesananBukanGanda] (
+  [KunciGanda] varchar(64) NOT NULL,
+  [SalesOrderIDs] varchar(400) NOT NULL,
+  [OlehAkunID] varchar(16) NOT NULL,
+  [Pada] datetime NOT NULL CONSTRAINT [DF_DashboardPemesananBukanGanda_Pada] DEFAULT (getdate()),
+  PRIMARY KEY CLUSTERED ([KunciGanda])
+);
+GO
+
 CREATE TABLE [dbo].[DashboardPerusahaan] (
   [PerusahaanID] int IDENTITY(1,1) NOT NULL,
   [Nama] varchar(128) NOT NULL,
@@ -1396,6 +1405,15 @@ CREATE TABLE [dbo].[DashboardProduksiPalletPosisi] (
   [ModifiedDate] datetime NOT NULL DEFAULT (getdate()),
   PRIMARY KEY CLUSTERED ([PosisiID]),
   CONSTRAINT [UQ_DashboardProduksiPalletPosisi_Kode] UNIQUE NONCLUSTERED ([Kode])
+);
+GO
+
+CREATE TABLE [dbo].[DashboardSalesOrderSumber] (
+  [SalesOrderID] varchar(16) NOT NULL,
+  [Sumber] varchar(12) NOT NULL,
+  [AkunID] varchar(16) NOT NULL,
+  [CreatedAt] datetime NOT NULL CONSTRAINT [DF_DashboardSalesOrderSumber_CreatedAt] DEFAULT (getdate()),
+  PRIMARY KEY CLUSTERED ([SalesOrderID])
 );
 GO
 

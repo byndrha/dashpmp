@@ -18,6 +18,7 @@ import {
 } from "@/lib/queries/pengiriman-jadwal";
 import { AppError } from "@/lib/action-result";
 import { softDeleteTakeAwayMuatanForSalesOrder, isTakeAwayMuatanStarted } from "@/lib/queries/takeaway-muatan";
+import { catatSumberSo } from "@/lib/queries/pemesanan-sumber";
 
 export interface CreatePemesananInput {
   businessPartnerId: string;
@@ -61,7 +62,12 @@ export interface CreatePemesananResult {
 // DeliveryOrder. If scheduling fails after the SO was already created, the
 // SO is soft-deleted so it doesn't linger as an unscheduled orphan the
 // user never asked for.
-export async function createPemesanan(input: CreatePemesananInput): Promise<CreatePemesananResult> {
+//
+// akunId = akun pemanggil (sesi), dicatat sebagai sumber "OO" di
+// DashboardSalesOrderSumber. createSalesOrderManual memakai transaksinya
+// sendiri, jadi pencatatan dilakukan tepat sesudahnya di dalam try: bila
+// gagal, SO ikut di-soft-delete seperti kegagalan penjadwalan.
+export async function createPemesanan(input: CreatePemesananInput, akunId: string): Promise<CreatePemesananResult> {
   const salesOrderId = await createSalesOrderManual({
     businessPartnerId: input.businessPartnerId,
     variant: input.variant,
@@ -72,6 +78,8 @@ export async function createPemesanan(input: CreatePemesananInput): Promise<Crea
 
   let createdJadwalId: number | null = null;
   try {
+    await catatSumberSo(await getPool(), salesOrderId, "OO", akunId);
+
     const existingJadwalId = await findDraftJadwalByArmadaAndTime(input.armadaId, input.jamJadwal);
     if (existingJadwalId != null) {
       // Buat Pemesanan: kapasitas penuh hanya diperingatkan di UI, tidak
