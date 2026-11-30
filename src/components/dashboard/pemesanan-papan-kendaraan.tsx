@@ -82,6 +82,10 @@ import {
 import { ChipGanda } from "@/components/dashboard/pemesanan-papan";
 import { PemesananGandaPopup } from "@/components/dashboard/pemesanan-ganda-popup";
 
+/** Jendela kartu Terlambat (sama dengan HARI_TERLAMBAT di queries/papan-kendaraan.ts). */
+const HARI_TERLAMBAT_UI = 7;
+const tanggalPendek = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
 const angka = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 1 });
 /** Kantong 5 KG dihitung setengah kantong 10 KG di kapasitas (JADWAL_KANTONG_EXPR). */
 const setara5 = (qty5: number) => `setara ${angka(qty5 / 2)} kantong 10 KG`;
@@ -158,16 +162,21 @@ function papanSetelahPindah(papan: PapanKendaraan, kartu: KartuPesanan, tujuan: 
       : p
   );
   const belum = tanpa.belumDijadwalkan.filter((k) => k.salesOrderId !== kartu.salesOrderId);
+  const terlambat = (tanpa.terlambat ?? []).filter((k) => k.salesOrderId !== kartu.salesOrderId);
   if (tujuan === "belum") {
-    return { ...tanpa, belumDijadwalkan: [...belum, { ...kartu, jadwalDetailId: null, nomorDrop: null, urutan: null }] };
+    // Kartu Terlambat tetap di kelompoknya; kartu lain kembali ke Belum Dijadwalkan.
+    const kembali = { ...kartu, jadwalDetailId: null, nomorDrop: null, urutan: null };
+    return kartu.terlambatDari
+      ? { ...tanpa, belumDijadwalkan: belum, terlambat: [...terlambat, kembali] }
+      : { ...tanpa, belumDijadwalkan: [...belum, kembali], terlambat };
   }
   if ("jadwalId" in tujuan) {
-    const masuk = ubahPengiriman({ ...tanpa, belumDijadwalkan: belum }, (p) =>
+    const masuk = ubahPengiriman({ ...tanpa, belumDijadwalkan: belum, terlambat }, (p) =>
       p.jadwalId === tujuan.jadwalId ? nomoriUlang({ ...p, pesanan: [...p.pesanan, kartu] }) : p
     );
     return masuk;
   }
-  return { ...tanpa, belumDijadwalkan: belum };
+  return { ...tanpa, belumDijadwalkan: belum, terlambat };
 }
 
 function papanSetelahUrut(papan: PapanKendaraan, jadwalId: number, urutan: number[]): PapanKendaraan {
@@ -369,6 +378,14 @@ function IsiKartu({
           </span>
         </div>
         <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
+          {k.terlambatDari && (
+            <span
+              className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-semibold text-destructive"
+              title={`Tanggal kirim ${tanggalPendek(k.terlambatDari)} sudah lewat — belum masuk pengiriman`}
+            >
+              Terlambat · {tanggalPendek(k.terlambatDari)}
+            </span>
+          )}
           {gandaKunci && <ChipGanda onClick={() => onGanda(gandaKunci)} />}
           {belum && k.sumber === "MARKETING" && (
             <span
@@ -977,7 +994,7 @@ function KartuPengiriman({
  * pengiriman untuk memasukkan; seret kartu pengiriman ke sini untuk
  * mengeluarkannya.
  */
-function BarisBelumDijadwalkan({ daftar, aksi }: { daftar: KartuPesanan[]; aksi: AksiKartu }) {
+function BarisBelumDijadwalkan({ daftar, terlambat, aksi }: { daftar: KartuPesanan[]; terlambat: KartuPesanan[]; aksi: AksiKartu }) {
   const total = daftar.reduce((t, k) => t + k.kantong, 0);
   const wadah: WadahSeret = { jenis: "belum" };
   return (
@@ -989,17 +1006,31 @@ function BarisBelumDijadwalkan({ daftar, aksi }: { daftar: KartuPesanan[]; aksi:
           {daftar.length.toLocaleString("id-ID")}
         </span>
         <span className="text-[11px] tabular-nums text-muted-foreground">{angka(total)} kantong</span>
+        {terlambat.length > 0 && (
+          <span
+            className="rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-destructive"
+            title={`Pesanan ${HARI_TERLAMBAT_UI} hari terakhir yang tanggal kirimnya sudah lewat tetapi belum masuk pengiriman`}
+          >
+            {terlambat.length.toLocaleString("id-ID")} terlambat
+          </span>
+        )}
         <span className="ml-auto text-[11px] text-muted-foreground">
           Seret ke kartu pengiriman · Ambil Sendiri &amp; pesanan ber-DO tidak tampil di sini.
         </span>
       </header>
       <WadahLepas wadah={wadah} disabled={false} className="flex min-h-14 gap-2 overflow-x-auto p-2">
+        {terlambat.map((k) => (
+          <div key={k.salesOrderId} className="w-72 shrink-0">
+            <Kartu k={k} wadah={wadah} {...aksi} />
+          </div>
+        ))}
+        {terlambat.length > 0 && daftar.length > 0 && <div className="w-px shrink-0 self-stretch bg-border" aria-hidden />}
         {daftar.map((k) => (
           <div key={k.salesOrderId} className="w-72 shrink-0">
             <Kartu k={k} wadah={wadah} {...aksi} />
           </div>
         ))}
-        {daftar.length === 0 && (
+        {daftar.length === 0 && terlambat.length === 0 && (
           <p className="self-center px-1 text-xs text-muted-foreground">
             Semua pesanan tanggal ini sudah masuk pengiriman. Seret kartu ke sini untuk mengeluarkannya dari pengiriman.
           </p>
@@ -1145,7 +1176,7 @@ function cariKartu(papan: PapanKendaraan, salesOrderId: string): { kartu: KartuP
       if (kartu) return { kartu, pengiriman: p };
     }
   }
-  const kartu = papan.belumDijadwalkan.find((x) => x.salesOrderId === salesOrderId);
+  const kartu = [...(papan.terlambat ?? []), ...papan.belumDijadwalkan].find((x) => x.salesOrderId === salesOrderId);
   return kartu ? { kartu, pengiriman: null } : null;
 }
 
@@ -1420,7 +1451,8 @@ export function PemesananPapanKendaraan({ todayISO, drivers }: { todayISO: strin
     sibuk: sibuk || memuat,
     drivers,
     onGantiDriver: (p, id) => void gantiDriver(p, id),
-    belum: papan?.belumDijadwalkan ?? [],
+    // Pilihan "+ Tambah pesanan": yang Terlambat di depan.
+    belum: [...(papan?.terlambat ?? []), ...(papan?.belumDijadwalkan ?? [])],
     onTambahPesanan: (kartu, tujuan) => {
       if (sibuk) return;
       void jalankanPindah(kartu, tujuan, infoTujuan(tujuan, kartu), null);
@@ -1453,7 +1485,7 @@ export function PemesananPapanKendaraan({ todayISO, drivers }: { todayISO: strin
       <DndContext sensors={sensors} collisionDetection={deteksiTabrakan} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDiseret(null)}>
         {papan && (
           <div className={cn("transition-opacity", memuat && !sementara && "pointer-events-none opacity-50")}>
-            <BarisBelumDijadwalkan daftar={papan.belumDijadwalkan} aksi={aksi} />
+            <BarisBelumDijadwalkan daftar={papan.belumDijadwalkan} terlambat={papan.terlambat ?? []} aksi={aksi} />
           </div>
         )}
       <div className="flex flex-wrap items-center gap-2">
@@ -1484,6 +1516,7 @@ export function PemesananPapanKendaraan({ todayISO, drivers }: { todayISO: strin
           <p className="text-xs text-muted-foreground">
             {formatDateWib(papan.businessDate)} · {kendaraanTerpakai} kendaraan · {jumlahPengiriman} pengiriman ·{" "}
             {papan.belumDijadwalkan.length} belum dijadwalkan
+            {(papan.terlambat?.length ?? 0) > 0 && ` · ${papan.terlambat.length} terlambat`}
           </p>
         )}
         {papan && <TambahPengirimanBaru kendaraan={papan.kendaraan} sibuk={sibuk || memuat} onTambah={tambahSlot} />}

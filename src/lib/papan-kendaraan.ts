@@ -66,6 +66,11 @@ export interface KartuPesanan {
   nomorDrop: number | null;
   /** SO stop ini sudah di-soft-delete (baris jadwal tertinggal) — tampil, ditandai. */
   soTerhapus: boolean;
+  /**
+   * Hanya kartu Terlambat: tanggal operasional asli SO (YYYY-MM-DD) yang
+   * sudah lewat tetapi belum masuk pengiriman. null untuk kartu lain.
+   */
+  terlambatDari: string | null;
 }
 
 export interface PengirimanKendaraan extends PengirimanRingkas {
@@ -92,6 +97,8 @@ export interface PapanKendaraan {
   businessDate: string;
   kendaraan: KendaraanPapan[];
   belumDijadwalkan: KartuPesanan[];
+  /** SO tanggal operasional 1–7 hari sebelumnya yang belum masuk pengiriman (urut tanggal, mitra). */
+  terlambat: KartuPesanan[];
 }
 
 export interface ArmadaMentah {
@@ -140,6 +147,8 @@ export interface PesananMentah {
   kecamatan?: string | null;
   /** Hanya bermakna untuk stop; Belum Dijadwalkan selalu SO aktif. */
   soTerhapus?: boolean;
+  /** Tanggal operasional asli SO Terlambat (YYYY-MM-DD). */
+  terlambatDari?: string | null;
 }
 
 export interface StopMentah extends PesananMentah {
@@ -210,6 +219,7 @@ function kartu(
     jamDiminta: p.jamDiminta,
     nomorDrop: null,
     soTerhapus: p.soTerhapus ?? false,
+    terlambatDari: p.terlambatDari ?? null,
   };
 }
 
@@ -224,6 +234,7 @@ function kartu(
  * - Kartu: urut Urutan lalu jadwalDetailId (urutan yang sama dengan Validasi Rute);
  *   nomorDrop berjalan hanya atas stop non-cadangan (cadangan tanpa nomor).
  * - Belum Dijadwalkan: urut jam diminta (tanpa jam di akhir), lalu mitra.
+ * - Terlambat: urut tanggal operasional asli (terlama dulu), lalu mitra.
  */
 export function susunPapanKendaraan(input: {
   businessDate: string;
@@ -231,6 +242,8 @@ export function susunPapanKendaraan(input: {
   jadwal: JadwalMentah[];
   stops: StopMentah[];
   belum: PesananMentah[];
+  /** SO tanggal lalu yang belum masuk pengiriman (terlambatDari terisi). */
+  terlambat?: PesananMentah[];
   sumber: Map<string, SumberPesanan>;
   gandaPer: Map<string, string>;
 }): PapanKendaraan {
@@ -304,7 +317,11 @@ export function susunPapanKendaraan(input: {
       return urutNama(x.mitra, y.mitra);
     });
 
-  return { businessDate: input.businessDate, kendaraan, belumDijadwalkan };
+  const terlambat = (input.terlambat ?? [])
+    .map((p) => kartu(p, null, sumber, gandaPer))
+    .sort((x, y) => (x.terlambatDari ?? "").localeCompare(y.terlambatDari ?? "") || urutNama(x.mitra, y.mitra));
+
+  return { businessDate: input.businessDate, kendaraan, belumDijadwalkan, terlambat };
 }
 
 /**

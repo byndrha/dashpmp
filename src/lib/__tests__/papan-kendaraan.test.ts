@@ -267,3 +267,29 @@ test("susun: tahap mengabaikan stop cadangan, driver & lokasi terjauh ikut", () 
   assert.equal(p20.terisi, 7);
   assert.deepEqual(ringkasMuatan(p20.pesanan), { qty10: 4, qty5: 6, setara: 7 });
 });
+
+test("terlambat: urut tanggal asli terlama dulu lalu mitra; bonus & qty utama per kemasan terbawa", () => {
+  const papan = susunPapanKendaraan({
+    businessDate: "2026-11-30",
+    armada: [],
+    jadwal: [],
+    stops: [],
+    belum: [pesanan("B1")],
+    terlambat: [
+      pesanan("T3", { mitra: "Citra", terlambatDari: "2026-11-29" }),
+      pesanan("T1", { mitra: "Budi", terlambatDari: "2026-11-27" }),
+      pesanan("T2", { mitra: "Ani", terlambatDari: "2026-11-29", bonus10: 3, utama10: 40 }),
+    ],
+    ...kosong,
+  });
+  assert.deepEqual(
+    papan.terlambat.map((k) => k.salesOrderId),
+    ["T1", "T2", "T3"]
+  );
+  assert.equal(papan.terlambat[1].terlambatDari, "2026-11-29");
+  assert.equal(papan.terlambat[1].bonus10, 3);
+  assert.equal(papan.terlambat[1].utama10, 40);
+  assert.equal(papan.belumDijadwalkan[0].terlambatDari, null);
+  // Tanpa input terlambat → daftar kosong (pemanggil lama tetap sah).
+  assert.deepEqual(susunPapanKendaraan({ businessDate: "2026-11-30", armada: [], jadwal: [], stops: [], belum: [], ...kosong }).terlambat, []);
+});

@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { TimeInput } from "@/components/ui/time-input";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { formatRupiah } from "@/lib/format";
-import { getBusinessDateISO, getWibTimeHHmm, shiftDateISO } from "@/lib/business-date";
+import { getBusinessDateISO, getWibTimeHHmm, resolveBusinessDateTimeWib, shiftDateISO } from "@/lib/business-date";
 import type { KantongVariant } from "@/lib/queries/sales-order";
 import { buatPesananMarketingAction, getHargaPesananMitraAction } from "@/app/mkesindo/pemasaran-app/actions";
 
@@ -38,6 +38,8 @@ export function BuatPesananSheet({
   const [qty, setQty] = useState("");
   const [tanggal, setTanggal] = useState(() => getBusinessDateISO());
   const [jam, setJam] = useState(() => getWibTimeHHmm());
+  // Jam WIB saat sheet dibuka — acuan "jam sudah lewat" (render tetap murni).
+  const [jamBuka, setJamBuka] = useState(() => getWibTimeHHmm());
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   // Harga per mitra; `untuk` menandai mitra mana yang datanya sudah termuat.
@@ -63,7 +65,9 @@ export function BuatPesananSheet({
     setBukaSebelumnya(open);
     if (open) {
       setTanggal(getBusinessDateISO());
-      setJam(getWibTimeHHmm());
+      const sekarang = getWibTimeHHmm();
+      setJam(sekarang);
+      setJamBuka(sekarang);
       setError(null);
     }
   }
@@ -81,6 +85,14 @@ export function BuatPesananSheet({
   const qtyValid = qty !== "" && Number.isInteger(qtyAngka) && qtyAngka > 0;
   const hargaSatuan = harga.data?.[variant] ?? null;
   const tanggalLewat = !!tanggal && tanggal < hariIni;
+  // Jam yang sudah lewat pada tanggal hari ini (toleransi 15 menit) — hanya
+  // peringatan: pesanan "kirim sekarang/secepatnya" sah, tapi salah pilih jam
+  // (mis. 08.00 padahal maksudnya 18.00) perlu disadari sebelum dikirim.
+  const jamLewat =
+    !tanggalLewat &&
+    tanggal === hariIni &&
+    /^\d{2}:\d{2}$/.test(jam) &&
+    resolveBusinessDateTimeWib(tanggal, jam).getTime() < resolveBusinessDateTimeWib(hariIni, jamBuka).getTime() - 15 * 60 * 1000;
   const bisaKirim = qtyValid && !!tanggal && !tanggalLewat && /^\d{2}:\d{2}$/.test(jam) && !pending;
 
   function kirim() {
@@ -176,6 +188,12 @@ export function BuatPesananSheet({
             <p className="col-span-2 text-xs text-muted-foreground">
               Jam 14.00 ke atas = sore/malam hari sebelumnya (tutup hari 14.00 WIB).
             </p>
+            {jamLewat && (
+              <p className="col-span-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                Jam {jam.replace(":", ".")} hari ini sudah lewat. Pesanan tetap bisa dikirim (dianggap secepatnya) — pastikan
+                jamnya benar, jam 14.00 ke atas = sore/malam.
+              </p>
+            )}
             {tanggalLewat && (
               <p className="col-span-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
                 Tanggal operasional sudah lewat — pilih hari ini atau sesudahnya.

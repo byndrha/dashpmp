@@ -215,7 +215,8 @@ export function PemesananFormDialog({
           variant,
           qtyKantong: qtyNumber,
           bonusQty: bonusQtyNumber,
-          deliveryDateTime: new Date(`${date}T${time}:00`),
+          // Label tanggal operasional + jam → instan sebenarnya (rollover 14.00).
+          deliveryDateTime: resolveBusinessDateTime(date, time),
         });
         if (!result.success) {
           setError(result.error);
@@ -227,18 +228,17 @@ export function PemesananFormDialog({
       return;
     }
     const candidateQty = qtyNumber + bonusQtyNumber;
-    // deliveryDateTime is the real intended moment (used for SalesOrder.DueDate
-    // and other document-date purposes) — kept as-is, unshifted. jamJadwal is
-    // the SAME moment reconciled against the 14:00 WIB rollover (see
-    // resolveBusinessDateTime's own comment): `date` here already IS a
-    // rollover-adjusted business-date label (todayISO), so combining it
-    // directly with the raw current time and using THAT for scheduling would
-    // apply the rollover a second time once the Papan Pengiriman board
-    // re-derives a period from it — e.g. an order placed at 19:00 (past the
-    // cutoff, hence `date` already bumped to tomorrow) would otherwise land
-    // one whole period further out than the moment it was actually placed.
-    const deliveryDateTime = new Date(`${date}T${time}:00`);
+    // `date` adalah LABEL tanggal operasional (rollover 14.00 WIB, default
+    // todayISO), jadi jam ≥ 14.00 jatuh di hari kalender SEBELUMNYA
+    // (resolveBusinessDateTime). DueDate SO = instan yang sama dengan
+    // JamJadwal. Dulu DueDate memakai `${date}T${time}` mentah sehingga
+    // pesanan jam ≥ 14.00 ber-DueDate satu hari operasional lebih lambat dari
+    // pengiriman sebenarnya (diukur 2026-11-30: 695 stop dalam 30 hari; 65 dari
+    // 67 truk berangkat di dekat JamJadwal, bukan DueDate) — memecah deteksi
+    // ganda & daftar Belum Dijadwalkan. Sama dengan Aplikasi Marketing
+    // (resolveBusinessDateTimeWib).
     const jamJadwal = resolveBusinessDateTime(date, time);
+    const deliveryDateTime = jamJadwal;
     startTransition(async () => {
       const check = await checkArmadaConflictAction(Number(armadaId), jamJadwal, candidateQty, null);
       if (check) {

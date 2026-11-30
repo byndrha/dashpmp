@@ -40,16 +40,14 @@ export interface CreatePemesananInput {
   // Free/bonus kantong on top of qtyKantong — not billed, see
   // createSalesOrderManual for how it's stored.
   bonusQty: number;
-  // The real intended delivery moment — used ONLY for SalesOrder.DueDate
-  // (createSalesOrderManual). Deliberately NOT used for scheduling: see
-  // jamJadwal below.
+  // Instan pengiriman untuk SalesOrder.DueDate (createSalesOrderManual).
+  // Sejak 2026-11-30 Buat Pemesanan mengirim instan yang SAMA dengan
+  // jamJadwal (label tanggal operasional + jam, rollover 14.00 WIB lewat
+  // resolveBusinessDateTime) — sebelumnya DueDate jam ≥ 14.00 jatuh sehari
+  // operasional terlambat (lihat pemesanan-form-dialog.tsx).
   deliveryDateTime: Date;
-  // Same moment as deliveryDateTime, but reconciled against the 14:00 WIB
-  // rollover via resolveBusinessDateTime (business-date.ts) — used for the
-  // Jadwal's own scheduling (findDraftJadwalByArmadaAndTime/
-  // createJadwalDraft/updateJadwalDriverTime) so the Papan Pengiriman board
-  // buckets this order under the period covering when it was actually
-  // placed, not a period derived a second rollover-application further out.
+  // Instan JamJadwal untuk penjadwalan (findDraftJadwalByArmadaAndTime/
+  // createJadwalDraft/updateJadwalDriverTime).
   jamJadwal: Date;
   armadaId: number;
   salesmanId: string | null;

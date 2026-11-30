@@ -133,6 +133,27 @@ const BONUS_PER_KEMASAN = `
   SUM(CASE WHEN sod.Name LIKE '%5 KG%' OR sod.Name LIKE '%Bonus%' THEN 0 ELSE sod.Qty END) AS Utama10KG,
   SUM(CASE WHEN sod.Name LIKE '%5 KG%' AND sod.Name NOT LIKE '%Bonus%' THEN sod.Qty ELSE 0 END) AS Utama5KG`;
 
+// Terlambat = SO bertanggal operasional d-7 .. d-1 yang belum masuk pengiriman
+// aktif mana pun, belum ber-DO, dan bukan Ambil Sendiri. Jendela dibatasi 7
+// hari: SalesOrder yang tidak pernah ditutup menumpuk sejak 2018, jadi tanpa
+// batas bawah daftar ini penuh sisa lama. Diukur 2026-11-30: biasanya kosong
+// (sisa terakhir 1 Nov) — muncul hanya saat ada pesanan yang benar-benar terlewat.
+const HARI_TERLAMBAT = 7;
+const WHERE_SO_TERLAMBAT = `so.IsDeleted = 0
+  AND so.TransDate >= DATEADD(DAY, -${HARI_TERLAMBAT + 31}, CAST(@tgl AS DATETIME))
+  AND so.TransDate < CAST(@tgl AS DATETIME)
+  AND (
+    (so.DueDate >= DATEADD(HOUR, 7, DATEADD(DAY, -${HARI_TERLAMBAT + 1}, CAST(@tgl AS DATETIME))) AND so.DueDate < ${AWAL})
+    OR (so.DueDate IS NULL AND so.TransDate >= DATEADD(DAY, -${HARI_TERLAMBAT}, CAST(@tgl AS DATETIME)))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM DashboardPengirimanJadwalDetail jd
+    JOIN DashboardPengirimanJadwal jh ON jh.JadwalID = jd.JadwalID AND jh.IsDeleted = 0
+    WHERE jd.SalesOrderID = so.SalesOrderID AND jd.IsDeleted = 0
+  )
+  AND NOT EXISTS (SELECT 1 FROM DeliveryOrder d WHERE d.SalesOrderID = so.SalesOrderID AND d.IsDeleted = 0)
+  AND NOT EXISTS (SELECT 1 FROM DashboardTakeAwayMuatan tam WHERE tam.SalesOrderID = so.SalesOrderID AND tam.IsDeleted = 0)`;
+
 /**
  * Papan per kendaraan untuk satu tanggal operasional.
  * - Pengiriman = DashboardPengirimanJadwal aktif dengan JamJadwal di jendela
@@ -140,6 +161,8 @@ const BONUS_PER_KEMASAN = `
  * - Belum Dijadwalkan = SO aktif bertanggal operasional itu (tanggalOperasionalSo:
  *   DueDate, atau TransDate bila tanpa DueDate) yang tidak ada di jadwal aktif
  *   mana pun, belum punya DO, dan bukan pesanan Ambil Sendiri (TakeAway).
+ * - Terlambat = SO tanggal operasional d-7..d-1 dengan syarat yang sama dengan
+ *   Belum Dijadwalkan (WHERE_SO_TERLAMBAT); tanpa tanda ganda.
  * - Ganda = kunciGandaPerSo (aturan yang sama dengan Daftar/Papan Pemesanan)
  *   atas SO tanggal itu ∪ SO di pengiriman tanggal itu.
  * - Qty = konvensi kantong cek kapasitas (JADWAL_KANTONG_EXPR, 5 KG = setengah).
@@ -186,7 +209,55 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
       return new Map<number, { Wilayah: string; Kecamatan: string | null } | null>();
     });
 
-  const [armadaList, jadwalRes, stopRes, soRes, qtyRes, doRes, diabaikan, sumber, terjauh] = await Promise.all([
+  // Terlambat: calon (biasanya 0) lalu qty & sumber hanya untuk calon itu.
+  // Gagal → papan tetap tampil tanpa baris Terlambat.
+  const terlambatPromise = req()
+    .query(`
+      SELECT ${KOLOM_SO}, bp.NPWPName AS StopWilayah, bp.NPWPAddress AS StopKecamatan
+      FROM SalesOrder so
+      LEFT JOIN BusinessPartner bp ON bp.BusinessPartnerID = so.BusinessPartnerID
+      WHERE ${WHERE_SO_TERLAMBAT}
+    `)
+    .then(async (r) => {
+      const awal = shiftDateISO(businessDate, -HARI_TERLAMBAT);
+      const calon = (r.recordset as BarisSo[])
+        .map((x) => ({ ...x, tanggal: tanggalOperasionalSo(x.DueDate, x.TransDate) }))
+        .filter((x) => x.tanggal >= awal && x.tanggal < businessDate);
+      if (calon.length === 0) return { calon, qty: [] as BarisQty[], sumber: new Map<string, SumberPesanan>() };
+      const reqIds = pool.request();
+      const ids = calon.map((x, i) => {
+        reqIds.input(`so${i}`, sql.VarChar(16), x.SalesOrderID);
+        return `@so${i}`;
+      });
+      const reqSumber = pool.request();
+      calon.forEach((x, i) => reqSumber.input(`so${i}`, sql.VarChar(16), x.SalesOrderID));
+      const [qtyR, sumberR] = await Promise.all([
+        reqIds.query(`
+          SELECT sod.SalesOrderID,
+                 ${JADWAL_KANTONG_EXPR} AS Qty, ${JADWAL_BONUS_QTY_EXPR} AS BonusQty,
+                 ${JADWAL_KANTONG_10KG_EXPR} AS Qty10KG, ${JADWAL_KANTONG_5KG_EXPR} AS Qty5KG,
+                 ${QTY_JUAL_KOLOM},
+                 ${BONUS_PER_KEMASAN}
+          FROM SalesOrderDetail sod
+          WHERE sod.SalesOrderID IN (${ids.join(",")})
+          GROUP BY sod.SalesOrderID
+        `),
+        reqSumber
+          .query(`SELECT SalesOrderID, Sumber FROM DashboardSalesOrderSumber WHERE SalesOrderID IN (${ids.join(",")})`)
+          .catch(() => ({ recordset: [] })),
+      ]);
+      return {
+        calon,
+        qty: qtyR.recordset as BarisQty[],
+        sumber: new Map((sumberR.recordset as { SalesOrderID: string; Sumber: SumberPesanan }[]).map((x) => [x.SalesOrderID, x.Sumber])),
+      };
+    })
+    .catch((err) => {
+      console.error("getPapanKendaraan: terlambat", err);
+      return { calon: [] as (BarisSo & { tanggal: string })[], qty: [] as BarisQty[], sumber: new Map<string, SumberPesanan>() };
+    });
+
+  const [armadaList, jadwalRes, stopRes, soRes, qtyRes, doRes, diabaikan, sumber, terjauh, terlambatData] = await Promise.all([
     getArmadaList(),
     jadwalPromise,
     req().query(`
@@ -233,9 +304,12 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     diabaikanPromise,
     sumberPromise,
     terjauhPromise,
+    terlambatPromise,
   ]);
 
   const qtyPer = new Map((qtyRes.recordset as BarisQty[]).map((q) => [q.SalesOrderID, q]));
+  for (const q of terlambatData.qty) qtyPer.set(q.SalesOrderID, q);
+  for (const [id, sb] of terlambatData.sumber) sumber.set(id, sb);
   const punyaDO = new Set((doRes.recordset as { SalesOrderID: string }[]).map((d) => d.SalesOrderID));
 
   function keMentah(r: BarisSo): PesananMentah {
@@ -346,6 +420,7 @@ export async function getPapanKendaraan(businessDate: string): Promise<PapanKend
     jadwal,
     stops,
     belum,
+    terlambat: terlambatData.calon.map((r) => ({ ...keMentah(r), terlambatDari: r.tanggal })),
     sumber,
     gandaPer,
   });
