@@ -31,6 +31,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import {
+  ArrowRightLeft,
   ChevronLeft,
   ChevronRight,
   CircleDashed,
@@ -229,7 +230,8 @@ function BarKapasitas({ p, terkunci }: { p: PengirimanKendaraan; terkunci: boole
           style={{ width: `${ada ? Math.min(100, Math.max(0, rasio * 100)) : 0}%` }}
         />
       </div>
-      <div className="flex items-center justify-between gap-2">
+      {/* Total turun ke baris berikutnya (tetap rata kanan) bila chip kemasan tidak menyisakan tempat. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex shrink-0 items-center gap-1">
           {m.qty10 > 0 && (
             <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] tabular-nums text-foreground/75">
@@ -237,12 +239,18 @@ function BarKapasitas({ p, terkunci }: { p: PengirimanKendaraan; terkunci: boole
             </span>
           )}
           {m.qty5 > 0 && (
-            <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] tabular-nums text-foreground/75" title={setara5(m.qty5)}>
+            <span
+              className="inline-flex items-center gap-1 rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] tabular-nums text-foreground/75"
+              title={`5 KG ${angka(m.qty5)} kantong = ${setara5(m.qty5)} (5 KG dihitung setengah)`}
+            >
               5KG <span className="font-semibold text-foreground">{angka(m.qty5)}</span>
+              <ArrowRightLeft className="size-3 text-foreground/60" aria-label="dikonversi ke" />
+              <span className="font-semibold text-foreground">{angka(m.qty5 / 2)}</span>
+              <span>10KG</span>
             </span>
           )}
         </div>
-        <span className="min-w-0 truncate text-xs tabular-nums text-foreground/75">
+        <span className="ml-auto shrink-0 text-xs whitespace-nowrap tabular-nums text-foreground/75">
           <span className="text-sm font-semibold text-foreground">{angka(terisi)}</span>
           {ada ? ` / ${angka(kapasitas)}` : " · tanpa batas"} kantong
         </span>
@@ -411,19 +419,13 @@ function IsiKartu({
               Cadangan
             </span>
           )}
-          {input10 ? (
-            <InputQty
-              key={`10:${k.qtyJual10}`}
-              label="10KG"
-              nilai={k.qtyJual10 as number}
-              disabled={sibuk}
-              terkunci={k.barisJual10 > 1 ? PESAN_QTY_BARIS_JAMAK : null}
-              bonus={k.bonus10}
-              onSimpan={(qty) => onUbahQty(k, "10kg", qty)}
-            />
-          ) : (
-            k.qty10 > 0 && <ChipQty label="10KG" utama={k.utama10} bonus={k.bonus10} />
+          {belum && k.jamDiminta && (
+            <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] tabular-nums text-foreground/75" title="Jam kirim yang diminta">
+              minta {formatTime(k.jamDiminta)}
+            </span>
           )}
+          {/* Kolom qty tetap: 5 KG di kiri, slot 10 KG selalu paling kanan (lebar
+              minimum tetap, kosong bila tidak ada 10 KG) — chip 5 KG antarbaris sejajar. */}
           {input5 ? (
             <InputQty
               key={`5:${k.qtyJual5}`}
@@ -438,9 +440,21 @@ function IsiKartu({
           ) : (
             k.qty5 > 0 && <ChipQty label="5KG" utama={k.utama5} bonus={k.bonus5} petunjuk={setara5(k.qty5)} />
           )}
-          {belum && k.jamDiminta && (
-            <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] tabular-nums text-foreground/75" title="Jam kirim yang diminta">
-              minta {formatTime(k.jamDiminta)}
+          {(input10 || input5 || k.qty10 > 0 || k.qty5 > 0) && (
+            <span className={cn("inline-flex justify-end", bisaEdit ? "min-w-[5.5rem]" : "min-w-[3.75rem]")}>
+              {input10 ? (
+                <InputQty
+                  key={`10:${k.qtyJual10}`}
+                  label="10KG"
+                  nilai={k.qtyJual10 as number}
+                  disabled={sibuk}
+                  terkunci={k.barisJual10 > 1 ? PESAN_QTY_BARIS_JAMAK : null}
+                  bonus={k.bonus10}
+                  onSimpan={(qty) => onUbahQty(k, "10kg", qty)}
+                />
+              ) : (
+                k.qty10 > 0 && <ChipQty label="10KG" utama={k.utama10} bonus={k.bonus10} />
+              )}
             </span>
           )}
         </div>
