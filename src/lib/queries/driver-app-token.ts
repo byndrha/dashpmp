@@ -3,7 +3,8 @@ import { getPgPool } from "@/lib/pg";
 // Token perangkat DrivePMP (tabel driver_app_token, lihat
 // scripts/create-driver-app-token-table.ts). Satu driver satu HP: token baru
 // mencabut token aktif lain milik akun yang sama. Berlaku 30 hari, bergeser
-// setiap kali dipakai.
+// setiap kali dipakai. Token gugur bila akun dinonaktifkan, peran driver-nya
+// dicabut, atau tautan ke data Driver dilepas.
 const MASA_BERLAKU = "30 days";
 
 export interface TokenDriver {
@@ -47,8 +48,9 @@ export async function cariTokenAktif(tokenHash: string): Promise<TokenDriver | n
      LEFT JOIN perusahaan p ON p.id = a.perusahaan_id
      LEFT JOIN holding ha ON ha.id = a.holding_id
      LEFT JOIN holding hp ON hp.id = p.holding_id
+     LEFT JOIN peran r ON r.id = a.peran_id
      WHERE t.token_hash = $1 AND t.dicabut_pada IS NULL AND t.kedaluwarsa > now()
-       AND a.is_active AND a.salesman_id IS NOT NULL`,
+       AND a.is_active AND a.salesman_id IS NOT NULL AND COALESCE(r.is_driver, false)`,
     [tokenHash]
   );
   const row = result.rows[0];

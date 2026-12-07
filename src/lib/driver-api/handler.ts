@@ -3,6 +3,7 @@ import { AppError } from "@/lib/action-result";
 import { cariTokenAktif, perpanjangToken, type TokenDriver } from "@/lib/queries/driver-app-token";
 import { hashToken } from "@/lib/driver-api/token";
 import { jalankanSebagaiDriver } from "@/lib/driver-api/konteks";
+import { allowedHoldingKodes } from "@/lib/tenant";
 
 // Pembungkus rute /api/driver/v1/** yang butuh login: token Bearer DrivePMP
 // (bukan sesi NextAuth; middleware.ts membiarkan /api lewat). Galat selalu
@@ -32,12 +33,19 @@ export async function tanganiGalat(fn: () => Promise<Response>): Promise<Respons
   }
 }
 
+// Batas tenant sisi token, sama dengan cek JWT di auth.ts: tabel token ada di
+// Postgres direktori yang dipakai bersama semua deployment, jadi token yang
+// terbit di deployment demo harus ditolak di deployment PMP (dan sebaliknya).
+export function tokenBerlakuDiSini(d: TokenDriver, holdingDiizinkan: string[]): boolean {
+  return holdingDiizinkan.includes(d.holdingKode);
+}
+
 export async function denganDriver(req: Request, fn: (d: TokenDriver) => Promise<Response>): Promise<Response> {
   return tanganiGalat(async () => {
     const token = ambilBearer(req.headers.get("authorization"));
     if (!token) return tidakSah();
     const driver = await cariTokenAktif(hashToken(token));
-    if (!driver) return tidakSah();
+    if (!driver || !tokenBerlakuDiSini(driver, allowedHoldingKodes())) return tidakSah();
     await perpanjangToken(driver.tokenId);
     return jalankanSebagaiDriver(driver.accountScope, () => fn(driver));
   });
