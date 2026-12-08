@@ -13,11 +13,10 @@ export type MapStyle = "light" | "dark" | "satellite";
 // World Dark Gray Canvas — server yang sama dengan Satelit, tanpa kunci —
 // dengan label nama tempat sebagai lapisan terpisah (labelUrl). Tile Esri
 // Canvas hanya tersedia sampai zoom 16 (maxNativeZoom), di atasnya diperbesar.
-// Peta dasar vektor (MapLibre GL, lihat lapisan-vektor.tsx).
+// Peta dasar vektor (MapLibre GL, lihat lapisan-vektor.tsx). Sumber
+// VectorTileServer di dalam gaya otomatis diganti pola tile + maxLOD-nya.
 export interface VektorTile {
   styleUrl: string; // gaya Mapbox/MapLibre (JSON)
-  tileServer: string; // VectorTileServer Esri — sumber gaya diganti pola tile-nya
-  maxzoom: number; // zoom tile asli tertinggi; di atasnya diperbesar
 }
 
 export interface TileSource {
@@ -33,10 +32,18 @@ export interface TileSource {
 }
 
 export const TILE_SOURCES: Record<MapStyle, TileSource> = {
+  // Sebelumnya CyclOSM (server sukarelawan openstreetmap.fr) — 1–6 detik per
+  // tile, jadi peta sering tampil abu-abu kosong (2026-12-08). Diganti
+  // Esri "Open Basemap Topographic" vektor: jalan + bangunan + hillshade
+  // (bayangan relief) + garis kontur ketinggian, tanpa kunci (diuji
+  // 2026-12-08). Cadangan raster tanpa WebGL: Esri World Topo Map, yang
+  // juga sudah memuat relief.
   light: {
-    url: "https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
-    attribution:
-      '<a href="https://github.com/cyclosm/cyclosm-cartocss-style/releases" title="CyclOSM - Open Bicycle render">CyclOSM</a> | Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+    attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, &copy; OpenStreetMap contributors",
+    vektor: {
+      styleUrl: "https://www.arcgis.com/sharing/rest/content/items/7b283adf12624cada6838e4880219105/resources/styles/root.json",
+    },
   },
   dark: {
     url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
@@ -48,8 +55,6 @@ export const TILE_SOURCES: Record<MapStyle, TileSource> = {
     // proyeksinya EPSG:4326, sedangkan Leaflet di sini Web Mercator.
     vektor: {
       styleUrl: "https://www.arcgis.com/sharing/rest/content/items/cfd9ac2b1621469b9df9173de53c1601/resources/styles/root.json",
-      tileServer: "https://basemaps.arcgis.com/arcgis/rest/services/OpenStreetMap_v2/VectorTileServer",
-      maxzoom: 15,
     },
   },
   satellite: {
