@@ -21,7 +21,21 @@ setWorkerUrl(`/vendor/maplibre-gl-worker-${getVersion()}.mjs`);
 const cacheGaya = new Map<string, Promise<StyleSpecification>>();
 
 // Gaya Esri menunjuk sumbernya ke metadata VectorTileServer (bukan TileJSON
-// yang dikenali MapLibre) — diganti pola URL tile langsung.
+// yang dikenali MapLibre) — tiap sumber diganti pola URL tile langsung +
+// zoom tile asli tertingginya (maxLOD), dibaca dari metadata server itu
+// sendiri. Gaya Topografi (mode terang) punya 4 sumber sekaligus: jalan,
+// basemap dunia, kontur, dan hillshade — masing-masing maxLOD-nya beda.
+async function sumberTile(url: string): Promise<{ tiles: string[]; maxzoom: number }> {
+  try {
+    const r = await fetch(`${url}?f=json`);
+    const meta = (await r.json()) as { tiles?: string[]; maxLOD?: number };
+    const tiles = meta.tiles?.length ? meta.tiles : ["tile/{z}/{y}/{x}.pbf"];
+    return { tiles: tiles.map((t) => `${url}/${t}`), maxzoom: meta.maxLOD ?? 15 };
+  } catch {
+    return { tiles: [`${url}/tile/{z}/{y}/{x}.pbf`], maxzoom: 15 };
+  }
+}
+
 function muatGaya(v: VektorTile): Promise<StyleSpecification> {
   let p = cacheGaya.get(v.styleUrl);
   if (!p) {
@@ -30,13 +44,15 @@ function muatGaya(v: VektorTile): Promise<StyleSpecification> {
         if (!r.ok) throw new Error(`Gaya peta gagal dimuat (${r.status})`);
         return r.json() as Promise<StyleSpecification>;
       })
-      .then((gaya) => {
+      .then(async (gaya) => {
         const sources = { ...gaya.sources };
-        for (const [kunci, sumber] of Object.entries(sources)) {
-          if (sumber.type === "vector" && "url" in sumber && sumber.url?.startsWith(v.tileServer)) {
-            sources[kunci] = { type: "vector", tiles: [`${v.tileServer}/tile/{z}/{y}/{x}.pbf`], maxzoom: v.maxzoom };
-          }
-        }
+        await Promise.all(
+          Object.entries(sources).map(async ([kunci, sumber]) => {
+            if (sumber.type === "vector" && "url" in sumber && sumber.url?.includes("/VectorTileServer")) {
+              sources[kunci] = { type: "vector", ...(await sumberTile(sumber.url)) };
+            }
+          })
+        );
         return { ...gaya, sources };
       });
     p.catch(() => cacheGaya.delete(v.styleUrl));
