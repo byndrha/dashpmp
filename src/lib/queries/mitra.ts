@@ -192,30 +192,38 @@ export interface PriceLevelOption {
   Price: number;
 }
 
-// BusinessPartner.PriceLevel (1-8) selects which Item.UnitPriceN column
-// applies to that mitra. There's no dedicated price-level lookup table, so
-// this reads the nominal off a specific product Item — "Es Tube Jual" by
-// default, but callers creating a 5KG-variant order (Pemesanan module) pass
+// BusinessPartner.PriceLevel selects which Item.UnitPriceN column applies to
+// that mitra. There's no dedicated price-level lookup table, so this reads
+// the nominal off a specific product Item — "Es Tube Jual" by default, but
+// callers creating a 5KG-variant order (Pemesanan module) pass
 // "Es Tube Jual 5 KG" instead, since that's a wholly separate Item row with
 // its own UnitPriceN values.
+//
+// ERP bawaan hanya punya UnitPrice1-8; UnitPrice9 (Rp 12.000) ditambahkan
+// manual di MKEsindo 2026-12-08 dan TIDAK dibaca ERP desktop. Karena itu
+// kolom dibaca lewat SELECT * + pola nama, bukan daftar tetap, supaya
+// tenant yang belum punya UnitPrice9 tetap jalan dan level tambahan
+// berikutnya cukup ditambah di database.
 export async function getPriceLevelOptions(itemName: string = "Es Tube Jual"): Promise<PriceLevelOption[]> {
   const pool = await getPool();
   const result = await pool
     .request()
     .input("itemName", sql.VarChar(150), itemName).query(`
-      SELECT TOP 1 UnitPrice1, UnitPrice2, UnitPrice3, UnitPrice4, UnitPrice5, UnitPrice6, UnitPrice7, UnitPrice8
+      SELECT TOP 1 *
       FROM Item
       WHERE Name = @itemName AND ISNULL(IsDeleted, 0) = 0
     `);
-  const row = result.recordset[0] as Record<string, number | null> | undefined;
+  const row = result.recordset[0] as Record<string, unknown> | undefined;
   if (!row) return [];
 
   const levels: PriceLevelOption[] = [];
-  for (let level = 1; level <= 8; level++) {
-    const price = row[`UnitPrice${level}`];
-    if (price != null && price > 0) levels.push({ Level: level, Price: price });
+  for (const [kolom, nilai] of Object.entries(row)) {
+    const cocok = /^UnitPrice(\d+)$/.exec(kolom);
+    if (!cocok) continue;
+    const price = nilai == null ? null : Number(nilai);
+    if (price != null && price > 0) levels.push({ Level: Number(cocok[1]), Price: price });
   }
-  return levels;
+  return levels.sort((a, b) => a.Level - b.Level);
 }
 
 export interface MitraInput {
