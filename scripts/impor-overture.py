@@ -97,6 +97,9 @@ def main():
     ).fetchall():
         print(f"  {kat}: {n}")
 
+    if a.tulis and total == 0:
+        sys.exit("hasil kosong, tidak menulis")
+
     if not a.tulis:
         print("(pratinjau; tambahkan --tulis untuk menulis ke Postgres)")
         return
@@ -113,7 +116,11 @@ def main():
         conn += " sslmode=require"
 
     con.execute("INSTALL postgres; LOAD postgres;")
-    con.execute(f"ATTACH '{conn.replace(chr(39), chr(39) * 2)}' AS pg (TYPE postgres)")
+    try:
+        con.execute(f"ATTACH '{conn.replace(chr(39), chr(39) * 2)}' AS pg (TYPE postgres)")
+    except Exception as e:
+        # Jangan cetak pesan asli: bisa memuat string koneksi (termasuk password).
+        sys.exit(f"Gagal terhubung ke Postgres ({type(e).__name__}); periksa DIRECTORY_DB_* di .env")
 
     # DuckDB tidak mendukung ON CONFLICT ke tabel postgres: lewat tabel staging.
     con.execute("CALL postgres_execute('pg', 'DROP TABLE IF EXISTS tempat_overture_stage')")
@@ -126,22 +133,21 @@ def main():
         "(id, nama, kategori, confidence, lat, lng, alamat, rilis) "
         "SELECT id, nama, kategori, confidence, lat, lng, alamat, rilis FROM hasil"
     )
+    # Upsert + hapus rilis lain + hapus staging dalam satu transaksi (atomik; satu blok DO = satu pernyataan, satu transaksi).
+    # Baris di kotak ini yang tak ada di rilis baru (termasuk kategori yang dicabut) ikut terhapus.
     con.execute(
-        "CALL postgres_execute('pg', 'INSERT INTO tempat_overture "
+        "CALL postgres_execute('pg', 'DO $$ BEGIN "
+        "INSERT INTO tempat_overture "
         "(id, nama, kategori, confidence, lat, lng, alamat, rilis) "
         "SELECT id, nama, kategori, confidence, lat, lng, alamat, rilis "
         "FROM tempat_overture_stage "
         "ON CONFLICT (id) DO UPDATE SET nama=EXCLUDED.nama, kategori=EXCLUDED.kategori, "
         "confidence=EXCLUDED.confidence, lat=EXCLUDED.lat, lng=EXCLUDED.lng, "
-        "alamat=EXCLUDED.alamat, rilis=EXCLUDED.rilis, diimpor_pada=now()')"
+        "alamat=EXCLUDED.alamat, rilis=EXCLUDED.rilis, diimpor_pada=now(); "
+        f"DELETE FROM tempat_overture WHERE rilis <> ''{a.rilis}'' "
+        f"AND lng BETWEEN {min_lng} AND {max_lng} AND lat BETWEEN {min_lat} AND {max_lat}; "
+        "DROP TABLE tempat_overture_stage; END $$')"
     )
-    # Hapus baris di kotak ini yang berasal dari rilis lain (termasuk yang sudah tak ada di rilis baru).
-    con.execute(
-        "CALL postgres_execute('pg', "
-        f"'DELETE FROM tempat_overture WHERE rilis <> ''{a.rilis}'' "
-        f"AND lng BETWEEN {min_lng} AND {max_lng} AND lat BETWEEN {min_lat} AND {max_lat}')"
-    )
-    con.execute("CALL postgres_execute('pg', 'DROP TABLE tempat_overture_stage')")
     n = con.execute("SELECT count(*) FROM pg.public.tempat_overture").fetchone()[0]
     print(f"tempat_overture sekarang berisi {n} baris")
 
