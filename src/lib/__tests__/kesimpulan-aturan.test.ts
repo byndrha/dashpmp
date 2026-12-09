@@ -70,10 +70,28 @@ test("tiba_telat 13 mnt baik; tiba null → tanpa temuan dan sementara", () => {
 });
 
 test("health_check: null masalah, ambil alih perhatian, lolos baik", () => {
-  const h = (hc: MasukanKesimpulan["healthCheck"]) => cari(nilaiKendaraan(masukan({ healthCheck: hc }), A), "health_check")!.tingkat;
+  const h = (hc: MasukanKesimpulan["healthCheck"]) =>
+    cari(nilaiKendaraan(masukan({ healthCheck: hc }, { berangkat: jam("05.10") }), A), "health_check")!.tingkat;
   assert.equal(h(null), "masalah");
   assert.equal(h({ lolos: false, ambilAlih: true }), "perhatian");
   assert.equal(h({ lolos: true, ambilAlih: false }), "baik");
+});
+
+test("health_check: gagal dimuat → tidak_dinilai, bukan masalah", () => {
+  const m = masukan({ healthCheck: null, healthCheckGagalDimuat: true }, { berangkat: jam("05.10") });
+  const t = cari(nilaiKendaraan(m, A), "health_check")!;
+  assert.equal(t.tingkat, "tidak_dinilai");
+  assert.equal(t.pihak, "info");
+  assert.match(t.judul, /gagal dimuat/);
+  assert.equal(nilaiKesimpulan(m, A).status, "baik");
+});
+
+test("belum berangkat: status belum_berangkat, D14 tidak dinilai, temuan muat tetap ada", () => {
+  const m = masukan({ healthCheck: null }, { mulaiMuat: jam("03.00"), selesaiMuat: jam("05.19") });
+  const k = nilaiKesimpulan(m, A);
+  assert.equal(k.status, "belum_berangkat");
+  assert.equal(cari(k.temuan, "health_check"), undefined);
+  assert.equal(cari(k.temuan, "lama_muat")!.tingkat, "masalah");
 });
 
 test("tekanan_ban: kekurangan terbesar dari psiAman", () => {

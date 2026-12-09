@@ -86,11 +86,16 @@ export function nilaiWaktu(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] 
 export function nilaiKendaraan(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] {
   const hasil: Temuan[] = [];
 
-  // Health Check
+  // Health Check — baru dinilai setelah berangkat; gagal dimuat = tidak dinilai.
   const hc = m.healthCheck;
-  let hcTingkat: Tingkat;
-  let hcJudul: string;
-  if (hc && hc.lolos) {
+  let hcTingkat: Tingkat | null;
+  let hcJudul = "";
+  if (!m.jadwal.berangkat) {
+    hcTingkat = null;
+  } else if (m.healthCheckGagalDimuat) {
+    hcTingkat = "tidak_dinilai";
+    hcJudul = "Health Check gagal dimuat — tidak dinilai";
+  } else if (hc && hc.lolos) {
     hcTingkat = "baik";
     hcJudul = "Health Check lolos sebelum berangkat";
   } else if (hc && hc.ambilAlih) {
@@ -103,7 +108,12 @@ export function nilaiKendaraan(m: MasukanKesimpulan, a: AmbangKesimpulan): Temua
     hcTingkat = "masalah";
     hcJudul = "Tidak ada Health Check sebelum berangkat";
   }
-  hasil.push({ kode: "health_check", bahasan: "kendaraan", tingkat: hcTingkat, pihak: "driver", judul: hcJudul });
+  if (hcTingkat) {
+    hasil.push({
+      kode: "health_check", bahasan: "kendaraan", tingkat: hcTingkat,
+      pihak: hcTingkat === "tidak_dinilai" ? "info" : "driver", judul: hcJudul,
+    });
+  }
 
   // Tekanan ban: kekurangan terbesar dari psiAman (Cek Berangkat; cadangan Cek Datang).
   const ban = m.cekBerangkat?.tekananBan?.length
@@ -452,5 +462,9 @@ export function nilaiKesimpulan(m: MasukanKesimpulan, a: AmbangKesimpulan): Kesi
     .map((t, i) => ({ t, i }))
     .sort((x, y) => URUTAN_TINGKAT.indexOf(x.t.tingkat) - URUTAN_TINGKAT.indexOf(y.t.tingkat) || x.i - y.i)
     .map((x) => x.t);
-  return { status: statusAkhir(temuan), sementara: m.jadwal.tiba == null, temuan };
+  return {
+    status: m.jadwal.berangkat ? statusAkhir(temuan) : "belum_berangkat",
+    sementara: m.jadwal.tiba == null,
+    temuan,
+  };
 }
