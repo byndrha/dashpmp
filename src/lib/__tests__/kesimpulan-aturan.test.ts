@@ -126,8 +126,8 @@ test("tiba_tanpa_inspeksi: MANUAL perhatian, INSPEKSI tidak ada", () => {
 test("selisih_km: odometer 100 km vs GPS 80 km → 25% perhatian; tanpa jejak tidak ada", () => {
   // 0,72° lintang ≈ 80 km, titik [lat,lng]
   const jejak = {
-    analisis: {} as AnalisisJejak, titik: [[-7.0, 111.0], [-7.72, 111.0]] as [number, number][],
-    waktu: [0, 1], kecepatan: [0, 0], final: true,
+    analisis: analisis(), titik: [[-7.0, 111.0], [-7.72, 111.0]] as [number, number][],
+    waktu: [0, 1], kecepatan: [0, 0], final: true, adaRencana: true,
   };
   const base = { cekBerangkat: cek({ odometerKM: 1000 }), cekDatang: cek({ tipe: "DATANG", odometerKM: 1100 }) };
   const t = cari(nilaiKelengkapan(masukan({ ...base, jejak }), A), "selisih_km")!;
@@ -183,6 +183,7 @@ function jejakDari(
     waktu: kec.map((k) => ms(k.waktu)),
     kecepatan: kec.map((k) => k.kmj),
     final: true,
+    adaRencana: true,
   };
 }
 
@@ -201,22 +202,25 @@ test("jejak null: satu tanpa_jejak tidak_dinilai, tanpa tidak_didatangi", () => 
   assert.equal(cari(nilaiPengiriman(masukan({}, { retur: 0 }), A), "tidak_didatangi"), undefined);
 });
 
-test("ngebut: puncak 85 selama 3 mnt perhatian; puncak 92 masalah; tidak ada baik", () => {
-  const seg = (puncak: number, akhir: string) => [
+test("ngebut: puncak 85 selama 3 mnt perhatian; puncak 92 beruntun masalah; tidak ada baik", () => {
+  const seg = (puncak: number, akhir: string, sesudah = 72) => [
     { waktu: "06.00", kmj: 50 }, { waktu: "06.10", kmj: 75 }, { waktu: "06.11", kmj: puncak },
-    { waktu: akhir, kmj: 72 }, { waktu: "06.20", kmj: 40 },
+    { waktu: akhir, kmj: sesudah }, { waktu: "06.25", kmj: 40 },
   ];
-  const n = (puncak: number, akhir = "06.13") =>
-    cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, seg(puncak, akhir)) }), A), "ngebut")!;
+  const n = (puncak: number, akhir = "06.13", sesudah = 72) =>
+    cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, seg(puncak, akhir, sesudah)) }), A), "ngebut")!;
   const perhatian = n(85);
   assert.equal(perhatian.tingkat, "perhatian");
   assert.equal(perhatian.pihak, "driver");
   assert.match(perhatian.judul, /85/);
   assert.match(perhatian.judul, /3 menit/);
   assert.ok(perhatian.fokus);
-  assert.equal(n(92).tingkat, "masalah");
-  // total >= 70 km/j selama 11 mnt, puncak 80 → masalah
-  const lama = n(80, "06.21");
+  assert.equal(n(92, "06.13", 91).tingkat, "masalah");
+  // total >= 70 km/j selama 11 mnt (sampel rapat), puncak 80 → masalah
+  const rapat = [{ waktu: "06.00", kmj: 50 }];
+  for (let mnt = 10; mnt <= 21; mnt++) rapat.push({ waktu: `06.${mnt}`, kmj: mnt === 15 ? 80 : 75 });
+  rapat.push({ waktu: "06.22", kmj: 40 });
+  const lama = cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, rapat) }), A), "ngebut")!;
   assert.equal(lama.tingkat, "masalah");
   const tenang = cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, [{ waktu: "06.00", kmj: 50 }, { waktu: "06.05", kmj: 60 }]) }), A), "ngebut")!;
   assert.equal(tenang.tingkat, "baik");
@@ -252,9 +256,10 @@ test("berhenti_tanpa_catatan: ambang 15/45, jenis & durasi minimum, istirahat", 
 });
 
 test("keluar_jalur: menujuDrop diabaikan; 3 km/10 mnt perhatian; 6 km masalah", () => {
+  // awal = akhir → garis lurus 0, jarak tambahan = tempuh. Selesai = mulai + menit.
   const kj = (tempuhM: number, menit: number, menujuDrop: { id: number; nama: string; nomor: number; lat: number; lng: number }[] = []): CatatanPerjalanan => ({
-    jenis: "keluar_jalur", mulai: jam("06.00"), selesai: jam("06.10"), menit, tempuhM, maksM: 800,
-    lat: -7.6, lng: 111.6, singgah: [], menujuDrop,
+    jenis: "keluar_jalur", mulai: jam("06.00"), selesai: new Date(ms("06.00") + menit * 60_000).toISOString(), menit, tempuhM, maksM: 800,
+    lat: -7.6, lng: 111.6, awal: { lat: -7.6, lng: 111.6 }, akhir: { lat: -7.6, lng: 111.6 }, singgah: [], menujuDrop,
   });
   const n = (c: CatatanPerjalanan) => nilaiPerilaku(masukan({ jejak: jejakDari({ catatan: [c] }) }), A).filter((x) => x.kode === "keluar_jalur");
   const drop = [{ id: 1, nama: "Toko A", nomor: 1, lat: 0, lng: 0 }];
@@ -276,7 +281,7 @@ test("urutan_beda: info bila urutan aktual berbeda", () => {
 });
 
 test("sinyal_hilang: tidak_dinilai, data tidak lengkap (kelengkapan)", () => {
-  const c: CatatanPerjalanan = { jenis: "sinyal_hilang", mulai: jam("06.00"), selesai: jam("06.20"), menit: 20, lompatM: 4000, lat: -7.5, lng: 111.5 };
+  const c: CatatanPerjalanan = { jenis: "sinyal_hilang", mulai: jam("06.00"), selesai: jam("06.20"), menit: 20, lompatM: 4000, lat: -7.5, lng: 111.5, awal: { lat: -7.46, lng: 111.5 } };
   const t = cari(nilaiPerilaku(masukan({ jejak: jejakDari({ catatan: [c] }) }), A), "sinyal_hilang")!;
   assert.equal(t.tingkat, "tidak_dinilai");
   assert.equal(t.bahasan, "kelengkapan");
@@ -327,4 +332,146 @@ test("retur: 40 dari 359 = 11% perhatian; 20 dari 359 baik; muatan 0 tanpa temua
   assert.equal(r(20, 359)!.tingkat, "baik");
   assert.equal(r(100, 359)!.tingkat, "masalah");
   assert.equal(r(5, 0), undefined);
+});
+
+// ---- Perbaikan review: mencegah penilaian palsu terhadap driver ----
+
+test("C1 berhenti_tanpa_catatan: singgah kandidat drop (pin meleset) tidak dihitung", () => {
+  const b = berhenti("06.00", "06.40");
+  const kandidatDrop = new Map([[b.mulai, { id: 1, nama: "Toko A", nomor: 1, lat: -7.5, lng: 111.5 }]]);
+  const t = cari(nilaiPerilaku(masukan({ jejak: jejakDari({ berhenti: [b], kandidatDrop }) }), A), "berhenti_tanpa_catatan")!;
+  assert.equal(t.tingkat, "baik");
+  const tanpa = cari(nilaiPerilaku(masukan({ jejak: jejakDari({ berhenti: [b] }) }), A), "berhenti_tanpa_catatan")!;
+  assert.equal(tanpa.tingkat, "perhatian");
+});
+
+test("C2 ngebut: jeda sinyal 12 mnt di antara dua titik cepat bukan waktu ngebut", () => {
+  const t = cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, [
+    { waktu: "06.00", kmj: 75 }, { waktu: "06.01", kmj: 76 }, { waktu: "06.13", kmj: 75 }, { waktu: "06.14", kmj: 74 },
+    { waktu: "06.15", kmj: 40 },
+  ]) }), A), "ngebut")!;
+  assert.equal(t.tingkat, "perhatian");
+  assert.match(t.judul, /Ngebut 2x/);
+  assert.match(t.judul, /total 2 menit/);
+});
+
+test("C2 ngebut: jeda sampel di bawah ambang sinyal hilang dibatasi 5 mnt per jeda", () => {
+  const t = cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, [
+    { waktu: "06.00", kmj: 75 }, { waktu: "06.09", kmj: 76 }, { waktu: "06.10", kmj: 40 },
+  ]) }), A), "ngebut")!;
+  assert.equal(t.tingkat, "perhatian");
+  assert.match(t.judul, /total 5 menit/);
+});
+
+test("C2 ngebut: satu sampel di atas ambang masalah tidak cukup untuk masalah", () => {
+  const n = (kec: number[]) =>
+    cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, kec.map((kmj, i) => ({ waktu: `06.0${i}`, kmj }))) }), A), "ngebut")!;
+  assert.equal(n([50, 75, 120, 75, 50]).tingkat, "perhatian");
+  assert.match(n([50, 75, 120, 75, 50]).judul, /puncak 120/);
+  assert.equal(n([50, 95, 92, 75, 50]).tingkat, "masalah");
+});
+
+test("I3 keluar_jalur: menit tertutup Istirahat/BBM tidak dihitung; tertutup penuh = info", () => {
+  const c: CatatanPerjalanan = {
+    jenis: "keluar_jalur", mulai: jam("06.00"), selesai: jam("06.30"), menit: 30, tempuhM: 2000, maksM: 800,
+    lat: -7.6, lng: 111.6, awal: { lat: -7.6, lng: 111.6 }, akhir: { lat: -7.6, lng: 111.6 }, singgah: [], menujuDrop: [],
+  };
+  const kosong = masukan().catatan;
+  const n = (catatan: MasukanKesimpulan["catatan"]) =>
+    cari(nilaiPerilaku(masukan({ jejak: jejakDari({ catatan: [c] }), catatan }), A), "keluar_jalur")!;
+  assert.equal(n(kosong).tingkat, "masalah"); // 30 mnt > 15
+  const bbm = n({ ...kosong, bbm: [{ mulai: jam("06.05"), selesai: jam("06.25") }] });
+  assert.equal(bbm.tingkat, "perhatian"); // sisa 10 mnt
+  assert.match(bbm.judul, /10 menit/);
+  assert.match(bbm.rincian ?? "", /20 menit tertutup/);
+  const penuh = n({ ...kosong, istirahat: [{ mulai: jam("05.55"), selesai: jam("06.35"), keterangan: "makan" }] });
+  assert.equal(penuh.tingkat, "info");
+  assert.equal(penuh.pihak, "info");
+});
+
+test("I4 keluar_jalur: dinilai dari jarak tambahan, bukan total tempuh", () => {
+  // awal→akhir garis lurus ≈ 6,0 km (0,054° lintang); tempuh 7 km → tambahan ≈ 1 km
+  const c: CatatanPerjalanan = {
+    jenis: "keluar_jalur", mulai: jam("06.00"), selesai: jam("06.10"), menit: 10, tempuhM: 7000, maksM: 800,
+    lat: -7.6, lng: 111.6, awal: { lat: -7.6, lng: 111.6 }, akhir: { lat: -7.654, lng: 111.6 }, singgah: [], menujuDrop: [],
+  };
+  const t = cari(nilaiPerilaku(masukan({ jejak: jejakDari({ catatan: [c] }) }), A), "keluar_jalur")!;
+  assert.equal(t.tingkat, "perhatian");
+  assert.match(t.judul, /tambahan 1\.0 km/);
+  // tempuh lebih pendek dari garis lurus (GPS) → tambahan 0, tidak negatif
+  const pendek = cari(nilaiPerilaku(masukan({ jejak: jejakDari({ catatan: [{ ...c, tempuhM: 3000 }] }) }), A), "keluar_jalur")!;
+  assert.match(pendek.judul, /tambahan 0\.0 km/);
+});
+
+test("keluar_jalur: tanpa rute rencana → tidak dinilai, bukan 'Tidak keluar jalur'", () => {
+  const j = { ...jejakDari(), adaRencana: false };
+  const t = cari(nilaiPerilaku(masukan({ jejak: j }), A), "keluar_jalur")!;
+  assert.equal(t.tingkat, "tidak_dinilai");
+  assert.match(t.judul, /tidak dinilai/);
+});
+
+test("I5 tidak_didatangi: sinyal hilang melintas ≤ 1,5 km dari pin → tidak dinilai", () => {
+  const m: MasalahTujuan = { jenis: "tidak_didatangi", jarakM: 5000, waktu: null, lat: -7.4, lng: 111.4 };
+  // Garis jeda sinyal dari (-7.50, 111.50) ke (-7.50, 111.60); pin Toko A
+  // 0,01° (≈1,1 km) di utara garis → tidak dinilai; 0,02° (≈2,2 km) → masalah.
+  const sinyal: CatatanPerjalanan = {
+    jenis: "sinyal_hilang", mulai: jam("06.00"), selesai: jam("06.20"), menit: 20, lompatM: 11000,
+    lat: -7.5, lng: 111.6, awal: { lat: -7.5, lng: 111.5 },
+  };
+  const n = (pinLat: number) =>
+    cari(
+      nilaiPengiriman(
+        masukan({
+          jejak: jejakDari({ masalahPerTujuan: new Map([[1, [m]]]), catatan: [sinyal] }),
+          tujuan: [{ id: 1, nomor: 1, nama: "Toko A", lat: pinLat, lng: 111.55 }],
+        }),
+        A
+      ),
+      "tidak_didatangi"
+    )!;
+  const dekat = n(-7.49);
+  assert.equal(dekat.tingkat, "tidak_dinilai");
+  assert.equal(dekat.pihak, "info");
+  assert.match(dekat.judul, /tidak dinilai — sinyal GPS hilang di sekitar tujuan/);
+  assert.equal(n(-7.48).tingkat, "masalah");
+});
+
+test("I6 health_check: jadwal sebelum 26 Nov 2026 WIB atau tanpa driver → tidak dinilai", () => {
+  const h = (ubah: Partial<MasukanKesimpulan>, jamJadwal = jam("05.00")) =>
+    cari(nilaiKendaraan(masukan({ healthCheck: null, ...ubah }, { berangkat: jam("05.10"), jamJadwal }), A), "health_check")!;
+  assert.equal(h({}, "2026-11-25T16:59:00.000Z").tingkat, "tidak_dinilai"); // 25 Nov 23.59 WIB
+  assert.equal(h({}, "2026-11-25T17:00:00.000Z").tingkat, "masalah"); // 26 Nov 00.00 WIB
+  const tanpaDriver = h({ adaDriver: false });
+  assert.equal(tanpaDriver.tingkat, "tidak_dinilai");
+  assert.equal(tanpaDriver.pihak, "info");
+  assert.equal(h({ adaDriver: true }).tingkat, "masalah");
+});
+
+test("I7 tiba_telat: tiba OTOMATIS tidak dinilai; MANUAL tetap dinilai", () => {
+  const t = (sumber: "INSPEKSI" | "MANUAL" | "OTOMATIS") =>
+    cari(nilaiWaktu(masukan({}, { estimasiKembali: jam("09.00"), tiba: { jam: jam("11.00"), sumber } }), A), "tiba_telat")!;
+  assert.equal(t("OTOMATIS").tingkat, "tidak_dinilai");
+  assert.match(t("OTOMATIS").judul, /otomatis, tidak dinilai/);
+  assert.equal(t("MANUAL").tingkat, "masalah");
+  assert.equal(t("INSPEKSI").tingkat, "masalah");
+});
+
+test("I8 selisih_km: ada sinyal hilang → tidak dinilai", () => {
+  const sinyal: CatatanPerjalanan = {
+    jenis: "sinyal_hilang", mulai: jam("06.00"), selesai: jam("06.20"), menit: 20, lompatM: 4000,
+    lat: -7.5, lng: 111.5, awal: { lat: -7.46, lng: 111.5 },
+  };
+  const jejak = {
+    analisis: analisis({ catatan: [sinyal] }), titik: [[-7.0, 111.0], [-7.72, 111.0]] as [number, number][],
+    waktu: [0, 1], kecepatan: [0, 0], final: true, adaRencana: true,
+  };
+  const t = cari(nilaiKelengkapan(masukan({ cekBerangkat: cek({ odometerKM: 1000 }), cekDatang: cek({ tipe: "DATANG", odometerKM: 1100 }), jejak }), A), "selisih_km")!;
+  assert.equal(t.tingkat, "tidak_dinilai");
+  assert.equal(t.pihak, "info");
+});
+
+test("durasi tunggu/muat negatif → tidak dinilai", () => {
+  const w = nilaiWaktu(masukan({}, { mulaiMuat: jam("05.30"), selesaiMuat: jam("05.20"), berangkat: jam("05.10") }), A);
+  assert.equal(cari(w, "tunggu_berangkat")!.tingkat, "tidak_dinilai");
+  assert.equal(cari(w, "lama_muat")!.tingkat, "tidak_dinilai");
 });

@@ -1507,6 +1507,18 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // termuat (+ jeda transisi pudar 200 ms-nya) dan lapisan vektor MapLibre
   // (penanda data-peta-vektor dari LapisanVektor) sudah "idle". Batas 8 dtk
   // supaya tile yang gagal tidak menggantung Bagikan selamanya.
+  // Panel Kesimpulan Pengiriman memuat datanya sendiri; tangkapan menunggu
+  // panel menandai dirinya siap (data + penilaian, atau galat) lewat atribut
+  // data-kesimpulan-siap. Lewat batas waktu tetap ditangkap apa adanya.
+  async function tungguKesimpulanSiap(akar: HTMLElement, batasMs = 15000) {
+    const mulai = Date.now();
+    while (Date.now() - mulai < batasMs) {
+      const panel = akar.querySelector("[data-kesimpulan]");
+      if (!panel || panel.getAttribute("data-kesimpulan-siap") === "true") return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
   async function tungguPetaSiap(akar: HTMLElement, batasMs = 8000) {
     const mulai = Date.now();
     const jeda = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -1540,6 +1552,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
     // max-height removed) to reflow, one more for RouteMap's un-animated
     // fitBounds to finish repainting tiles at the new view.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (captureRef.current) await tungguKesimpulanSiap(captureRef.current);
     // Tangkapan memakai tata letak bertumpuk, jadi peta dipasang ULANG dari
     // nol (bukan peta mode melayang yang sudah termuat) — tunggu tile dasar
     // (raster & vektor) selesai, kalau tidak gambar berisi peta kosong.
@@ -1721,14 +1734,22 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
       cekDatang: cekDatang ?? null,
       healthCheck: healthCheck ? { lolos: healthCheck.Lolos, ambilAlih: healthCheck.AmbilAlih } : null,
       healthCheckGagalDimuat: healthCheckGalat != null,
+      adaDriver: kunciHealthCheck != null,
       jumlahBan,
       jejak:
         jejakData && analisis
-          ? { analisis, titik: jejakData.titik, waktu: jejakData.waktu ?? [], kecepatan: jejakData.kecepatan ?? [], final: jejakData.final }
+          ? {
+              analisis,
+              titik: jejakData.titik,
+              waktu: jejakData.waktu ?? [],
+              kecepatan: jejakData.kecepatan ?? [],
+              final: jejakData.final,
+              adaRencana: (route?.geometry?.length ?? 0) >= 2,
+            }
           : null,
-      tujuan: tujuan.map((o, i) => ({ id: o.JadwalDetailID, nomor: i + 1, nama: o.CustomerName })),
+      tujuan: tujuan.map((o, i) => ({ id: o.JadwalDetailID, nomor: i + 1, nama: o.CustomerName, lat: o.Latitude, lng: o.Longitude })),
     };
-  }, [masukanSiap, jadwal, totalDurasiMenit, cekDatang, tibaTanpaCek, totalQty, kapasitasMaks, totalRetur, vehicleChecks, healthCheck, healthCheckGalat, jumlahBan, jejakData, analisis, tujuan]);
+  }, [masukanSiap, jadwal, totalDurasiMenit, cekDatang, tibaTanpaCek, totalQty, kapasitasMaks, totalRetur, vehicleChecks, healthCheck, healthCheckGalat, kunciHealthCheck, jumlahBan, jejakData, analisis, route?.geometry, tujuan]);
   // Jalur penjualan: jejak GPS aktual bila ada, selain itu rute rencana.
   const jalurKesimpulan = useMemo(
     () =>

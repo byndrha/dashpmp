@@ -67,12 +67,24 @@ export type CatatanPerjalanan =
       maksM: number;
       lat: number; // titik terjauh dari rute
       lng: number;
+      // Titik pertama & terakhir di luar jalur (untuk jarak tambahan).
+      awal: TitikLatLng;
+      akhir: TitikLatLng;
       singgah: BerhentiTerklasifikasi[];
       // Segmen ini memuat singgah kandidat drop mitra (#nomor) — wajar,
       // armada menuju lokasi drop sebenarnya.
       menujuDrop: TujuanRute[];
     }
-  | { jenis: "sinyal_hilang"; mulai: string; selesai: string; menit: number; lompatM: number; lat: number; lng: number }
+  | {
+      jenis: "sinyal_hilang";
+      mulai: string;
+      selesai: string;
+      menit: number;
+      lompatM: number;
+      lat: number; // titik sesudah jeda
+      lng: number;
+      awal: TitikLatLng; // titik sebelum jeda
+    }
   | { jenis: "ngebut"; mulai: string; selesai: string; maksKmj: number; lat: number; lng: number };
 
 export interface MasukanAnalisis {
@@ -238,6 +250,8 @@ export function analisisJejak(m: MasukanAnalisis): AnalisisJejak {
         maksM: maks,
         lat: pts[kMaks].lat,
         lng: pts[kMaks].lng,
+        awal: pts[i],
+        akhir: pts[j],
         singgah: singgah.filter((b) => !kandidatDrop.has(b.mulai)),
         menujuDrop,
       });
@@ -262,7 +276,7 @@ export function analisisJejak(m: MasukanAnalisis): AnalisisJejak {
     if (a == null || b == null) continue;
     const lompat = jarakM(pts[i - 1], pts[i]);
     if (b - a >= SINYAL_HILANG_MS && lompat >= SINYAL_HILANG_LOMPAT_M) {
-      catatan.push({ jenis: "sinyal_hilang", mulai: iso(a), selesai: iso(b), menit: Math.round((b - a) / 60_000), lompatM: lompat, lat: pts[i].lat, lng: pts[i].lng });
+      catatan.push({ jenis: "sinyal_hilang", mulai: iso(a), selesai: iso(b), menit: Math.round((b - a) / 60_000), lompatM: lompat, lat: pts[i].lat, lng: pts[i].lng, awal: pts[i - 1] });
     }
   }
   for (let i = 0; i < pts.length; i++) {

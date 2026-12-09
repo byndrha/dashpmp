@@ -236,9 +236,13 @@ export function KesimpulanPengiriman({
     </span>
   );
 
+  // Penanda siap untuk tangkapan Bagikan (lihat tungguKesimpulanSiap di
+  // route-validation-dialog): data + penilaian selesai, atau galat.
+  const tandaSiap = { "data-kesimpulan": jadwalId, "data-kesimpulan-siap": String(!!siap && (!!siap.galat || !!kesimpulan)) };
+
   if (!siap || (!data && !siap.galat)) {
     return (
-      <div className={kotak}>
+      <div className={kotak} {...tandaSiap}>
         <div className="flex items-center justify-between gap-2">
           {judul}
           <span className="text-muted-foreground">Memuat kesimpulan…</span>
@@ -248,7 +252,7 @@ export function KesimpulanPengiriman({
   }
   if (!data) {
     return (
-      <div className={kotak}>
+      <div className={kotak} {...tandaSiap}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {judul}
           <span className="flex items-center gap-2 text-destructive">
@@ -275,7 +279,7 @@ export function KesimpulanPengiriman({
   const sisaKapasitas = kapasitas != null ? kapasitas - muatan : 0;
 
   return (
-    <div className={kotak}>
+    <div className={kotak} {...tandaSiap}>
       <div className="flex flex-wrap items-center gap-2">
         {judul}
         {kesimpulan && (
