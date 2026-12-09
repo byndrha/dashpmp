@@ -26,6 +26,49 @@ const CADANGAN_JALUR_M = 2000;
 const M_PER_DERAJAT_LAT = 111_320;
 const HARI_RIWAYAT = 180;
 
+// Himpunan ID yang dikecualikan, digerakkan tanggal (bukan per mitra):
+// Cadangan; SO pada tanggal (TransDate naif-WIB); DO pada tanggal
+// (Takeaway / DO ERP tanpa Jadwal); Jadwal ini; Jadwal lain pada hari
+// papan yang sama (JamJadwal 14:00 WIB kemarin s.d. 14:00 WIB tanggal itu).
+// Parameter: @tgl (DATE), @jid (INT).
+const SQL_DIKECUALIKAN = `
+  SELECT BusinessPartnerID FROM DashboardMitraCadangan
+  UNION
+  SELECT BusinessPartnerID FROM SalesOrder
+    WHERE IsDeleted = 0 AND TransDate >= @tgl AND TransDate < DATEADD(DAY, 1, @tgl)
+  UNION
+  SELECT BusinessPartnerID FROM DeliveryOrder
+    WHERE IsDeleted = 0 AND TransDate >= @tgl AND TransDate < DATEADD(DAY, 1, @tgl)
+  UNION
+  SELECT s2.BusinessPartnerID
+    FROM DashboardPengirimanJadwal j
+    JOIN DashboardPengirimanJadwalDetail jd ON jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
+    JOIN SalesOrder s2 ON s2.SalesOrderID = jd.SalesOrderID
+    WHERE j.IsDeleted = 0
+      AND (j.JadwalID = @jid
+           OR (j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@tgl AS DATETIME)))
+               AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@tgl AS DATETIME))))
+`;
+
+// CTE "m": mitra berpin di dalam kotak + tanda Lolos (tidak dikecualikan).
+// Ditulis ulang di tiap pernyataan karena cakupan CTE hanya satu pernyataan.
+// LEFT HASH JOIN disengaja: tanpa petunjuk ini optimizer memakai nested loop
+// yang menghitung ulang himpunan pengecualian per mitra (±9 dtk vs ±0,5 dtk).
+// Parameter: @latMin, @latMax, @lngMin, @lngMax, @tgl, @jid.
+const CTE_MITRA_KOTAK = `
+  ;WITH m AS (
+    SELECT ml.BusinessPartnerID, bp.Name, sm.Name AS Marketing, ml.Latitude, ml.Longitude,
+           CASE WHEN ex.BusinessPartnerID IS NULL THEN 1 ELSE 0 END AS Lolos
+    FROM DashboardMitraLocation ml
+    JOIN BusinessPartner bp ON bp.BusinessPartnerID = ml.BusinessPartnerID
+    LEFT JOIN Salesman sm ON sm.SalesmanID = bp.SalesmanID
+    LEFT HASH JOIN (${SQL_DIKECUALIKAN}) ex ON ex.BusinessPartnerID = ml.BusinessPartnerID
+    WHERE ISNULL(bp.IsDeleted, 0) = 0
+      AND ml.Latitude BETWEEN @latMin AND @latMax
+      AND ml.Longitude BETWEEN @lngMin AND @lngMax
+  )
+`;
+
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 export async function getDataKesimpulan(
@@ -37,7 +80,7 @@ export async function getDataKesimpulan(
   const tgl = new Date(`${tanggal}T00:00:00Z`);
 
   // Tahap 1 — jadwal (ada/tidak), pin tujuan, catatan driver, pabrik, ambang.
-  const [jadwalRes, pinRes, catatanRes, pabrik, ambang, dikecualikanRes] = await Promise.all([
+  const [jadwalRes, pinRes, catatanRes, pabrik, ambang] = await Promise.all([
     pool.request().input("jid", sql.Int, jadwalId).query(
       `SELECT JadwalID FROM DashboardPengirimanJadwal WHERE JadwalID = @jid AND IsDeleted = 0`,
     ),
@@ -69,33 +112,8 @@ export async function getDataKesimpulan(
     `),
     getPabrikLocation(),
     getAmbangKesimpulan(kode),
-    // Himpunan ID yang dikecualikan, digerakkan tanggal (bukan per mitra):
-    // Cadangan; SO pada tanggal (TransDate naif-WIB); DO pada tanggal
-    // (Takeaway / DO ERP tanpa Jadwal); Jadwal ini; Jadwal lain pada hari
-    // papan yang sama (JamJadwal 14:00 WIB kemarin s.d. 14:00 WIB tanggal itu).
-    pool.request().input("tgl", sql.Date, tgl).input("jid", sql.Int, jadwalId).query(`
-      SELECT BusinessPartnerID FROM DashboardMitraCadangan
-      UNION
-      SELECT BusinessPartnerID FROM SalesOrder
-        WHERE IsDeleted = 0 AND TransDate >= @tgl AND TransDate < DATEADD(DAY, 1, @tgl)
-      UNION
-      SELECT BusinessPartnerID FROM DeliveryOrder
-        WHERE IsDeleted = 0 AND TransDate >= @tgl AND TransDate < DATEADD(DAY, 1, @tgl)
-      UNION
-      SELECT s2.BusinessPartnerID
-        FROM DashboardPengirimanJadwal j
-        JOIN DashboardPengirimanJadwalDetail jd ON jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
-        JOIN SalesOrder s2 ON s2.SalesOrderID = jd.SalesOrderID
-        WHERE j.IsDeleted = 0
-          AND (j.JadwalID = @jid
-               OR (j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@tgl AS DATETIME)))
-                   AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@tgl AS DATETIME))))
-    `),
   ]);
 
-  const dikecualikan = new Set(
-    (dikecualikanRes.recordset as { BusinessPartnerID: string }[]).map((r) => r.BusinessPartnerID),
-  );
   if (jadwalRes.recordset.length === 0) return null;
 
   const catatan: CatatanDriver = { istirahat: [], bbm: [], sos: [], terkendala: [] };
@@ -124,6 +142,9 @@ export async function getDataKesimpulan(
 
   // Tahap 2 — satu batch MSSQL (pin semua mitra di kotak + riwayat SO 180 hari
   // hanya untuk mitra yang lolos pengecualian) paralel dengan Overture.
+  // Himpunan pengecualian disisipkan sebagai subkueri (tanpa parameter JSON /
+  // OPENJSON / STRING_AGG — aman di compat level lama, tanpa batas panjang);
+  // riwayat dikembalikan per SO lalu diagregasi di JS.
   const [mitraRes, overtureRes] = await Promise.all([
     pool
       .request()
@@ -132,36 +153,22 @@ export async function getDataKesimpulan(
       .input("lngMin", sql.Float, lngMin)
       .input("lngMax", sql.Float, lngMax)
       .input("tgl", sql.Date, tgl)
-      .input("excl", sql.NVarChar(sql.MAX), JSON.stringify([...dikecualikan]))
+      .input("jid", sql.Int, jadwalId)
       .query(`
-        DECLARE @m TABLE (BusinessPartnerID VARCHAR(16) PRIMARY KEY, Name NVARCHAR(200), Marketing NVARCHAR(200), Latitude FLOAT, Longitude FLOAT, Lolos BIT);
-        INSERT INTO @m
-        SELECT ml.BusinessPartnerID, bp.Name, sm.Name, ml.Latitude, ml.Longitude,
-               CASE WHEN ml.BusinessPartnerID IN (SELECT [value] FROM OPENJSON(@excl)) THEN 0 ELSE 1 END
-        FROM DashboardMitraLocation ml
-        JOIN BusinessPartner bp ON bp.BusinessPartnerID = ml.BusinessPartnerID
-        LEFT JOIN Salesman sm ON sm.SalesmanID = bp.SalesmanID
-        WHERE ISNULL(bp.IsDeleted, 0) = 0
-          AND ml.Latitude BETWEEN @latMin AND @latMax
-          AND ml.Longitude BETWEEN @lngMin AND @lngMax;
-        SELECT BusinessPartnerID, Name, Marketing, Latitude, Longitude, Lolos FROM @m;
-        -- Riwayat per mitra lolos: tanggal SO (dipisah koma) dan rata-rata kantong per SO.
-        SELECT x.BusinessPartnerID,
-               STRING_AGG(x.Tgl, ',') AS Tanggal,
-               AVG(x.Kantong) AS RataKantong
-        FROM (
-          SELECT so.BusinessPartnerID, so.SalesOrderID,
-                 CONVERT(VARCHAR(10), CAST(so.TransDate AS DATE), 23) AS Tgl,
-                 ${JADWAL_KANTONG_EXPR} AS Kantong
-          FROM SalesOrder so
-          LEFT JOIN SalesOrderDetail sod ON sod.SalesOrderID = so.SalesOrderID
-          WHERE so.IsDeleted = 0
-            AND so.BusinessPartnerID IN (SELECT BusinessPartnerID FROM @m WHERE Lolos = 1)
-            AND so.TransDate >= DATEADD(DAY, -${HARI_RIWAYAT}, CAST(@tgl AS DATETIME))
-            AND so.TransDate < DATEADD(DAY, 1, CAST(@tgl AS DATETIME))
-          GROUP BY so.BusinessPartnerID, so.SalesOrderID, CAST(so.TransDate AS DATE)
-        ) x
-        GROUP BY x.BusinessPartnerID;
+        ${CTE_MITRA_KOTAK}
+        SELECT BusinessPartnerID, Name, Marketing, Latitude, Longitude, Lolos FROM m;
+        -- Riwayat per SO untuk mitra lolos: tanggal SO dan kantong SO itu.
+        ${CTE_MITRA_KOTAK}
+        SELECT so.BusinessPartnerID,
+               CONVERT(VARCHAR(10), CAST(so.TransDate AS DATE), 23) AS Tgl,
+               ${JADWAL_KANTONG_EXPR} AS Kantong
+        FROM SalesOrder so
+        LEFT JOIN SalesOrderDetail sod ON sod.SalesOrderID = so.SalesOrderID
+        WHERE so.IsDeleted = 0
+          AND so.BusinessPartnerID IN (SELECT BusinessPartnerID FROM m WHERE Lolos = 1)
+          AND so.TransDate >= DATEADD(DAY, -${HARI_RIWAYAT}, CAST(@tgl AS DATETIME))
+          AND so.TransDate < DATEADD(DAY, 1, CAST(@tgl AS DATETIME))
+        GROUP BY so.BusinessPartnerID, so.SalesOrderID, CAST(so.TransDate AS DATE);
       `),
     getPgPool().query<TempatOverture>(
       `SELECT id, nama, kategori, confidence, lat, lng, alamat
@@ -177,16 +184,25 @@ export async function getDataKesimpulan(
     Marketing: string | null;
     Latitude: number;
     Longitude: number;
-    Lolos: boolean;
+    Lolos: boolean | number;
   }[];
-  const riwayat = new Map<string, { tgl: string[]; rata: number | null }>();
-  for (const r of (mitraRes.recordsets as unknown as unknown[][])[1] as { BusinessPartnerID: string; Tanggal: string; RataKantong: number | null }[]) {
-    riwayat.set(r.BusinessPartnerID, {
-      tgl: r.Tanggal.split(",").sort().reverse(),
-      rata: r.RataKantong == null ? null : Number(r.RataKantong),
-    });
+  // Agregasi riwayat: satu tanggal per SO (urut terbaru dulu) dan rata-rata
+  // kantong per SO (SO tanpa detail = NULL, tidak ikut dirata-rata seperti AVG).
+  const kumpul = new Map<string, { tgl: string[]; jumlah: number; n: number }>();
+  for (const r of (mitraRes.recordsets as unknown as unknown[][])[1] as { BusinessPartnerID: string; Tgl: string; Kantong: number | null }[]) {
+    let k = kumpul.get(r.BusinessPartnerID);
+    if (!k) kumpul.set(r.BusinessPartnerID, (k = { tgl: [], jumlah: 0, n: 0 }));
+    k.tgl.push(r.Tgl);
+    if (r.Kantong != null) {
+      k.jumlah += Number(r.Kantong);
+      k.n++;
+    }
   }
-  const rows = semuaMitra.filter((r) => r.Lolos);
+  const riwayat = new Map<string, { tgl: string[]; rata: number | null }>();
+  for (const [id, k] of kumpul) {
+    riwayat.set(id, { tgl: k.tgl.sort().reverse(), rata: k.n > 0 ? k.jumlah / k.n : null });
+  }
+  const rows = semuaMitra.filter((r) => Number(r.Lolos) === 1);
   const pinMitra = semuaMitra.map((r) => ({ lat: Number(r.Latitude), lng: Number(r.Longitude) }));
   const mitra: MitraKandidat[] = rows.map((r) => {
     const h = riwayat.get(r.BusinessPartnerID);
