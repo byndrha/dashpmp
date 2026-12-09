@@ -48,7 +48,7 @@ import type { FuelType } from "@/lib/armada-fuel";
 import { ArmadaConflictDialog } from "@/components/dashboard/armada-conflict-dialog";
 import { StopDeliveryProofDialog } from "@/components/dashboard/stop-delivery-proof-dialog";
 import { StopSalesInvoiceDialog } from "@/components/dashboard/stop-sales-invoice-dialog";
-import type { VehicleCheckRow } from "@/lib/vehicle-check-types";
+import type { JumlahBan, VehicleCheckRow } from "@/lib/vehicle-check-types";
 import {
   getJadwalDetailAction,
   updateJadwalUrutanAction,
@@ -89,6 +89,8 @@ import type { BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
 import { RingkasTiba, TombolTiba, muatPengirimanTiba } from "@/components/dashboard/tiba-pengiriman";
 import { TombolOptimasiRute } from "@/components/dashboard/optimasi-rute";
 import type { PengirimanTiba } from "@/lib/queries/pengiriman-tiba";
+import { KesimpulanPengiriman, type PenandaPenjualan } from "@/components/dashboard/kesimpulan-pengiriman";
+import type { MasukanKesimpulan } from "@/lib/kesimpulan/tipe";
 
 const RouteMap = dynamic(() => import("@/components/dashboard/route-map").then((m) => m.RouteMap), {
   ssr: false,
@@ -104,6 +106,13 @@ const RouteMap = dynamic(() => import("@/components/dashboard/route-map").then((
 function resolveEndMs(actualEnd: string | Date | null): number {
   return actualEnd ? new Date(actualEnd).getTime() : Date.now();
 }
+
+// Waktu sekarang (ISO) untuk Kesimpulan Pengiriman — di helper modul karena
+// alasan lint yang sama dengan resolveEndMs di atas.
+function sekarangIso(): string {
+  return new Date().toISOString();
+}
+const keIso = (v: string | Date | null | undefined): string | null => (v ? new Date(v).toISOString() : null);
 
 // "5 Menit" under an hour, "4 Jam 5 Menit" (or "4 Jam" flat) at or above.
 function formatDurationMinutes(totalMinutes: number): string {
@@ -452,6 +461,12 @@ interface RouteValidationDialogProps {
   // needs an explicit nudge to refetch `order` rather than staying stale
   // until the whole dialog is closed and reopened.
   salesOrderEditSignal: number;
+  // Jumlah ban armada (jumlahBanArmada) — patokan tekanan ban di Kesimpulan
+  // Pengiriman. Bawaan 4 bila armada belum terselesaikan.
+  jumlahBan?: JumlahBan;
+  // Izin mengubah ambang Kesimpulan Pengiriman (sama dengan syarat PUT:
+  // akses semua PT atau izin ubah Pengiriman).
+  bolehAturKesimpulan?: boolean;
 }
 
 export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, RouteValidationDialogProps>(
@@ -472,6 +487,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
       onDeleted,
       onEditSalesOrder,
       salesOrderEditSignal,
+      jumlahBan = 4,
+      bolehAturKesimpulan = false,
     },
     ref
   ) {
@@ -1664,6 +1681,75 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // di antara kartu sesuai urutan waktu.
   const sisipan = analisis ? tempatkanCatatan(analisis) : new Map<number | "awal", CatatanPerjalanan[]>();
   const fokuskan = (f: FokusPeta) => setFokusBerhenti({ ...f, n: Date.now() });
+  // Kesimpulan Pengiriman: masukan dirakit dari state dialog yang sudah ada;
+  // null (panel menampilkan "Menyiapkan…") selama bagian yang dinilai masih
+  // dimuat — detail, cek kendaraan/tiba, Health Check, dan jejak GPS — supaya
+  // tidak ada temuan palsu sesaat.
+  const [penandaPenjualan, setPenandaPenjualan] = useState<PenandaPenjualan[]>([]);
+  const masukanSiap =
+    jadwal != null &&
+    !loading &&
+    cekDimuatUntuk === jadwalId &&
+    (kunciHealthCheck == null || healthCheckDimuat) &&
+    jejak?.keadaan !== "memuat";
+  const masukanKesimpulan = useMemo<Omit<MasukanKesimpulan, "catatan"> | null>(() => {
+    if (!masukanSiap || jadwal == null) return null;
+    const berangkat = keIso(jadwal.JamAktualBerangkat);
+    return {
+      sekarang: sekarangIso(),
+      jadwal: {
+        jamJadwal: keIso(jadwal.JamJadwal)!,
+        mulaiMuat: keIso(jadwal.JamMulaiMuat),
+        selesaiMuat: keIso(jadwal.JamSelesaiMuat),
+        berangkat,
+        estimasiKembali:
+          berangkat && jadwal.DurasiMenit != null ? new Date(Date.parse(berangkat) + jadwal.DurasiMenit * 60_000).toISOString() : null,
+        tiba: cekDatang
+          ? { jam: keIso(cekDatang.checkedAt)!, sumber: "INSPEKSI" }
+          : tibaTanpaCek
+            ? { jam: keIso(tibaTanpaCek.jamTiba)!, sumber: tibaTanpaCek.sumber }
+            : null,
+        muatan: totalQty,
+        kapasitas: kapasitasMaks,
+        retur: totalRetur,
+      },
+      cekBerangkat: vehicleChecks.find((c) => c.tipe === "BERANGKAT") ?? null,
+      cekDatang: cekDatang ?? null,
+      healthCheck: healthCheck ? { lolos: healthCheck.Lolos, ambilAlih: healthCheck.AmbilAlih } : null,
+      jumlahBan,
+      jejak:
+        jejakData && analisis
+          ? { analisis, titik: jejakData.titik, waktu: jejakData.waktu ?? [], kecepatan: jejakData.kecepatan ?? [], final: jejakData.final }
+          : null,
+      tujuan: tujuan.map((o, i) => ({ id: o.JadwalDetailID, nomor: i + 1, nama: o.CustomerName })),
+    };
+  }, [masukanSiap, jadwal, cekDatang, tibaTanpaCek, totalQty, kapasitasMaks, totalRetur, vehicleChecks, healthCheck, jumlahBan, jejakData, analisis, tujuan]);
+  // Jalur penjualan: jejak GPS aktual bila ada, selain itu rute rencana.
+  const jalurKesimpulan = useMemo(
+    () =>
+      jejakData && jejakData.titik.length > 1
+        ? { titik: jejakData.titik.map(([lat, lng]) => ({ lat, lng })), waktu: jejakData.waktu ?? [] }
+        : { titik: (route?.geometry ?? []).map(([lng, lat]) => ({ lat, lng })), waktu: [] as (number | null)[] },
+    [jejakData, route?.geometry]
+  );
+  // key = jadwalId: pindah Jadwal memasang panel baru (data & penanda bersih).
+  const bagianKesimpulan =
+    !isDraft && jadwalId != null ? (
+      <KesimpulanPengiriman
+        key={jadwalId}
+        masukan={masukanKesimpulan}
+        jalur={jalurKesimpulan.titik}
+        waktuJalur={jalurKesimpulan.waktu}
+        jadwalId={jadwalId}
+        tanggal={businessDate}
+        kapasitas={kapasitasMaks}
+        muatan={totalQty}
+        bolehAtur={bolehAturKesimpulan}
+        ringkas={capturing}
+        onFokus={fokuskan}
+        onPenanda={setPenandaPenjualan}
+      />
+    ) : null;
   // "Optimalkan rute" hanya selama Draft dan sebelum Mulai Muat: setelah itu
   // urutan muat di bak sudah mengikuti urutan rute.
   const bisaOptimasi = isDraft && jamMulaiMuat == null && !capturing && tujuan.length >= 2;
@@ -2175,6 +2261,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
         driverPosition={truckPosition}
         jejak={jejak}
         analisis={analisis}
+        penandaPenjualan={isDraft ? undefined : penandaPenjualan}
         fokusBerhenti={apung ? fokusBerhenti : null}
         ruangKiri={apung ? LEBAR_PANEL_APUNG + 16 : 0}
         ruangBawahKanan={apung && route ? 56 : 0}
@@ -2386,6 +2473,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                 <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pt-2 pb-10">
                   {bagianDaftar}
                   {bagianTambah}
+                  {bagianKesimpulan}
                 </div>
                 <div
                   aria-hidden
@@ -2478,6 +2566,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
             {bagianTambah}
             {bagianRingkas}
             {bagianBukti}
+            {bagianKesimpulan}
             {bagianGalat}
           </div>
         </div>

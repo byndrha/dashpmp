@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Printer } from "lucide-react";
-import { requireModuleAccess } from "@/lib/require-access";
+import { canAccessAllPT, requireModuleAccess } from "@/lib/require-access";
 import { getOpenDeliveries, getDriverOptions } from "@/lib/queries/delivery";
 import { getPengirimanBoard, getArmadaOperationalStatuses } from "@/lib/queries/pengiriman-jadwal";
 import { getKendalaReports } from "@/lib/queries/driver-kendala";
@@ -33,7 +33,9 @@ export default async function DeliveryPage({
 }: {
   searchParams: Promise<{ pengirimanDate?: string }>;
 }) {
-  await requireModuleAccess("delivery");
+  const session = await requireModuleAccess("delivery");
+  // Sama dengan syarat PUT /api/mkesindo/kesimpulan-pengiriman.
+  const bolehAturKesimpulan = canAccessAllPT(session.user) || session.user.permissions?.delivery?.canEdit === true;
   const params = await searchParams;
   // Filter wilayah kini ada DI DALAM tab "Pengiriman Terbuka" (client-side,
   // OpenDeliveriesPanel) — dulu di header halaman padahal hanya berlaku
@@ -104,6 +106,7 @@ export default async function DeliveryPage({
             businessDate={boardDate}
             todayISO={todayISO}
             expeditionOptions={expeditionOptions}
+            bolehAturKesimpulan={bolehAturKesimpulan}
           />
         }
       />

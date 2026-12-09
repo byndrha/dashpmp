@@ -8,7 +8,10 @@ import L from "leaflet";
 import { Gauge, Search, X } from "lucide-react";
 import { ringkasKecepatan, AMBANG_BERGERAK_KMJ } from "@/lib/kecepatan-jejak";
 import { formatJarakM, type BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
-import type { AnalisisJejak, MasalahTujuan } from "@/lib/analisis-jejak";
+import { BATAS_NGEBUT_KMJ, type AnalisisJejak, type MasalahTujuan } from "@/lib/analisis-jejak";
+import { tautanGoogleMaps, type KelompokMitra } from "@/lib/kesimpulan/penjualan";
+// Hanya tipe (tanpa impor runtime) supaya tidak ada siklus dengan panel Kesimpulan.
+import type { PenandaPenjualan } from "@/components/dashboard/kesimpulan-pengiriman";
 import {
   WARNA_JENIS_BERHENTI,
   LABEL_JENIS_BERHENTI,
@@ -161,6 +164,40 @@ function stopIcon(order: number) {
     iconAnchor: [11, 11],
   });
 }
+
+// Penanda Penjualan (Kesimpulan Pengiriman): mitra sekitar rute yang belum
+// pesan — warna per kelompok, prioritas tinggi (telat pesan / tidur) lebih
+// besar & tegas — dan calon mitra Overture (ikon toko abu-abu).
+const GAYA_KELOMPOK: Record<KelompokMitra, { warna: string; ukuran: number; label: string }> = {
+  telat_pesan: { warna: "#e11d48", ukuran: 16, label: "Telat pesan" },
+  tidur: { warna: "#d97706", ukuran: 16, label: "Tidur" },
+  belum_pernah: { warna: "#0284c7", ukuran: 13, label: "Belum pernah pesan" },
+  belum_jadwal: { warna: "#94a3b8", ukuran: 10, label: "Belum jadwal pesan" },
+};
+const ikonMitraCache = new Map<KelompokMitra, L.DivIcon>();
+function ikonMitra(k: KelompokMitra): L.DivIcon {
+  let ikon = ikonMitraCache.get(k);
+  if (!ikon) {
+    const { warna, ukuran } = GAYA_KELOMPOK[k];
+    const tegas = ukuran >= 16;
+    ikon = L.divIcon({
+      className: "",
+      html: `<div style="background:${warna};width:${ukuran}px;height:${ukuran}px;border-radius:9999px;border:2px solid white;box-shadow:0 0 0 ${tegas ? 2 : 1}px ${tegas ? warna + "66" : "rgba(0,0,0,.3)"};opacity:${k === "belum_jadwal" ? 0.85 : 1}"></div>`,
+      iconSize: [ukuran, ukuran],
+      iconAnchor: [ukuran / 2, ukuran / 2],
+    });
+    ikonMitraCache.set(k, ikon);
+  }
+  return ikon;
+}
+const ikonCalon = L.divIcon({
+  className: "",
+  html: `<div style="background:#6b7280;width:18px;height:18px;border-radius:5px;border:1.5px solid white;box-shadow:0 0 0 1px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center">
+    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/></svg>
+  </div>`,
+  iconSize: [18, 18],
+  iconAnchor: [9, 9],
+});
 
 // Top-down truck (cargo box + cab), not a pin — the front (cab) points
 // geographic north at bearingDeg=0 and rotates from there, so passing the
@@ -342,6 +379,7 @@ export function RouteMap({
   penuh = false,
   fokusBerhenti = null,
   analisis = null,
+  penandaPenjualan,
 }: {
   pabrik: { latitude: number; longitude: number };
   stops: (JadwalDetailRow & { Latitude: number; Longitude: number })[];
@@ -376,6 +414,9 @@ export function RouteMap({
   fokusBerhenti?: (FokusPeta & { n: number }) | null;
   // Analisis jejak GPS (dihitung pemanggil, dipakai bersama daftar tujuan).
   analisis?: AnalisisJejak | null;
+  // Peluang penjualan dari panel Kesimpulan Pengiriman (mitra sekitar
+  // belum pesan & calon mitra Overture).
+  penandaPenjualan?: PenandaPenjualan[];
 }) {
   const jejakAda = jejak?.keadaan === "siap" && jejak.data.status === "ada" ? jejak.data : null;
   // Sakelar legenda — keduanya tampil secara bawaan.
@@ -560,6 +601,33 @@ export function RouteMap({
               </CircleMarker>
             );
           })}
+        {/* Di bawah penanda tujuan (zIndexOffset negatif) supaya nomor urut tetap terbaca. */}
+        {penandaPenjualan?.map((p) => (
+          <Marker
+            key={`${p.jenis}-${p.id}`}
+            position={[p.lat, p.lng]}
+            icon={p.jenis === "calon" ? ikonCalon : ikonMitra(p.kelompok ?? "belum_jadwal")}
+            zIndexOffset={-500}
+          >
+            <Popup>
+              <strong>{p.nama}</strong>
+              <br />
+              {p.jenis === "calon" ? (
+                <>
+                  <span style={{ color: "#6b7280" }}>Calon mitra (Overture)</span>
+                  <br />
+                  <a href={tautanGoogleMaps(p.lat, p.lng)} target="_blank" rel="noopener noreferrer">
+                    Buka di Google Maps
+                  </a>
+                </>
+              ) : (
+                <span style={{ color: GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].warna }}>
+                  Belum pesan · {GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].label}
+                </span>
+              )}
+            </Popup>
+          </Marker>
+        ))}
         {driverPosition && (
           <Marker position={[driverPosition.latitude, driverPosition.longitude]} icon={truckIcon(driverBearing, isStale)} zIndexOffset={1000}>
             {positionLabel && <Popup>{positionLabel}</Popup>}
@@ -678,7 +746,7 @@ function KotakKecepatan({ jejak }: { jejak: JejakAktual }) {
         r.terakhirKmj != null &&
         baris(
           "Saat ini",
-          <span className={r.terakhirKmj > 80 ? "text-amber-600 dark:text-amber-400" : undefined}>
+          <span className={r.terakhirKmj >= BATAS_NGEBUT_KMJ ? "text-amber-600 dark:text-amber-400" : undefined}>
             {kmj(r.terakhirKmj)}
             {/* Titik terakhir sudah lama (alat telat/sinyal hilang) → tampilkan jamnya. */}
             {r.terakhirPada != null && Date.parse(jejak.diambilAt) - r.terakhirPada > 3 * 60_000 && (
