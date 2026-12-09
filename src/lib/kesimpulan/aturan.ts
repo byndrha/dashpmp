@@ -1,7 +1,7 @@
 // Aturan penilaian Kesimpulan Pengiriman: waktu, kendaraan, kelengkapan,
 // status akhir. Murni (tanpa I/O) supaya bisa diuji.
 import { type AmbangKesimpulan, tingkatTiga } from "./ambang";
-import type { Kesimpulan, MasukanKesimpulan, Temuan, Tingkat } from "./tipe";
+import type { CatatanDriver, Kesimpulan, MasukanKesimpulan, Temuan, Tingkat } from "./tipe";
 import { jarakM } from "../klasifikasi-berhenti";
 import { LABEL_POSISI_BAN, psiAman } from "../vehicle-check-types";
 
@@ -206,12 +206,229 @@ export function nilaiKelengkapan(m: MasukanKesimpulan, a: AmbangKesimpulan): Tem
   return hasil;
 }
 
-// Diisi di Task 3.
-export function nilaiPerilaku(_m: MasukanKesimpulan, _a: AmbangKesimpulan): Temuan[] {
-  return [];
+/**
+ * Menit sebuah berhenti yang TIDAK tertutup catatan driver. Istirahat dan BBM
+ * menutup selama rentangnya (selesai null = berlangsung sampai `sekarang`,
+ * tanpa `sekarang` dianggap menutup sampai berhenti usai). SOS/Kendala
+ * (satu titik waktu) yang jatuh di dalam berhenti menjelaskan seluruh berhenti.
+ */
+export function menitTakTertutup(
+  b: { mulai: string; selesai: string },
+  catatan: CatatanDriver,
+  sekarang?: string
+): number {
+  const s = Date.parse(b.mulai);
+  const e = Date.parse(b.selesai);
+  if (Number.isNaN(s) || Number.isNaN(e) || e <= s) return 0;
+  const batasTerbuka = sekarang ? Date.parse(sekarang) : Infinity;
+
+  if (catatan.sos.some((x) => {
+    const w = Date.parse(x.waktu);
+    return w >= s && w <= e;
+  })) return 0;
+
+  const rentang: [number, number][] = [];
+  for (const r of [...catatan.istirahat, ...catatan.bbm]) {
+    const a = Date.parse(r.mulai);
+    const z = r.selesai ? Date.parse(r.selesai) : batasTerbuka;
+    if (Number.isNaN(a) || Number.isNaN(z)) continue;
+    const lo = Math.max(a, s);
+    const hi = Math.min(z, e);
+    if (hi > lo) rentang.push([lo, hi]);
+  }
+  rentang.sort((x, y) => x[0] - y[0]);
+  let tertutup = 0;
+  let akhir = -Infinity;
+  for (const [lo, hi] of rentang) {
+    const mulai = Math.max(lo, akhir);
+    if (hi > mulai) tertutup += hi - mulai;
+    akhir = Math.max(akhir, hi);
+  }
+  return Math.round((e - s - tertutup) / MS_MENIT);
 }
-export function nilaiPengiriman(_m: MasukanKesimpulan, _a: AmbangKesimpulan): Temuan[] {
-  return [];
+
+function nilaiNgebut(j: NonNullable<MasukanKesimpulan["jejak"]>, a: AmbangKesimpulan): Temuan {
+  const { titik, waktu, kecepatan } = j;
+  let total = 0; // ms
+  let puncak = 0;
+  let fokus: Temuan["fokus"];
+  let jumlah = 0;
+  for (let i = 0; i < titik.length; i++) {
+    if ((kecepatan[i] ?? 0) < a.ngebutKmj || waktu[i] == null) continue;
+    let k = i;
+    while (k + 1 < titik.length && (kecepatan[k + 1] ?? 0) >= a.ngebutKmj && waktu[k + 1] != null) k++;
+    total += waktu[k]! - waktu[i]!;
+    jumlah++;
+    for (let p = i; p <= k; p++) {
+      if ((kecepatan[p] ?? 0) > puncak) {
+        puncak = kecepatan[p]!;
+        fokus = { lat: titik[p][0], lng: titik[p][1] };
+      }
+    }
+    i = k;
+  }
+  if (jumlah === 0) {
+    return { kode: "ngebut", bahasan: "perilaku", tingkat: "baik", pihak: "driver", judul: `Tidak ada kecepatan ≥ ${a.ngebutKmj} km/j` };
+  }
+  const menit = total / MS_MENIT;
+  const masalah = puncak >= a.ngebutMasalahKmj || menit >= a.ngebutMasalahMnt;
+  return {
+    kode: "ngebut",
+    bahasan: "perilaku",
+    tingkat: masalah ? "masalah" : "perhatian",
+    pihak: "driver",
+    judul: `Ngebut ${jumlah}x, puncak ${Math.round(puncak)} km/j, total ${Math.round(menit)} menit di atas ${a.ngebutKmj} km/j`,
+    fokus,
+  };
+}
+
+export function nilaiPerilaku(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] {
+  const j = m.jejak;
+  if (!j) {
+    return [{
+      kode: "tanpa_jejak", bahasan: "perilaku", tingkat: "tidak_dinilai", pihak: "info",
+      judul: "Tidak ada jejak GPS, perilaku di jalan tidak dinilai",
+    }];
+  }
+  const hasil: Temuan[] = [nilaiNgebut(j, a)];
+
+  // Berhenti di luar pabrik/tujuan yang tak dijelaskan catatan driver.
+  const kandidat = j.analisis.berhenti.filter(
+    (b) => (b.jenis === "di_jalur" || b.jenis === "menyimpang") && b.menit >= a.berhentiMinMnt
+  );
+  let total = 0;
+  let terbesar: { menit: number; lat: number; lng: number } | null = null;
+  const rincian: string[] = [];
+  for (const b of kandidat) {
+    const menit = menitTakTertutup(b, m.catatan, m.sekarang);
+    if (menit <= 0) continue;
+    total += menit;
+    rincian.push(`${jamWib(b.mulai)}-${jamWib(b.selesai)} (${menit} menit)`);
+    if (!terbesar || menit > terbesar.menit) terbesar = { menit, lat: b.lat, lng: b.lng };
+  }
+  hasil.push({
+    kode: "berhenti_tanpa_catatan",
+    bahasan: "perilaku",
+    tingkat: tingkatTiga(total, a.berhentiTanpaCatatanMnt),
+    pihak: "driver",
+    judul: total > 0 ? `Berhenti ${total} menit tanpa catatan Istirahat/BBM/SOS` : "Tidak ada berhenti tanpa catatan",
+    rincian: rincian.length ? rincian.join("; ") : undefined,
+    fokus: terbesar ? { lat: terbesar.lat, lng: terbesar.lng } : undefined,
+  });
+
+  // Keluar jalur yang bukan menuju drop mitra.
+  let keluarAda = false;
+  for (const c of j.analisis.catatan) {
+    if (c.jenis !== "keluar_jalur" || c.menujuDrop.length > 0) continue;
+    keluarAda = true;
+    const km = c.tempuhM / 1000;
+    const ringan = km < a.keluarJalurKm && c.menit <= a.keluarJalurMnt;
+    hasil.push({
+      kode: "keluar_jalur",
+      bahasan: "perilaku",
+      tingkat: ringan ? "perhatian" : "masalah",
+      pihak: "driver",
+      judul: `Keluar jalur ${km.toFixed(1)} km selama ${c.menit} menit (${jamWib(c.mulai)}-${jamWib(c.selesai)})`,
+      fokus: { lat: c.lat, lng: c.lng },
+    });
+  }
+  if (!keluarAda) {
+    hasil.push({ kode: "keluar_jalur", bahasan: "perilaku", tingkat: "baik", pihak: "driver", judul: "Tidak keluar jalur" });
+  }
+
+  const aktual = j.analisis.urutanAktual;
+  if (aktual) {
+    hasil.push({
+      kode: "urutan_beda",
+      bahasan: "perilaku",
+      tingkat: "info",
+      pihak: "driver",
+      judul: `Urutan kunjungan ${aktual.map((t) => `#${t.nomor}`).join(", ")} berbeda dari rencana`,
+    });
+  }
+
+  // Jeda sinyal GPS: data tidak lengkap, bukan pelanggaran.
+  const hilang = j.analisis.catatan.filter((c) => c.jenis === "sinyal_hilang");
+  if (hilang.length > 0) {
+    const menit = hilang.reduce((n, c) => n + c.menit, 0);
+    hasil.push({
+      kode: "sinyal_hilang",
+      bahasan: "kelengkapan",
+      tingkat: "tidak_dinilai",
+      pihak: "info",
+      judul: `Sinyal GPS hilang ${hilang.length}x (total ${menit} menit), data tidak lengkap`,
+      rincian: hilang.map((c) => `${jamWib(c.mulai)}-${jamWib(c.selesai)} (${c.menit} menit)`).join("; "),
+      fokus: { lat: hilang[0].lat, lng: hilang[0].lng },
+    });
+  }
+  return hasil;
+}
+
+export function nilaiPengiriman(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] {
+  const hasil: Temuan[] = [];
+
+  if (m.jejak) {
+    const urut = [...m.jejak.analisis.masalahPerTujuan].sort(
+      ([x], [y]) => (m.tujuan.find((t) => t.id === x)?.nomor ?? x) - (m.tujuan.find((t) => t.id === y)?.nomor ?? y)
+    );
+    for (const [id, daftar] of urut) {
+      const t = m.tujuan.find((x) => x.id === id);
+      const nama = t ? `#${t.nomor} ${t.nama}` : `tujuan ${id}`;
+      for (const x of daftar) {
+        switch (x.jenis) {
+          case "tidak_didatangi": {
+            const kendala = m.catatan.terkendala.find((k) => k.jadwalDetailId === id);
+            hasil.push({
+              kode: "tidak_didatangi", bahasan: "pengiriman",
+              tingkat: kendala ? "perhatian" : "masalah", pihak: "driver",
+              judul: `${nama} tidak didatangi`,
+              rincian: kendala ? `Terkendala: ${kendala.alasan}` : undefined,
+              fokus: { lat: x.lat, lng: x.lng },
+            });
+            break;
+          }
+          case "hanya_melintas":
+            hasil.push({
+              kode: "hanya_melintas", bahasan: "pengiriman", tingkat: "perhatian", pihak: "driver",
+              judul: `${nama} hanya dilewati tanpa singgah`,
+              fokus: { lat: x.lat, lng: x.lng },
+            });
+            break;
+          case "drop_meleset":
+            hasil.push({
+              kode: "drop_meleset", bahasan: "pengiriman", tingkat: "perhatian", pihak: "data_mitra",
+              judul: `${nama}: singgah ${Math.round(x.jarakM)} m ke ${x.arah} dari pin, titik drop kemungkinan salah`,
+              fokus: { lat: x.kandidat.lat, lng: x.kandidat.lng },
+            });
+            break;
+          case "bongkar_lama":
+            if (x.menit >= a.bongkarLamaMnt) {
+              hasil.push({
+                kode: "bongkar_lama", bahasan: "pengiriman", tingkat: "info", pihak: "info",
+                judul: `${nama}: bongkar ${x.menit} menit`,
+              });
+            }
+            break;
+          case "pin_di_pabrik":
+            hasil.push({
+              kode: "pin_di_pabrik", bahasan: "pengiriman", tingkat: "perhatian", pihak: "data_mitra",
+              judul: `${nama}: pin berada di area pabrik (${Math.round(x.jarakM)} m)`,
+            });
+            break;
+        }
+      }
+    }
+  }
+
+  const { retur, muatan } = m.jadwal;
+  if (muatan > 0) {
+    const persen = (retur / muatan) * 100;
+    hasil.push({
+      kode: "retur", bahasan: "pengiriman", tingkat: tingkatTiga(persen, a.returPersen), pihak: "info",
+      judul: retur > 0 ? `Retur ${retur} dari ${muatan} (${Math.round(persen)}%)` : "Tidak ada retur",
+    });
+  }
+  return hasil;
 }
 
 const URUTAN_TINGKAT: Tingkat[] = ["masalah", "perhatian", "info", "tidak_dinilai", "baik"];
