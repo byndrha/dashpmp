@@ -1995,7 +1995,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   const bagianBukti = (
     <>
             {!isDraft && (
-              <div className={modeApung ? "grid grid-cols-2 gap-3" : "flex flex-col gap-2"}>
+              <div className={modeApung ? "grid grid-cols-[3fr_2fr] gap-3" : "flex flex-col gap-2"}>
                 {/* Ekspor gambar memakai tampilan ringkas yang sama dengan
                     mode melayang (bukan kartu lama). */}
                 {(["BERANGKAT", "DATANG"] as const).map((tipe) => {
