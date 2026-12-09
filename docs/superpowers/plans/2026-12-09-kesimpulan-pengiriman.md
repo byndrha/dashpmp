@@ -104,7 +104,7 @@
 - [ ] **Step 1: Tes gagal** (bangun `AnalisisJejak` tangan atau dari fixture `analisis-jejak.test.ts`):
   - `jejak = null` → satu temuan `tanpa_jejak` tidak_dinilai (bahasan perilaku) dan TIDAK ada `tidak_didatangi`.
   - ngebut dihitung langsung dari `kecepatan`/`waktu` dengan `a.ngebutKmj`: puncak 85 selama 3 mnt → perhatian; puncak 92 → masalah; total ≥ 70 km/j selama 11 mnt (puncak 80) → masalah; tidak ada → baik.
-  - berhenti `di_jalur` 40 mnt, istirahat 25 mnt di dalamnya → `menitTakTertutup` = 15 → `berhenti_tanpa_catatan` perhatian; tanpa catatan → 40 → perhatian; dua berhenti 30 mnt → 60 → masalah; berhenti jenis `pabrik`/`bongkar` tidak dihitung; berhenti 4 mnt (< `berhentiMinMnt`) tidak dihitung; istirahat `selesai=null` menutup sampai `sekarang`.
+  - berhenti `di_jalur` 40 mnt, istirahat 20 mnt di dalamnya → `menitTakTertutup` = 20 → `berhenti_tanpa_catatan` perhatian; istirahat 25 mnt → 15 → baik (≤ baikMaks); tanpa catatan → 40 → perhatian; dua berhenti 30 mnt → 60 → masalah; berhenti jenis `pabrik`/`bongkar` tidak dihitung; berhenti 4 mnt (< `berhentiMinMnt`) tidak dihitung; istirahat `selesai=null` menutup sampai `sekarang`.
   - keluar_jalur `menujuDrop` tak kosong → diabaikan; `tempuhM` 3000, 10 mnt → perhatian; `tempuhM` 6000 → masalah.
   - urutan kunjungan beda → `urutan_beda` info.
   - masalah tujuan: `tidak_didatangi` → masalah; sama + terkendala `{alasan:"Lokasi tutup"}` → perhatian dengan rincian alasan; `hanya_melintas` → perhatian; `drop_meleset` → perhatian pihak data_mitra; `bongkar_lama` → info; `pin_di_pabrik` → perhatian data_mitra.
