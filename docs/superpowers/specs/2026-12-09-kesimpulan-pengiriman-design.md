@@ -30,7 +30,7 @@ Format ambang tiga tingkat: `≤ baikMaks` → baik, `≤ perhatianMaks` → per
 | A3 `lama_muat` | Selesai muat − mulai muat | 45 / 90 | Muat |
 | A4 `tiba_telat` | Tiba − estimasi kembali (JamAktualBerangkat + DurasiMenit) | 30 / 60 | Driver |
 | B5 `ngebut` | Segmen kecepatan ≥ 70 km/j | ada → perhatian; tertinggi ≥ 90 atau total ≥ 10 mnt → masalah | Driver |
-| B6 `berhenti_tanpa_catatan` | Total menit berhenti (jenis `di_jalur`/`menyimpang`, ≥ 5 mnt) yang tidak tertutup Istirahat/BBM/SOS | 15 / 45 (total < 15 = baik) | Driver |
+| B6 `berhenti_tanpa_catatan` | Total menit berhenti (jenis `di_jalur`/`menyimpang`, ≥ 5 mnt) yang tidak tertutup Istirahat/BBM/SOS | 15 / 45 | Driver |
 | B7 `keluar_jalur` | Segmen keluar jalur yang bukan menuju drop | tambahan < 5 km & ≤ 15 mnt → perhatian; selebihnya masalah | Driver |
 | B8 `urutan_beda` | Urutan kunjungan aktual ≠ rencana | info | Driver |
 | C9 `tidak_didatangi` | Tujuan tidak pernah didekati | masalah; perhatian bila ada catatan Terkendala (alasan ditampilkan) | Driver |
