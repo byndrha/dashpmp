@@ -6,6 +6,7 @@ import { formatDate, formatTime } from "@/lib/format";
 import { estimateDeliveryMinutes, CONFIRMATION_MINUTES_PER_STOP } from "@/lib/delivery-duration";
 import { estimateTravelMinutes, estimateTripMinutes, estimateOneWayTravelMinutes, haversineKm, type LatLng } from "@/lib/route-estimate";
 import { getJamKembaliAktualMap } from "@/lib/queries/vehicle-check";
+import { SUMBER_TIBA_SQL } from "@/lib/queries/pengiriman-tiba";
 import { getArmadaActivities } from "@/lib/queries/armada-activity";
 import { ARMADA_ACTIVITY_LABEL } from "@/lib/armada-activity-types";
 import type { ArmadaStatus } from "@/lib/armada-status";
@@ -3991,7 +3992,7 @@ export async function getArmadaUtilisasiHarian(armadaId: number, businessDate: s
       .input("businessDate", sql.Date, businessDate).query(`
         SELECT ISNULL(SUM(DATEDIFF(MINUTE, j.JamMulaiMuat, vc.CheckedAt)), 0) AS TotalMenit
         FROM DashboardPengirimanJadwal j
-        JOIN DashboardVehicleCheck vc ON vc.JadwalID = j.JadwalID AND vc.Tipe = 'DATANG'
+        JOIN ${SUMBER_TIBA_SQL} vc ON vc.JadwalID = j.JadwalID
         WHERE j.IsDeleted = 0 AND j.ArmadaID = @armadaId AND j.JamMulaiMuat IS NOT NULL
           AND j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@businessDate AS DATETIME)))
           AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@businessDate AS DATETIME))
@@ -4024,7 +4025,7 @@ export async function getArmadaUtilisasiHarian(armadaId: number, businessDate: s
       FROM (
         SELECT j.JamMulaiMuat AS EventStart, vc.CheckedAt AS EventEnd
         FROM DashboardPengirimanJadwal j
-        JOIN DashboardVehicleCheck vc ON vc.JadwalID = j.JadwalID AND vc.Tipe = 'DATANG'
+        JOIN ${SUMBER_TIBA_SQL} vc ON vc.JadwalID = j.JadwalID
         WHERE j.IsDeleted = 0 AND j.JamMulaiMuat IS NOT NULL
           AND j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@businessDate AS DATETIME)))
           AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@businessDate AS DATETIME))
@@ -4078,7 +4079,7 @@ export async function getArmadaUtilisasiPeriode(armadaId: number, businessDate: 
             CASE WHEN vc.CheckedAt > DATEADD(HOUR, 14, CAST(@businessDate AS DATETIME))
                  THEN DATEADD(HOUR, 14, CAST(@businessDate AS DATETIME)) ELSE vc.CheckedAt END AS ClippedEnd
           FROM DashboardPengirimanJadwal j
-          JOIN DashboardVehicleCheck vc ON vc.JadwalID = j.JadwalID AND vc.Tipe = 'DATANG'
+          JOIN ${SUMBER_TIBA_SQL} vc ON vc.JadwalID = j.JadwalID
           WHERE j.IsDeleted = 0 AND j.ArmadaID = @armadaId AND j.JamMulaiMuat IS NOT NULL
             AND j.JamMulaiMuat < DATEADD(HOUR, 14, CAST(@businessDate AS DATETIME))
             AND vc.CheckedAt > DATEADD(HOUR, 14, DATEADD(DAY, -1, CAST(@businessDate AS DATETIME)))
@@ -4114,7 +4115,7 @@ export async function getArmadaUtilisasiPeriode(armadaId: number, businessDate: 
           CASE WHEN vc.CheckedAt > DATEADD(HOUR, 14, CAST(@businessDate AS DATETIME))
                THEN DATEADD(HOUR, 14, CAST(@businessDate AS DATETIME)) ELSE vc.CheckedAt END AS EventEnd
         FROM DashboardPengirimanJadwal j
-        JOIN DashboardVehicleCheck vc ON vc.JadwalID = j.JadwalID AND vc.Tipe = 'DATANG'
+        JOIN ${SUMBER_TIBA_SQL} vc ON vc.JadwalID = j.JadwalID
         WHERE j.IsDeleted = 0 AND j.JamMulaiMuat IS NOT NULL
           AND j.JamMulaiMuat < DATEADD(HOUR, 14, CAST(@businessDate AS DATETIME))
           AND vc.CheckedAt > DATEADD(HOUR, 14, DATEADD(DAY, -1, CAST(@businessDate AS DATETIME)))

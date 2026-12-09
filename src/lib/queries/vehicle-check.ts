@@ -16,6 +16,7 @@ import {
   type VehicleCheckRow,
 } from "@/lib/vehicle-check-types";
 import { AppError } from "@/lib/action-result";
+import { SUMBER_TIBA_SQL, catatTibaOtomatisSebelumnya } from "@/lib/queries/pengiriman-tiba";
 
 // Re-exported so existing server-side importers (upload route, server
 // actions) can keep doing `import { ... } from "@/lib/queries/vehicle-check"`
@@ -193,6 +194,12 @@ export async function createVehicleCheck(input: {
         `);
     }
 
+    // Armada ini sudah berangkat lagi → pengiriman sebelumnya yang belum
+    // tercatat tiba (tanpa Cek Datang) otomatis dianggap tiba.
+    if (input.tipe === "BERANGKAT") {
+      await catatTibaOtomatisSebelumnya(transaction, { jadwalIdBaru: input.jadwalId });
+    }
+
     await transaction.commit();
   } catch (err) {
     await transaction.rollback();
@@ -202,7 +209,8 @@ export async function createVehicleCheck(input: {
 
 // Bulk lookup for the Papan Pengiriman board — one DATANG CheckedAt per
 // JadwalID, used to replace the estimated "Kembali ke Pabrik" marker with a
-// real timestamp when a Satpam has actually recorded the vehicle's return.
+// real timestamp when a Satpam has actually recorded the vehicle's return
+// (or, without that inspection, a Tiba manual/otomatis — SUMBER_TIBA_SQL).
 export async function getJamKembaliAktualMap(jadwalIds: number[]): Promise<Map<number, string>> {
   const map = new Map<number, string>();
   if (jadwalIds.length === 0) return map;
@@ -214,8 +222,8 @@ export async function getJamKembaliAktualMap(jadwalIds: number[]): Promise<Map<n
     return `@id${i}`;
   });
   const result = await request.query(`
-    SELECT JadwalID, CheckedAt FROM DashboardVehicleCheck
-    WHERE Tipe = 'DATANG' AND JadwalID IN (${inClause.join(", ")})
+    SELECT JadwalID, CheckedAt FROM ${SUMBER_TIBA_SQL} tiba
+    WHERE JadwalID IN (${inClause.join(", ")})
   `);
   for (const r of result.recordset as { JadwalID: number; CheckedAt: Date }[]) {
     map.set(r.JadwalID, r.CheckedAt.toISOString());

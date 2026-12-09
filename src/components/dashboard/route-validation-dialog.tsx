@@ -86,6 +86,8 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { BarisCatatan, BarisUrutan, MasalahTujuanBaris, type FokusPeta } from "@/components/dashboard/log-pergerakan";
 import { analisisJejak, tempatkanCatatan, type CatatanPerjalanan, type MasalahTujuan } from "@/lib/analisis-jejak";
 import type { BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
+import { RingkasTiba, TombolTiba, muatPengirimanTiba } from "@/components/dashboard/tiba-pengiriman";
+import type { PengirimanTiba } from "@/lib/queries/pengiriman-tiba";
 
 const RouteMap = dynamic(() => import("@/components/dashboard/route-map").then((m) => m.RouteMap), {
   ssr: false,
@@ -436,6 +438,9 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   const [loading, setLoading] = useState(false);
   const [order, setOrder] = useState<DriverStopRow[]>([]);
   const [vehicleChecks, setVehicleChecks] = useState<VehicleCheckRow[]>([]);
+  // Kedatangan tanpa inspeksi Cek Datang (tombol "Tiba" / otomatis), disimpan
+  // bersama kuncinya supaya milik Jadwal lain tidak sempat terpakai.
+  const [tibaState, setTibaState] = useState<{ jadwalId: number; tiba: PengirimanTiba | null } | null>(null);
   // Jadwal mana yang cek kendaraannya sudah selesai dimuat — rute aktual
   // menunggu ini supaya tahu jam kembali (DATANG) sejak permintaan pertama.
   const [cekDimuatUntuk, setCekDimuatUntuk] = useState<number | null>(null);
@@ -637,8 +642,10 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
         setOrder(rows);
       })
       .finally(() => setLoading(false));
-    getVehicleChecksForJadwalAction(jadwalId).then((rows) => {
+    // Gagal memuat Tiba = dianggap belum tiba (inspeksi tetap tampil).
+    Promise.all([getVehicleChecksForJadwalAction(jadwalId), muatPengirimanTiba(jadwalId).catch(() => null)]).then(([rows, tiba]) => {
       setVehicleChecks(rows);
+      setTibaState({ jadwalId, tiba });
       setCekDimuatUntuk(jadwalId);
     });
     getArmadaNextJadwalStartedAction(jadwalId).then(setNextJadwalStarted);
@@ -772,7 +779,12 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // what the GPS Kendaraan sync last stored, every 30s; the marker's own
   // label shows how old that ping is. Used only when the driver app has no
   // ping (see truckPosition below).
-  const enRoute = jadwal?.JamAktualBerangkat != null && !vehicleChecks.some((c) => c.tipe === "DATANG");
+  // Jam kembali aktual: inspeksi Cek Datang, atau — bila tidak ada —
+  // kedatangan yang dicatat lewat tombol Tiba / otomatis.
+  const cekDatang = vehicleChecks.find((c) => c.tipe === "DATANG");
+  const tibaTanpaCek = !cekDatang && tibaState?.jadwalId === jadwalId ? tibaState.tiba : null;
+  const jamKembaliAktual = cekDatang?.checkedAt ?? tibaTanpaCek?.jamTiba ?? null;
+  const enRoute = jadwal?.JamAktualBerangkat != null && jamKembaliAktual == null;
   useEffect(() => {
     if (jadwalId == null || armadaId == null || !enRoute) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -803,7 +815,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // pernah menunggunya. Perjalanan yang sudah kembali cukup sekali (server
   // menyimpannya); yang masih berlangsung disegarkan tiap 2 menit.
   const berangkatAktualIso = jadwal?.JamAktualBerangkat ? new Date(jadwal.JamAktualBerangkat).toISOString() : null;
-  const kembaliAktualIso = vehicleChecks.find((c) => c.tipe === "DATANG")?.checkedAt ?? null;
+  const kembaliAktualIso = jamKembaliAktual;
   const [jejak, setJejak] = useState<JejakPeta | null>(null);
   // Baris Log Pergerakan yang diklik → RouteMap melompat ke titiknya.
   const [fokusBerhenti, setFokusBerhenti] = useState<(FokusPeta & { n: number }) | null>(null);
@@ -1206,7 +1218,6 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   const isWaitingDeparture = jadwal?.Status === "Terbit" && jadwal?.JamAktualBerangkat == null;
   const hasDeparted = jadwal?.JamAktualBerangkat != null;
   const hasBerangkatCheck = vehicleChecks.some((c) => c.tipe === "BERANGKAT");
-  const jamKembaliAktual = vehicleChecks.find((c) => c.tipe === "DATANG")?.checkedAt ?? null;
 
   // "Draf dibuat" is an administrative marker, not part of the timed
   // loading/departure pipeline — it never gets a duration (the gap before
@@ -1908,6 +1919,20 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                       <CheckSummary key={tipe} check={check} ringkas={modeApung || capturing} />
                     );
                   }
+                  if (tipe === "DATANG" && tibaTanpaCek) {
+                    return <RingkasTiba key={tipe} tiba={tibaTanpaCek} ringkas={modeApung || capturing} />;
+                  }
+                  // Tombol "Tiba": armada sudah berangkat tetapi tidak
+                  // melakukan inspeksi kedatangan (siapa pun, tanpa kode).
+                  const tombolTiba =
+                    tipe === "DATANG" && hasDeparted && !capturing && jadwalId != null && cekDimuatUntuk === jadwalId ? (
+                      <TombolTiba
+                        jadwalId={jadwalId}
+                        armada={armadaNama ?? "Armada"}
+                        kecil={modeApung}
+                        onTercatat={(tiba) => setTibaState({ jadwalId, tiba })}
+                      />
+                    ) : null;
                   if (modeApung || capturing) {
                     const Ikon = TIPE_IKON[tipe];
                     return (
@@ -1922,14 +1947,16 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                         <span className="text-muted-foreground">
                           {nextJadwalStarted ? "Tidak dilaksanakan" : "Menunggu Inspeksi"}
                         </span>
+                        {tombolTiba}
                       </div>
                     );
                   }
                   return (
                     <div key={tipe} className="flex items-center justify-between rounded-lg border bg-muted/30 p-3 text-xs">
                       <span className="font-medium">{TIPE_LABEL[tipe]}</span>
-                      <span className="text-muted-foreground">
+                      <span className="flex items-center gap-2 text-muted-foreground">
                         {nextJadwalStarted ? "Tidak dilaksanakan" : "Menunggu Inspeksi"}
+                        {tombolTiba}
                       </span>
                     </div>
                   );

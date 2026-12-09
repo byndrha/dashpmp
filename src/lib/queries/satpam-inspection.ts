@@ -163,6 +163,8 @@ export async function getSatpamInspectionList(businessDate: string): Promise<Sat
   const datangResult = await pool.request().query(`
     ${INSPECTION_ROW_SELECT}
     WHERE j.IsDeleted = 0 AND j.Status = 'Terbit' AND vcb.VehicleCheckID IS NOT NULL AND vcd.VehicleCheckID IS NULL
+      -- Sudah dicatat Tiba tanpa inspeksi (manual/otomatis) → tidak menunggu Cek Datang lagi.
+      AND NOT EXISTS (SELECT 1 FROM DashboardPengirimanTiba tb WHERE tb.JadwalID = j.JadwalID)
     ORDER BY j.JamAktualBerangkat DESC
   `);
 
