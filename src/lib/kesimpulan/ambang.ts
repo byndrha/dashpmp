@@ -66,10 +66,15 @@ function tigaValid(v: unknown): AmbangTiga | null {
   return { baikMaks, perhatianMaks };
 }
 
-/** Gabungkan pengaturan tersimpan dengan bawaan; kunci tak valid memakai bawaan. */
+/**
+ * Gabungkan pengaturan tersimpan dengan bawaan; kunci tak valid memakai
+ * bawaan. Hasil selalu salinan baru (AMBANG_BAWAAN tidak pernah ikut
+ * terbagi). Pemeriksaan kewajaran: angka hingga ≥ 0, batas Perhatian ≥ batas
+ * Baik, confidence ≤ 1, batas ngebut > 0, ngebut masalah ≥ batas ngebut.
+ */
 export function gabungAmbang(simpan: unknown): AmbangKesimpulan {
   const sumber: Record<string, unknown> =
-    typeof simpan === "object" && simpan !== null
+    typeof simpan === "object" && simpan !== null && !Array.isArray(simpan)
       ? (simpan as Record<string, unknown>)
       : {};
   const hasil: Record<string, unknown> = {};
@@ -78,10 +83,19 @@ export function gabungAmbang(simpan: unknown): AmbangKesimpulan {
     if (typeof bawaan === "number") {
       hasil[kunci] = angkaValid(v) ? v : bawaan;
     } else {
-      hasil[kunci] = tigaValid(v) ?? bawaan;
+      hasil[kunci] = tigaValid(v) ?? { ...(bawaan as AmbangTiga) };
     }
   }
-  return hasil as unknown as AmbangKesimpulan;
+  const a = hasil as unknown as AmbangKesimpulan;
+  const b = AMBANG_BAWAAN;
+  if (a.calonConfidenceMin > 1) a.calonConfidenceMin = b.calonConfidenceMin;
+  if (!(a.ngebutKmj > 0)) a.ngebutKmj = b.ngebutKmj;
+  if (a.ngebutMasalahKmj < a.ngebutKmj) {
+    a.ngebutMasalahKmj = b.ngebutMasalahKmj;
+    // Bawaan pun masih di bawah batas ngebut tersimpan → kembalikan keduanya.
+    if (a.ngebutMasalahKmj < a.ngebutKmj) a.ngebutKmj = b.ngebutKmj;
+  }
+  return a;
 }
 
 export function tingkatTiga(

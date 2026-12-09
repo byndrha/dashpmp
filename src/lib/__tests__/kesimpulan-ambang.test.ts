@@ -38,3 +38,29 @@ test("tingkatTiga", () => {
   assert.equal(tingkatTiga(45, a), "perhatian");
   assert.equal(tingkatTiga(46, a), "masalah");
 });
+
+test("gabungAmbang: hasil salinan, AMBANG_BAWAAN tidak ikut berubah", () => {
+  const h = gabungAmbang(null);
+  assert.notEqual(h.berangkatTelatMnt, AMBANG_BAWAAN.berangkatTelatMnt);
+  h.berangkatTelatMnt.baikMaks = 999;
+  h.ngebutKmj = 1;
+  assert.equal(AMBANG_BAWAAN.berangkatTelatMnt.baikMaks, 15);
+  assert.equal(AMBANG_BAWAAN.ngebutKmj, 70);
+  assert.equal(gabungAmbang(null).berangkatTelatMnt.baikMaks, 15);
+});
+
+test("gabungAmbang: kewajaran lintas kolom & nilai tak hingga", () => {
+  assert.equal(gabungAmbang({ ngebutKmj: Infinity }).ngebutKmj, 70);
+  assert.equal(gabungAmbang({ calonConfidenceMin: 1.5 }).calonConfidenceMin, 0.5);
+  assert.equal(gabungAmbang({ calonConfidenceMin: 1 }).calonConfidenceMin, 1);
+  assert.equal(gabungAmbang({ ngebutKmj: 0 }).ngebutKmj, 70);
+  // masalah < batas ngebut → masalah kembali bawaan (90)
+  const a = gabungAmbang({ ngebutKmj: 80, ngebutMasalahKmj: 75 });
+  assert.equal(a.ngebutKmj, 80);
+  assert.equal(a.ngebutMasalahKmj, 90);
+  // batas ngebut 95 > bawaan masalah 90 → keduanya bawaan
+  const b = gabungAmbang({ ngebutKmj: 95, ngebutMasalahKmj: 50 });
+  assert.equal(b.ngebutKmj, 70);
+  assert.equal(b.ngebutMasalahKmj, 90);
+  assert.deepEqual(gabungAmbang([1, 2]), AMBANG_BAWAAN);
+});

@@ -2,11 +2,25 @@
 // status akhir. Murni (tanpa I/O) supaya bisa diuji.
 import { type AmbangKesimpulan, tingkatTiga } from "./ambang";
 import type { CatatanDriver, Kesimpulan, MasukanKesimpulan, Temuan, Tingkat } from "./tipe";
-import { jarakM } from "../klasifikasi-berhenti";
+import { jarakKeGarisM, jarakM } from "../klasifikasi-berhenti";
+import { SINYAL_HILANG_MS, type CatatanPerjalanan } from "../analisis-jejak";
 import { LABEL_POSISI_BAN, psiAman } from "../vehicle-check-types";
 
 const MS_MENIT = 60_000;
 const WIB_MS = 7 * 3_600_000;
+// Health Check driver mulai berlaku 26 Nov 2026 (WIB); jadwal sebelumnya
+// tidak dinilai.
+const HEALTH_CHECK_MULAI_MS = Date.parse("2026-11-26T00:00:00+07:00");
+// Satu jeda antar-titik ngebut dihitung paling lama segini — jeda lebih
+// panjang (sampel jarang) tidak boleh menggelembungkan total menit ngebut.
+const JEDA_NGEBUT_MAKS_MS = 5 * MS_MENIT;
+// Tujuan "tidak didatangi" tidak dinilai bila garis lurus sebuah jeda
+// sinyal GPS lewat dalam radius ini dari pin tujuan.
+const RADIUS_SINYAL_TUJUAN_M = 1500;
+
+type SinyalHilang = Extract<CatatanPerjalanan, { jenis: "sinyal_hilang" }>;
+const sinyalHilang = (catatan: CatatanPerjalanan[] | undefined): SinyalHilang[] =>
+  (catatan ?? []).filter((c): c is SinyalHilang => c.jenis === "sinyal_hilang");
 
 /** Jam WIB "HH.MM" dari ISO (UTC); tidak bergantung zona waktu mesin. */
 function jamWib(iso: string): string {
@@ -44,7 +58,12 @@ export function nilaiWaktu(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] 
   }
 
   const tunggu = selisihMnt(j.selesaiMuat, j.berangkat);
-  if (tunggu !== null) {
+  if (tunggu !== null && tunggu < 0) {
+    hasil.push({
+      kode: "tunggu_berangkat", bahasan: "waktu", tingkat: "tidak_dinilai", pihak: "info",
+      judul: "Tunggu berangkat tidak dinilai — jam selesai muat tercatat sesudah jam berangkat",
+    });
+  } else if (tunggu !== null) {
     hasil.push({
       kode: "tunggu_berangkat",
       bahasan: "waktu",
@@ -55,7 +74,12 @@ export function nilaiWaktu(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] 
   }
 
   const muat = selisihMnt(j.mulaiMuat, j.selesaiMuat);
-  if (muat !== null) {
+  if (muat !== null && muat < 0) {
+    hasil.push({
+      kode: "lama_muat", bahasan: "waktu", tingkat: "tidak_dinilai", pihak: "info",
+      judul: "Lama muat tidak dinilai — jam selesai muat tercatat sebelum jam mulai muat",
+    });
+  } else if (muat !== null) {
     hasil.push({
       kode: "lama_muat",
       bahasan: "waktu",
@@ -65,7 +89,14 @@ export function nilaiWaktu(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] 
     });
   }
 
-  if (j.tiba) {
+  if (j.tiba?.sumber === "OTOMATIS") {
+    // Tiba otomatis = dicatat saat Cek Berangkat berikutnya, bukan jam tiba
+    // sebenarnya — tidak boleh dipakai menilai keterlambatan driver.
+    hasil.push({
+      kode: "tiba_telat", bahasan: "waktu", tingkat: "tidak_dinilai", pihak: "info",
+      judul: "Waktu tiba otomatis, tidak dinilai",
+    });
+  } else if (j.tiba) {
     const tiba = selisihMnt(j.estimasiKembali, j.tiba.jam);
     if (tiba !== null) {
       hasil.push({
@@ -95,6 +126,12 @@ export function nilaiKendaraan(m: MasukanKesimpulan, a: AmbangKesimpulan): Temua
   } else if (m.healthCheckGagalDimuat) {
     hcTingkat = "tidak_dinilai";
     hcJudul = "Health Check gagal dimuat — tidak dinilai";
+  } else if (m.adaDriver === false) {
+    hcTingkat = "tidak_dinilai";
+    hcJudul = "Jadwal tanpa driver — Health Check tidak dinilai";
+  } else if (!(Date.parse(m.jadwal.jamJadwal) >= HEALTH_CHECK_MULAI_MS)) {
+    hcTingkat = "tidak_dinilai";
+    hcJudul = "Jadwal sebelum Health Check berlaku (26 Nov 2026) — tidak dinilai";
   } else if (hc && hc.lolos) {
     hcTingkat = "baik";
     hcJudul = "Health Check lolos sebelum berangkat";
@@ -198,8 +235,14 @@ export function nilaiKelengkapan(m: MasukanKesimpulan, a: AmbangKesimpulan): Tem
       meter += jarakM({ lat: lat1, lng: lng1 }, { lat: lat2, lng: lng2 });
     }
     const gpsKm = meter / 1000;
-    if (gpsKm > 0) {
-      const odoKm = m.cekDatang.odometerKM - m.cekBerangkat.odometerKM;
+    const odoKm = m.cekDatang.odometerKM - m.cekBerangkat.odometerKM;
+    if (gpsKm > 0 && sinyalHilang(m.jejak.analisis?.catatan).length > 0) {
+      // Jarak GPS kurang selama sinyal hilang — perbandingan tidak adil.
+      hasil.push({
+        kode: "selisih_km", bahasan: "kelengkapan", tingkat: "tidak_dinilai", pihak: "info",
+        judul: `Selisih odometer tidak dinilai — sinyal GPS hilang, jarak GPS (${Math.round(gpsKm)} km) tidak lengkap`,
+      });
+    } else if (gpsKm > 0) {
       const persen = (Math.abs(odoKm - gpsKm) / gpsKm) * 100;
       const lewat = persen > a.selisihKmPersen;
       hasil.push({
@@ -223,6 +266,15 @@ export function nilaiKelengkapan(m: MasukanKesimpulan, a: AmbangKesimpulan): Tem
  * (satu titik waktu) yang jatuh di dalam berhenti menjelaskan seluruh berhenti.
  */
 export function menitTakTertutup(
+  b: { mulai: string; selesai: string },
+  catatan: CatatanDriver,
+  sekarang?: string
+): number {
+  return Math.round(msTakTertutup(b, catatan, sekarang) / MS_MENIT);
+}
+
+/** Seperti menitTakTertutup, dalam milidetik tanpa pembulatan. */
+function msTakTertutup(
   b: { mulai: string; selesai: string },
   catatan: CatatanDriver,
   sekarang?: string
@@ -254,26 +306,35 @@ export function menitTakTertutup(
     if (hi > mulai) tertutup += hi - mulai;
     akhir = Math.max(akhir, hi);
   }
-  return Math.round((e - s - tertutup) / MS_MENIT);
+  return e - s - tertutup;
 }
 
 function nilaiNgebut(j: NonNullable<MasukanKesimpulan["jejak"]>, a: AmbangKesimpulan): Temuan {
   const { titik, waktu, kecepatan } = j;
+  const cepat = (i: number) => (kecepatan[i] ?? 0) >= a.ngebutKmj && waktu[i] != null;
   let total = 0; // ms
   let puncak = 0;
+  // Puncak masalah hanya bila ≥ 2 sampel BERUNTUN di atas ambang masalah
+  // (satu sampel bisa lonjakan GPS).
+  let puncakBeruntun = false;
   let fokus: Temuan["fokus"];
   let jumlah = 0;
   for (let i = 0; i < titik.length; i++) {
-    if ((kecepatan[i] ?? 0) < a.ngebutKmj || waktu[i] == null) continue;
+    if (!cepat(i)) continue;
+    // Satu ruas ngebut berakhir saat kecepatan turun ATAU ada jeda sinyal
+    // (≥ SINYAL_HILANG_MS): waktu tanpa data bukan waktu ngebut.
     let k = i;
-    while (k + 1 < titik.length && (kecepatan[k + 1] ?? 0) >= a.ngebutKmj && waktu[k + 1] != null) k++;
-    total += waktu[k]! - waktu[i]!;
+    while (k + 1 < titik.length && cepat(k + 1) && waktu[k + 1]! - waktu[k]! < SINYAL_HILANG_MS) {
+      total += Math.min(Math.max(0, waktu[k + 1]! - waktu[k]!), JEDA_NGEBUT_MAKS_MS);
+      k++;
+    }
     jumlah++;
     for (let p = i; p <= k; p++) {
       if ((kecepatan[p] ?? 0) > puncak) {
         puncak = kecepatan[p]!;
         fokus = { lat: titik[p][0], lng: titik[p][1] };
       }
+      if (p < k && kecepatan[p]! >= a.ngebutMasalahKmj && kecepatan[p + 1]! >= a.ngebutMasalahKmj) puncakBeruntun = true;
     }
     i = k;
   }
@@ -281,7 +342,7 @@ function nilaiNgebut(j: NonNullable<MasukanKesimpulan["jejak"]>, a: AmbangKesimp
     return { kode: "ngebut", bahasan: "perilaku", tingkat: "baik", pihak: "driver", judul: `Tidak ada kecepatan ≥ ${a.ngebutKmj} km/j` };
   }
   const menit = total / MS_MENIT;
-  const masalah = puncak >= a.ngebutMasalahKmj || menit >= a.ngebutMasalahMnt;
+  const masalah = puncakBeruntun || menit >= a.ngebutMasalahMnt;
   return {
     kode: "ngebut",
     bahasan: "perilaku",
@@ -303,8 +364,13 @@ export function nilaiPerilaku(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan
   const hasil: Temuan[] = [nilaiNgebut(j, a)];
 
   // Berhenti di luar pabrik/tujuan yang tak dijelaskan catatan driver.
+  // Singgah yang diduga lokasi drop sebenarnya (kandidatDrop) adalah bongkar
+  // di pin yang salah — sudah dilaporkan sebagai drop_meleset, bukan berhenti.
   const kandidat = j.analisis.berhenti.filter(
-    (b) => (b.jenis === "di_jalur" || b.jenis === "menyimpang") && b.menit >= a.berhentiMinMnt
+    (b) =>
+      (b.jenis === "di_jalur" || b.jenis === "menyimpang") &&
+      b.menit >= a.berhentiMinMnt &&
+      !j.analisis.kandidatDrop.has(b.mulai)
   );
   let total = 0;
   let terbesar: { menit: number; lat: number; lng: number } | null = null;
@@ -327,23 +393,49 @@ export function nilaiPerilaku(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan
   });
 
   // Keluar jalur yang bukan menuju drop mitra.
-  let keluarAda = false;
-  for (const c of j.analisis.catatan) {
-    if (c.jenis !== "keluar_jalur" || c.menujuDrop.length > 0) continue;
-    keluarAda = true;
-    const km = c.tempuhM / 1000;
-    const ringan = km < a.keluarJalurKm && c.menit <= a.keluarJalurMnt;
+  if (!j.adaRencana) {
     hasil.push({
-      kode: "keluar_jalur",
-      bahasan: "perilaku",
-      tingkat: ringan ? "perhatian" : "masalah",
-      pihak: "driver",
-      judul: `Keluar jalur ${km.toFixed(1)} km selama ${c.menit} menit (${jamWib(c.mulai)}-${jamWib(c.selesai)})`,
-      fokus: { lat: c.lat, lng: c.lng },
+      kode: "keluar_jalur", bahasan: "perilaku", tingkat: "tidak_dinilai", pihak: "info",
+      judul: "Rute rencana tidak tersedia — keluar jalur tidak dinilai",
     });
-  }
-  if (!keluarAda) {
-    hasil.push({ kode: "keluar_jalur", bahasan: "perilaku", tingkat: "baik", pihak: "driver", judul: "Tidak keluar jalur" });
+  } else {
+    let keluarAda = false;
+    for (const c of j.analisis.catatan) {
+      if (c.jenis !== "keluar_jalur" || c.menujuDrop.length > 0) continue;
+      keluarAda = true;
+      // Jarak TAMBAHAN = tempuh di luar jalur − garis lurus masuk→keluar
+      // (armada tetap harus menempuh jarak itu walau lewat jalan lain).
+      const tambahKm = Math.max(0, c.tempuhM - jarakM(c.awal, c.akhir)) / 1000;
+      // Menit yang tertutup catatan Istirahat/BBM/SOS tidak dihitung.
+      const durasiAda = Date.parse(c.selesai) > Date.parse(c.mulai);
+      const sisaMs = durasiAda ? msTakTertutup(c, m.catatan, m.sekarang) : null;
+      const menit = sisaMs == null ? c.menit : Math.round(sisaMs / MS_MENIT);
+      const rentang = `${jamWib(c.mulai)}-${jamWib(c.selesai)}`;
+      if (sisaMs != null && sisaMs <= 0) {
+        hasil.push({
+          kode: "keluar_jalur", bahasan: "perilaku", tingkat: "info", pihak: "info",
+          judul: `Keluar jalur ${rentang} tertutup catatan Istirahat/BBM/SOS`,
+          fokus: { lat: c.lat, lng: c.lng },
+        });
+        continue;
+      }
+      const ringan = tambahKm < a.keluarJalurKm && menit <= a.keluarJalurMnt;
+      hasil.push({
+        kode: "keluar_jalur",
+        bahasan: "perilaku",
+        tingkat: ringan ? "perhatian" : "masalah",
+        pihak: "driver",
+        judul: `Keluar jalur, tambahan ${tambahKm.toFixed(1)} km selama ${menit} menit (${rentang})`,
+        rincian:
+          menit < c.menit
+            ? `Tempuh ${(c.tempuhM / 1000).toFixed(1)} km; ${c.menit - menit} menit tertutup catatan Istirahat/BBM/SOS`
+            : `Tempuh ${(c.tempuhM / 1000).toFixed(1)} km di luar jalur`,
+        fokus: { lat: c.lat, lng: c.lng },
+      });
+    }
+    if (!keluarAda) {
+      hasil.push({ kode: "keluar_jalur", bahasan: "perilaku", tingkat: "baik", pihak: "driver", judul: "Tidak keluar jalur" });
+    }
   }
 
   const aktual = j.analisis.urutanAktual;
@@ -378,6 +470,7 @@ export function nilaiPengiriman(m: MasukanKesimpulan, a: AmbangKesimpulan): Temu
   const hasil: Temuan[] = [];
 
   if (m.jejak) {
+    const hilang = sinyalHilang(m.jejak.analisis.catatan);
     const urut = [...m.jejak.analisis.masalahPerTujuan].sort(
       ([x], [y]) => (m.tujuan.find((t) => t.id === x)?.nomor ?? x) - (m.tujuan.find((t) => t.id === y)?.nomor ?? y)
     );
@@ -388,6 +481,21 @@ export function nilaiPengiriman(m: MasukanKesimpulan, a: AmbangKesimpulan): Temu
         switch (x.jenis) {
           case "tidak_didatangi": {
             const kendala = m.catatan.terkendala.find((k) => k.jadwalDetailId === id);
+            // Jeda sinyal GPS yang garis lurusnya lewat dekat pin: armada bisa
+            // saja singgah di sana tanpa terekam — tidak dinilai.
+            const pin = t && t.lat != null && t.lng != null ? { lat: t.lat, lng: t.lng } : null;
+            const sinyalDekat =
+              !kendala &&
+              pin != null &&
+              hilang.some((c) => (jarakKeGarisM(pin, [c.awal, { lat: c.lat, lng: c.lng }]) ?? Infinity) <= RADIUS_SINYAL_TUJUAN_M);
+            if (sinyalDekat) {
+              hasil.push({
+                kode: "tidak_didatangi", bahasan: "pengiriman", tingkat: "tidak_dinilai", pihak: "info",
+                judul: `${nama} tidak dinilai — sinyal GPS hilang di sekitar tujuan`,
+                fokus: { lat: x.lat, lng: x.lng },
+              });
+              break;
+            }
             hasil.push({
               kode: "tidak_didatangi", bahasan: "pengiriman",
               tingkat: kendala ? "perhatian" : "masalah", pihak: "driver",

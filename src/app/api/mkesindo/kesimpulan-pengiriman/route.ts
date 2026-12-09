@@ -42,7 +42,8 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: "Tidak diizinkan" }, { status: 403 });
   }
   const body = await req.json().catch(() => null);
-  if (body == null || typeof body !== "object") {
+  // Hanya objek biasa — array / objek lain ditolak, bukan diam-diam jadi bawaan.
+  if (body == null || typeof body !== "object" || Array.isArray(body) || Object.getPrototypeOf(body) !== Object.prototype) {
     return NextResponse.json({ error: "Data tidak valid" }, { status: 400 });
   }
   try {

@@ -66,6 +66,9 @@ export interface MasukanKesimpulan {
   // Status Health Check gagal dimuat (jaringan/server) — D14 tidak dinilai,
   // bukan dianggap "tidak ada Health Check".
   healthCheckGagalDimuat?: boolean;
+  // Jadwal punya driver (Health Check hanya berlaku untuk driver). false =
+  // D14 tidak dinilai; tidak diisi = dianggap ada driver.
+  adaDriver?: boolean;
   jumlahBan: JumlahBan;
   jejak: {
     analisis: AnalisisJejak;
@@ -73,8 +76,12 @@ export interface MasukanKesimpulan {
     waktu: (number | null)[];
     kecepatan: (number | null)[];
     final: boolean;
+    // Rute rencana tersedia (≥ 2 titik) — tanpa rencana, keluar jalur tidak
+    // bisa dihitung sehingga tidak dinilai.
+    adaRencana: boolean;
   } | null;
-  tujuan: { id: number; nomor: number; nama: string }[];
+  // lat/lng = pin tujuan (untuk memeriksa sinyal hilang di sekitarnya).
+  tujuan: { id: number; nomor: number; nama: string; lat?: number | null; lng?: number | null }[];
   catatan: CatatanDriver;
 }
 
