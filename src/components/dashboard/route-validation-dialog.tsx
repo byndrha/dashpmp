@@ -73,6 +73,7 @@ import {
   getJadwalTotalReturAction,
 } from "@/app/mkesindo/(dashboard)/delivery/actions";
 import { HealthCheckDialog, StatusHealthCheck } from "@/components/dashboard/health-check-dialog";
+import { CatatanJadwal } from "@/components/dashboard/catatan-jadwal";
 import { layakBerangkat } from "@/lib/health-check-driver";
 import type { HealthCheckRow } from "@/lib/queries/driver-health-check";
 import type { PriceLevelOption } from "@/lib/queries/mitra";
@@ -2140,6 +2141,9 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                       {driverId !== "" && <StatusHealthCheck row={healthCheck} dimuat={healthCheckDimuat} galat={healthCheckGalat} />}
                     </span>
                   )}
+                  {/* Catatan singkat opsional: di kanan jarak tempuh (Draft)
+                      atau di kanan status Health Check (sudah Terbit). */}
+                  {jadwalId != null && <CatatanJadwal jadwalId={jadwalId} capturing={capturing} />}
                 </p>
               )}
             </DialogTitle>
