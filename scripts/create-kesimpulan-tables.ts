@@ -21,6 +21,25 @@ async function main() {
     )
   `);
   console.log("kesimpulan_pengaturan siap.");
+
+  // Data referensi global (bukan per perusahaan): usaha dari Overture Places.
+  await pg.query(`
+    CREATE TABLE IF NOT EXISTS tempat_overture (
+      id TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      kategori TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      lat DOUBLE PRECISION NOT NULL,
+      lng DOUBLE PRECISION NOT NULL,
+      alamat TEXT,
+      rilis TEXT NOT NULL,
+      diimpor_pada TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await pg.query(
+    `CREATE INDEX IF NOT EXISTS tempat_overture_lat_lng_idx ON tempat_overture (lat, lng)`,
+  );
+  console.log("tempat_overture siap.");
 }
 
 main()
