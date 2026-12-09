@@ -138,3 +138,19 @@ export async function getMultiPointRoute(points: Coordinate[]): Promise<MultiPoi
     legs,
   };
 }
+
+/**
+ * Matriks penuh durasi (detik) & jarak (meter) antar-semua titik — dipakai
+ * optimasi urutan rute (lib/optimasi-rute.ts). Pasangan yang tidak
+ * terjangkau bernilai null dari OSRM dan diganti angka sangat besar.
+ */
+export async function getMatriksPenuh(points: Coordinate[]): Promise<{ durasi: number[][]; jarak: number[][] }> {
+  const coords = points.map((p) => `${p.lng},${p.lat}`).join(";");
+  const url = `${OSRM_BASE_URL}/table/v1/driving/${coords}?annotations=duration,distance`;
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`OSRM table request failed: ${res.status}`);
+  const data = await res.json();
+  if (data.code !== "Ok") throw new Error(`OSRM error: ${data.code}`);
+  const bersih = (m: (number | null)[][]) => m.map((baris) => baris.map((v) => (v == null ? 1e9 : v)));
+  return { durasi: bersih(data.durations), jarak: bersih(data.distances) };
+}
