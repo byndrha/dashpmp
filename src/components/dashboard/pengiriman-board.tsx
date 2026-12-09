@@ -40,6 +40,7 @@ import { PratinjauBagikanRute, type BagianRute } from "@/components/dashboard/pr
 import { ROLLOVER_HOUR, shiftDateISO, resolveBusinessDateTime, naiveWibTransDateToUtcInstant } from "@/lib/business-date";
 import { cn } from "@/lib/utils";
 import type { ArmadaRow, ArmadaInput } from "@/lib/queries/armada";
+import { jumlahBanArmada } from "@/lib/vehicle-check-types";
 import type { ArmadaGpsRingkas } from "@/lib/queries/armada-gps";
 import type { ExpeditionVehicleOption } from "@/lib/queries/expedition";
 import type {
@@ -1678,6 +1679,7 @@ export function PengirimanBoard({
   todayISO,
   expeditionOptions,
   gpsArmada = [],
+  bolehAturKesimpulan = false,
 }: {
   armada: ArmadaRow[];
   gpsArmada?: ArmadaGpsRingkas[];
@@ -1690,6 +1692,8 @@ export function PengirimanBoard({
   businessDate: string;
   todayISO: string;
   expeditionOptions: ExpeditionVehicleOption[];
+  // Izin ubah ambang Kesimpulan Pengiriman (Validasi Rute).
+  bolehAturKesimpulan?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -2226,6 +2230,8 @@ export function PengirimanBoard({
         kapasitasMaks={openArmada?.KapasitasMaks ?? null}
         jenisBBM={openArmada?.JenisBBM ?? null}
         biayaBBMPerLiter={openArmada?.BiayaBBMPerLiter ?? null}
+        jumlahBan={openArmada ? jumlahBanArmada(openArmada) : undefined}
+        bolehAturKesimpulan={bolehAturKesimpulan}
         onOpenChange={(open) => !open && setDetailJadwalId(null)}
         onDeleted={() => setDetailJadwalId(null)}
         salesOrderEditSignal={salesOrderEditSignal}
