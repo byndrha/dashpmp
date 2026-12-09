@@ -7,7 +7,7 @@ import { SortableContext, useSortable, arrayMove, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound, Lock, LockOpen } from "lucide-react";
+import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound, Lock, LockOpen, ListCollapse } from "lucide-react";
 import { SerahEsKristal } from "@/components/icons/serah-barang";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -128,6 +128,7 @@ function formatDurationMinutes(totalMinutes: number): string {
 const LOKASI_UTAMA = "utama";
 // Lebar panel kiri melayang di mode peta latar penuh (px).
 const LEBAR_PANEL_APUNG = 440;
+const LEBAR_LACI_KESIMPULAN = 380;
 
 function SortableStopRow({
   detail,
@@ -605,6 +606,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   const [portrait, setPortrait] = useState(false);
   // Mode melayang (opsi B): kotak Efektifitas lipat.
   const [efekBuka, setEfekBuka] = useState(false);
+  // Laci Kesimpulan Pengiriman di kanan peta (mode melayang), tertutup awalnya.
+  const [kesimpulanBuka, setKesimpulanBuka] = useState(false);
   // Tinggi kotak Bukti yang melayang di dasar peta (mode melayang) — kotak
   // pencarian, Efektifitas, dan pembingkaian rute naik setinggi ini.
   const [elBukti, setElBukti] = useState<HTMLDivElement | null>(null);
@@ -2499,7 +2502,6 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                 <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pt-2 pb-10">
                   {bagianDaftar}
                   {bagianTambah}
-                  {bagianKesimpulan}
                 </div>
                 <div
                   aria-hidden
@@ -2550,6 +2552,39 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
               >
                 {bagianBukti}
               </div>
+            )}
+            {/* Laci Kesimpulan Pengiriman: meluncur dari kanan, di atas kotak
+                Bukti. Tetap terpasang saat tertutup supaya data & penanda
+                penjualan di peta tetap ada. */}
+            {bagianKesimpulan && (
+              <>
+                <div
+                  id="laci-kesimpulan"
+                  inert={!kesimpulanBuka}
+                  aria-hidden={!kesimpulanBuka}
+                  className={cn(
+                    "absolute top-3 right-3 z-[1150] flex flex-col overflow-hidden rounded-xl border border-white/15 bg-popover/90 dark:bg-popover/80 shadow-2xl ring-1 ring-inset ring-white/5 backdrop-blur-[1px] backdrop-saturate-150 transition-[translate,opacity] duration-300 ease-out",
+                    kesimpulanBuka ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[calc(100%+1.5rem)] opacity-0"
+                  )}
+                  style={{ width: LEBAR_LACI_KESIMPULAN, bottom: 12 + ruangBukti }}
+                >
+                  <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-2">{bagianKesimpulan}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setKesimpulanBuka((v) => !v)}
+                  aria-expanded={kesimpulanBuka}
+                  aria-controls="laci-kesimpulan"
+                  title={kesimpulanBuka ? "Tutup Kesimpulan Pengiriman" : "Buka Kesimpulan Pengiriman"}
+                  className={cn(
+                    "absolute top-1/2 z-[1150] flex -translate-y-1/2 items-center justify-center rounded-l-lg border border-r-0 border-white/15 py-3 pr-1 pl-1.5 shadow-xl backdrop-blur-[1px] transition-[right,background-color] duration-300 ease-out",
+                    kesimpulanBuka ? "bg-primary text-primary-foreground" : "bg-popover/90 text-foreground hover:bg-popover dark:bg-popover/80"
+                  )}
+                  style={{ right: kesimpulanBuka ? 12 + LEBAR_LACI_KESIMPULAN : 0 }}
+                >
+                  <ListCollapse className="size-4" />
+                </button>
+              </>
             )}
           </div>
         ) : (
