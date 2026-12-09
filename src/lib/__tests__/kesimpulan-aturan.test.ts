@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AMBANG_BAWAAN } from "../kesimpulan/ambang";
-import { nilaiWaktu, nilaiKendaraan, nilaiKelengkapan, statusAkhir, nilaiKesimpulan } from "../kesimpulan/aturan";
+import {
+  nilaiWaktu, nilaiKendaraan, nilaiKelengkapan, nilaiPerilaku, nilaiPengiriman, menitTakTertutup,
+  statusAkhir, nilaiKesimpulan,
+} from "../kesimpulan/aturan";
 import type { MasukanKesimpulan, Temuan } from "../kesimpulan/tipe";
 import type { VehicleCheckRow } from "../vehicle-check-types";
-import type { AnalisisJejak } from "../analisis-jejak";
+import type { AnalisisJejak, CatatanPerjalanan, MasalahTujuan } from "../analisis-jejak";
+import type { BerhentiTerklasifikasi } from "../klasifikasi-berhenti";
 
 const jam = (hhmm: string) => `2026-12-09T${hhmm.replace(".", ":")}:00.000Z`;
 const A = AMBANG_BAWAAN;
@@ -132,4 +136,177 @@ test("nilaiKesimpulan mengurutkan: masalah, perhatian, info, tidak_dinilai, baik
   const idx = k.temuan.map((x) => urut.indexOf(x.tingkat));
   assert.deepEqual(idx, [...idx].sort((a, b) => a - b));
   assert.equal(k.status, "bermasalah");
+});
+
+// ---- Task 3: perilaku & proses pengiriman ----
+const ms = (hhmm: string) => Date.parse(jam(hhmm));
+
+function analisis(ubah: Partial<AnalisisJejak> = {}): AnalisisJejak {
+  return {
+    berhenti: [], bongkarPerTujuan: new Map(), kandidatDrop: new Map(), masalahPerTujuan: new Map(),
+    catatan: [], kunjungan: new Map(), urutanAktual: null, berhentiPeta: [], segmenKeluar: [], ...ubah,
+  };
+}
+
+function berhenti(mulai: string, selesai: string, jenis: BerhentiTerklasifikasi["jenis"] = "di_jalur"): BerhentiTerklasifikasi {
+  return {
+    mulai: jam(mulai), selesai: jam(selesai), menit: Math.round((ms(selesai) - ms(mulai)) / 60000),
+    lat: -7.5, lng: 111.5, jenis, tujuan: null, jarakTujuanM: null, jarakRencanaM: null,
+  };
+}
+
+function jejakDari(
+  an: Partial<AnalisisJejak> = {},
+  kec: { waktu: string; kmj: number }[] = [],
+): NonNullable<MasukanKesimpulan["jejak"]> {
+  return {
+    analisis: analisis(an),
+    titik: kec.map((_, i) => [-7.5 + i * 0.001, 111.5] as [number, number]),
+    waktu: kec.map((k) => ms(k.waktu)),
+    kecepatan: kec.map((k) => k.kmj),
+    final: true,
+  };
+}
+
+const tj = [
+  { id: 1, nomor: 1, nama: "Toko A" },
+  { id: 2, nomor: 2, nama: "Toko B" },
+  { id: 3, nomor: 3, nama: "Toko C" },
+];
+
+test("jejak null: satu tanpa_jejak tidak_dinilai, tanpa tidak_didatangi", () => {
+  const per = nilaiPerilaku(masukan({}), A);
+  assert.equal(per.length, 1);
+  assert.equal(per[0].kode, "tanpa_jejak");
+  assert.equal(per[0].tingkat, "tidak_dinilai");
+  assert.equal(per[0].bahasan, "perilaku");
+  assert.equal(cari(nilaiPengiriman(masukan({}, { retur: 0 }), A), "tidak_didatangi"), undefined);
+});
+
+test("ngebut: puncak 85 selama 3 mnt perhatian; puncak 92 masalah; tidak ada baik", () => {
+  const seg = (puncak: number, akhir: string) => [
+    { waktu: "06.00", kmj: 50 }, { waktu: "06.10", kmj: 75 }, { waktu: "06.11", kmj: puncak },
+    { waktu: akhir, kmj: 72 }, { waktu: "06.20", kmj: 40 },
+  ];
+  const n = (puncak: number, akhir = "06.13") =>
+    cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, seg(puncak, akhir)) }), A), "ngebut")!;
+  const perhatian = n(85);
+  assert.equal(perhatian.tingkat, "perhatian");
+  assert.equal(perhatian.pihak, "driver");
+  assert.match(perhatian.judul, /85/);
+  assert.match(perhatian.judul, /3 menit/);
+  assert.ok(perhatian.fokus);
+  assert.equal(n(92).tingkat, "masalah");
+  // total >= 70 km/j selama 11 mnt, puncak 80 → masalah
+  const lama = n(80, "06.21");
+  assert.equal(lama.tingkat, "masalah");
+  const tenang = cari(nilaiPerilaku(masukan({ jejak: jejakDari({}, [{ waktu: "06.00", kmj: 50 }, { waktu: "06.05", kmj: 60 }]) }), A), "ngebut")!;
+  assert.equal(tenang.tingkat, "baik");
+});
+
+test("menitTakTertutup: istirahat 20 dari 40 → 20; 25 → 15; tanpa catatan → 40", () => {
+  const b = berhenti("06.00", "06.40");
+  const kosong = { istirahat: [], bbm: [], sos: [], terkendala: [] };
+  const ist = (mulai: string, selesai: string | null) => ({ ...kosong, istirahat: [{ mulai: jam(mulai), selesai: selesai ? jam(selesai) : null, keterangan: "x" }] });
+  assert.equal(menitTakTertutup(b, kosong), 40);
+  assert.equal(menitTakTertutup(b, ist("06.05", "06.25")), 20);
+  assert.equal(menitTakTertutup(b, ist("06.05", "06.30")), 15);
+  assert.equal(menitTakTertutup(b, ist("05.30", "06.10")), 30);
+  assert.equal(menitTakTertutup(b, ist("06.20", null), jam("12.00")), 20);
+  assert.equal(menitTakTertutup(b, { ...kosong, bbm: [{ mulai: jam("06.00"), selesai: jam("06.40") }] }), 0);
+  assert.equal(menitTakTertutup(b, { ...kosong, sos: [{ waktu: jam("06.10"), jenis: "BAN_BOCOR" }] }), 0);
+});
+
+test("berhenti_tanpa_catatan: ambang 15/45, jenis & durasi minimum, istirahat", () => {
+  const n = (bs: BerhentiTerklasifikasi[], catatan = masukan().catatan) =>
+    cari(nilaiPerilaku(masukan({ jejak: jejakDari({ berhenti: bs }), catatan }), A), "berhenti_tanpa_catatan")!;
+  assert.equal(n([berhenti("06.00", "06.40")]).tingkat, "perhatian");
+  assert.equal(n([berhenti("06.00", "06.40")]).pihak, "driver");
+  const istirahat = (selesai: string) => ({ ...masukan().catatan, istirahat: [{ mulai: jam("06.00"), selesai: jam(selesai), keterangan: "makan" }] });
+  assert.equal(n([berhenti("06.00", "06.40")], istirahat("06.20")).tingkat, "perhatian");
+  assert.equal(n([berhenti("06.00", "06.40")], istirahat("06.25")).tingkat, "baik");
+  assert.equal(n([berhenti("06.00", "06.30"), berhenti("07.00", "07.30")]).tingkat, "masalah");
+  assert.equal(n([berhenti("06.00", "06.40", "pabrik"), berhenti("07.00", "07.40", "bongkar")]).tingkat, "baik");
+  assert.equal(n([berhenti("06.00", "06.04")]).tingkat, "baik");
+  assert.equal(n([berhenti("06.00", "06.40", "menyimpang")]).tingkat, "perhatian");
+  const terbuka = { ...masukan().catatan, istirahat: [{ mulai: jam("06.00"), selesai: null, keterangan: "x" }] };
+  assert.equal(n([berhenti("06.00", "06.40")], terbuka).tingkat, "baik");
+});
+
+test("keluar_jalur: menujuDrop diabaikan; 3 km/10 mnt perhatian; 6 km masalah", () => {
+  const kj = (tempuhM: number, menit: number, menujuDrop: { id: number; nama: string; nomor: number; lat: number; lng: number }[] = []): CatatanPerjalanan => ({
+    jenis: "keluar_jalur", mulai: jam("06.00"), selesai: jam("06.10"), menit, tempuhM, maksM: 800,
+    lat: -7.6, lng: 111.6, singgah: [], menujuDrop,
+  });
+  const n = (c: CatatanPerjalanan) => nilaiPerilaku(masukan({ jejak: jejakDari({ catatan: [c] }) }), A).filter((x) => x.kode === "keluar_jalur");
+  const drop = [{ id: 1, nama: "Toko A", nomor: 1, lat: 0, lng: 0 }];
+  assert.equal(n(kj(9000, 40, drop))[0].tingkat, "baik");
+  assert.equal(n(kj(3000, 10))[0].tingkat, "perhatian");
+  assert.equal(n(kj(3000, 10))[0].pihak, "driver");
+  assert.ok(n(kj(3000, 10))[0].fokus);
+  assert.equal(n(kj(6000, 10))[0].tingkat, "masalah");
+  assert.equal(n(kj(3000, 20))[0].tingkat, "masalah");
+});
+
+test("urutan_beda: info bila urutan aktual berbeda", () => {
+  const u = (urutanAktual: AnalisisJejak["urutanAktual"]) =>
+    cari(nilaiPerilaku(masukan({ jejak: jejakDari({ urutanAktual }), tujuan: tj }), A), "urutan_beda");
+  const t = u([{ ...tj[1], lat: 0, lng: 0 }, { ...tj[0], lat: 0, lng: 0 }])!;
+  assert.equal(t.tingkat, "info");
+  assert.match(t.judul, /#2.*#1/);
+  assert.equal(u(null), undefined);
+});
+
+test("sinyal_hilang: tidak_dinilai, data tidak lengkap (kelengkapan)", () => {
+  const c: CatatanPerjalanan = { jenis: "sinyal_hilang", mulai: jam("06.00"), selesai: jam("06.20"), menit: 20, lompatM: 4000, lat: -7.5, lng: 111.5 };
+  const t = cari(nilaiPerilaku(masukan({ jejak: jejakDari({ catatan: [c] }) }), A), "sinyal_hilang")!;
+  assert.equal(t.tingkat, "tidak_dinilai");
+  assert.equal(t.bahasan, "kelengkapan");
+  assert.match(t.judul, /data tidak lengkap/);
+});
+
+function masalah(m: MasalahTujuan, id = 1, ubah: Partial<MasukanKesimpulan> = {}) {
+  return nilaiPengiriman(
+    masukan({ jejak: jejakDari({ masalahPerTujuan: new Map([[id, [m]]]) }), tujuan: tj, ...ubah }),
+    A
+  );
+}
+
+test("tidak_didatangi: masalah; dengan Terkendala perhatian + alasan", () => {
+  const m: MasalahTujuan = { jenis: "tidak_didatangi", jarakM: 5000, waktu: null, lat: -7.4, lng: 111.4 };
+  const t = cari(masalah(m), "tidak_didatangi")!;
+  assert.equal(t.tingkat, "masalah");
+  assert.equal(t.pihak, "driver");
+  assert.match(t.judul, /Toko A/);
+  const k = cari(masalah(m, 1, { catatan: { ...masukan().catatan, terkendala: [{ jadwalDetailId: 1, alasan: "Lokasi tutup" }] } }), "tidak_didatangi")!;
+  assert.equal(k.tingkat, "perhatian");
+  assert.match(k.rincian ?? "", /Lokasi tutup/);
+});
+
+test("hanya_melintas, drop_meleset, bongkar_lama, pin_di_pabrik", () => {
+  const mel = cari(masalah({ jenis: "hanya_melintas", jarakM: 30, waktu: null, lat: 1, lng: 2 }), "hanya_melintas")!;
+  assert.equal(mel.tingkat, "perhatian");
+  assert.equal(mel.pihak, "driver");
+  const kandidat = berhenti("06.00", "06.10");
+  const dm = cari(masalah({ jenis: "drop_meleset", kandidat, jarakM: 400, arah: "utara", lintasM: 20 }), "drop_meleset")!;
+  assert.equal(dm.tingkat, "perhatian");
+  assert.equal(dm.pihak, "data_mitra");
+  assert.match(dm.judul, /400 m/);
+  const bl = cari(masalah({ jenis: "bongkar_lama", menit: 42 }), "bongkar_lama")!;
+  assert.equal(bl.tingkat, "info");
+  assert.match(bl.judul, /42 menit/);
+  const pp = cari(masalah({ jenis: "pin_di_pabrik", jarakM: 50 }), "pin_di_pabrik")!;
+  assert.equal(pp.tingkat, "perhatian");
+  assert.equal(pp.pihak, "data_mitra");
+  assert.equal(pp.bahasan, "pengiriman");
+});
+
+test("retur: 40 dari 359 = 11% perhatian; 20 dari 359 baik; muatan 0 tanpa temuan", () => {
+  const r = (retur: number, muatan: number) => cari(nilaiPengiriman(masukan({}, { retur, muatan }), A), "retur");
+  assert.equal(r(40, 359)!.tingkat, "perhatian");
+  assert.equal(r(40, 359)!.pihak, "info");
+  assert.match(r(40, 359)!.judul, /11%/);
+  assert.equal(r(20, 359)!.tingkat, "baik");
+  assert.equal(r(100, 359)!.tingkat, "masalah");
+  assert.equal(r(5, 0), undefined);
 });
