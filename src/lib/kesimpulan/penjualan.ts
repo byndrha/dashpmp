@@ -123,6 +123,46 @@ export function pilihCalonMitra(
   return hasil.sort((x, y) => x.jarakM - y.jarakM || y.confidence - x.confidence);
 }
 
+// Jenis usaha calon mitra dalam bahasa sehari-hari (kategori Overture →
+// label singkat). Kategori di luar daftar: garis bawah jadi spasi.
+const LABEL_KATEGORI: Record<string, string> = {
+  restaurant: "Rumah makan",
+  indonesian_restaurant: "Rumah makan Indonesia",
+  diner: "Warung makan",
+  coffee_shop: "Kedai kopi",
+  cafe: "Kafe",
+  grocery_store: "Toko kelontong",
+  convenience_store: "Minimarket",
+  chicken_restaurant: "Rumah makan ayam",
+  bakery: "Toko roti",
+  fast_food_restaurant: "Restoran cepat saji",
+  food_court: "Pujasera",
+  tea_room: "Kedai teh",
+  seafood_restaurant: "Rumah makan seafood",
+  bar: "Bar",
+  food_and_drink: "Usaha makanan & minuman",
+  food_truck_stand: "Gerobak / food truck",
+  fishmonger: "Penjual ikan",
+  food_beverage_distributor: "Distributor makanan & minuman",
+  farmers_market: "Pasar tani",
+  smoothie_juice_bar: "Kedai jus",
+  ice_cream_shop: "Toko es krim",
+  dessert_shop: "Toko kudapan manis",
+  food_and_beverage_store: "Toko makanan & minuman",
+  bubble_tea_shop: "Kedai boba",
+  shaved_ice_shop: "Kedai es serut",
+  night_market: "Pasar malam",
+  wholesale_grocer: "Grosir sembako",
+  butcher_shop: "Toko daging",
+};
+
+export function labelJenisUsaha(kategori: string): string {
+  const label = LABEL_KATEGORI[kategori];
+  if (label) return label;
+  const teks = kategori.replace(/_/g, " ");
+  return teks.charAt(0).toUpperCase() + teks.slice(1);
+}
+
 export function tautanGoogleMaps(lat: number, lng: number): string {
   return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 }

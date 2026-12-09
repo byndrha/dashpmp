@@ -13,7 +13,6 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardCheck,
-  ExternalLink,
   Info,
   MinusCircle,
   RotateCcw,
@@ -22,6 +21,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { TautanGoogleMaps } from "@/components/ui/ikon-google-maps";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -32,6 +32,7 @@ import { AMBANG_BAWAAN, type AmbangKesimpulan, type AmbangTiga } from "@/lib/kes
 import {
   pilihCalonMitra,
   pilihMitraSekitar,
+  labelJenisUsaha,
   tautanGoogleMaps,
   type KelompokMitra,
 } from "@/lib/kesimpulan/penjualan";
@@ -47,6 +48,8 @@ export interface PenandaPenjualan {
   lat: number;
   lng: number;
   kelompok?: KelompokMitra;
+  /** Jenis usaha calon mitra (label siap tampil). */
+  jenisUsaha?: string;
 }
 
 type Titik = { lat: number; lng: number };
@@ -211,7 +214,7 @@ export function KesimpulanPengiriman({
   const penanda = useMemo<PenandaPenjualan[]>(
     () => [
       ...mitra.slice(0, batasMitra).map((m) => ({ jenis: "mitra" as const, id: m.bpId, nama: m.nama, lat: m.lat, lng: m.lng, kelompok: m.kelompok })),
-      ...calon.slice(0, batasCalon).map((c) => ({ jenis: "calon" as const, id: c.id, nama: c.nama, lat: c.lat, lng: c.lng })),
+      ...calon.slice(0, batasCalon).map((c) => ({ jenis: "calon" as const, id: c.id, nama: c.nama, lat: c.lat, lng: c.lng, jenisUsaha: labelJenisUsaha(c.kategori) })),
     ],
     [mitra, calon, batasMitra, batasCalon]
   );
@@ -419,7 +422,7 @@ export function KesimpulanPengiriman({
             )}
 
             <p className="mt-1 font-medium">
-              Calon mitra (Overture) <span className="text-muted-foreground">({calon.length})</span>
+              Calon mitra <span className="text-muted-foreground">({calon.length})</span>
             </p>
             {calon.length === 0 ? (
               <p className="text-muted-foreground">Tidak ada calon mitra di sekitar jalur.</p>
@@ -436,19 +439,10 @@ export function KesimpulanPengiriman({
                     >
                       <span className="font-medium">{c.nama}</span>
                       <span className="text-[11px] text-muted-foreground">
-                        {[c.kategori.replace(/_/g, " "), `${formatJarakM(c.jarakM)} dari jalur`, c.alamat].filter(Boolean).join(" · ")}
+                        {[labelJenisUsaha(c.kategori), `${formatJarakM(c.jarakM)} dari jalur`, c.alamat].filter(Boolean).join(" · ")}
                       </span>
                     </button>
-                    {!ringkas && (
-                      <a
-                        href={tautanGoogleMaps(c.lat, c.lng)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex shrink-0 items-center gap-0.5 text-[11px] text-primary hover:underline"
-                      >
-                        Buka di Google Maps <ExternalLink className="size-3" />
-                      </a>
-                    )}
+                    {!ringkas && <TautanGoogleMaps href={tautanGoogleMaps(c.lat, c.lng)} />}
                   </li>
                 ))}
               </ul>

@@ -21,6 +21,7 @@ import {
   type FokusPeta,
 } from "@/components/dashboard/log-pergerakan";
 import type { MapStyle } from "@/lib/map-styles";
+import { TautanGoogleMaps } from "@/components/ui/ikon-google-maps";
 import { MapStyleSwitcher, MapZoomControl, MapAttribution } from "@/components/dashboard/map-controls";
 import { formatRelativeTime, formatTime } from "@/lib/format";
 import type { JadwalDetailRow } from "@/lib/queries/pengiriman-jadwal";
@@ -613,13 +614,10 @@ export function RouteMap({
               <strong>{p.nama}</strong>
               <br />
               {p.jenis === "calon" ? (
-                <>
-                  <span style={{ color: "#6b7280" }}>Calon mitra (Overture)</span>
-                  <br />
-                  <a href={tautanGoogleMaps(p.lat, p.lng)} target="_blank" rel="noopener noreferrer">
-                    Buka di Google Maps
-                  </a>
-                </>
+                <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ color: "#6b7280" }}>{p.jenisUsaha ?? "Calon mitra"}</span>
+                  <TautanGoogleMaps href={tautanGoogleMaps(p.lat, p.lng)} />
+                </span>
               ) : (
                 <span style={{ color: GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].warna }}>
                   Belum pesan · {GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].label}
