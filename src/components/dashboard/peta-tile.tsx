@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { TileLayer } from "react-leaflet";
 import { TILE_SOURCES, type MapStyle } from "@/lib/map-styles";
@@ -16,18 +16,57 @@ const LapisanVektor = dynamic(() => import("@/components/dashboard/lapisan-vekto
 // mengizinkan ~16 sekaligus, sehingga konteks milik peta MapLibre sendiri
 // ikut dibuang ("context lost", peta jadi kosong). Konteks uji juga
 // langsung dilepas.
+//
+// Syarat MapLibre v6: WebGL2 (WebGL1 saja TIDAK cukup — dulu ikut diloloskan)
+// dan Worker bertipe module (worker-nya file .mjs; browser lama tidak
+// mendukung, lalu tile diam "memuat" tanpa error → peta kosong).
 let webglTersedia: boolean | null = null;
 function cekWebgl(): boolean {
   if (webglTersedia != null) return webglTersedia;
   try {
     const c = document.createElement("canvas");
-    const gl = (c.getContext("webgl2") ?? c.getContext("webgl")) as WebGLRenderingContext | null;
-    webglTersedia = !!gl;
+    const gl = c.getContext("webgl2");
+    webglTersedia = !!gl && dukungWorkerModule();
     gl?.getExtension("WEBGL_lose_context")?.loseContext();
   } catch {
     webglTersedia = false;
   }
   return webglTersedia;
+}
+
+// Trik deteksi baku: browser yang mendukung { type: "module" } membaca
+// properti `type` saat Worker dibuat; yang tidak, mengabaikannya.
+function dukungWorkerModule(): boolean {
+  let dibaca = false;
+  try {
+    const opsi = {
+      get type() {
+        dibaca = true;
+        return "module" as const;
+      },
+    };
+    new Worker("data:,", opsi).terminate();
+  } catch {
+    // sebagian browser melempar untuk URL data: — yang penting `dibaca`
+  }
+  return dibaca;
+}
+
+// Sekali vektor gagal di device ini (gaya tak termuat, MapLibre tak bisa
+// dibuat, atau tidak selesai memuat dalam batas waktu), sisa sesi langsung
+// memakai raster — tanpa menunggu batas waktu lagi di tiap peta/gaya.
+let vektorRusak = false;
+const pendengarVektor = new Set<() => void>();
+function tandaiVektorRusak() {
+  if (vektorRusak) return;
+  vektorRusak = true;
+  pendengarVektor.forEach((f) => f());
+}
+function langgananVektor(f: () => void) {
+  pendengarVektor.add(f);
+  return () => {
+    pendengarVektor.delete(f);
+  };
 }
 const langgananKosong = () => () => {};
 
@@ -43,17 +82,10 @@ const langgananKosong = () => () => {};
 export function PetaTile({ mapStyle }: { mapStyle: MapStyle }) {
   const tile = TILE_SOURCES[mapStyle];
   const webgl = useSyncExternalStore(langgananKosong, cekWebgl, () => false);
-  // Dicatat per gaya: gaya Gelap gagal tidak boleh ikut memaksa Terang ke raster.
-  const [vektorGagal, setVektorGagal] = useState<ReadonlySet<MapStyle>>(() => new Set());
+  const rusak = useSyncExternalStore(langgananVektor, () => vektorRusak, () => false);
 
-  if (tile.vektor && webgl && !vektorGagal.has(mapStyle)) {
-    return (
-      <LapisanVektor
-        key={mapStyle}
-        vektor={tile.vektor}
-        onGagal={() => setVektorGagal((s) => new Set(s).add(mapStyle))}
-      />
-    );;
+  if (tile.vektor && webgl && !rusak) {
+    return <LapisanVektor key={mapStyle} vektor={tile.vektor} onGagal={tandaiVektorRusak} />;;
   }
   return (
     <>
