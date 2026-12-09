@@ -10,12 +10,16 @@
 // - kosong: status masih dimuat (`dimuat` false) — supaya status pengiriman
 //   lain tidak sempat tampil saat berpindah pengiriman.
 // Tooltip (komponen Tooltip aplikasi, bukan title bawaan browser) memuat
-// status, waktu pemeriksaan, dan alasan. File terpisah dari dialog supaya
-// papan tidak ikut memuat kode dialog/aksi server.
+// status, waktu pemeriksaan, dan daftar periksa hasil tiap butir (tensi,
+// alkohol, pandangan, SIM berlaku, SIM dibawa) dengan ikon bulat
+// lolos/gagal/peringatan — dinilai dengan aturan yang sama dengan
+// nilaiHealthCheck (lib/health-check-driver.ts). File terpisah dari dialog
+// supaya papan tidak ikut memuat kode dialog/aksi server.
 import type { ReactNode } from "react";
-import { Plus, User } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleMinus, CircleX, Plus, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatDate, formatTime } from "@/lib/format";
+import { BATAS_TENSI, hariIniWibISO, statusSim } from "@/lib/health-check-driver";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 export interface RingkasHealthCheck {
@@ -24,6 +28,15 @@ export interface RingkasHealthCheck {
   DiperiksaPada: string;
   AlasanGagal: string | null;
   AmbilAlihAlasan: string | null;
+  // Nilai yang diperiksa — opsional supaya pemanggil lama yang hanya
+  // membawa status tetap valid; tanpa nilai, tooltip memakai AlasanGagal.
+  Sistolik?: number | null;
+  Diastolik?: number | null;
+  KadarAlkohol?: number | null;
+  PandanganLolos?: boolean | null;
+  SimDibawa?: boolean;
+  SimBerlakuHingga?: string | null;
+  Catatan?: string | null;
 }
 
 type Nada = "lolos" | "gagal" | "belum" | "galat";
@@ -34,6 +47,110 @@ const WARNA: Record<Nada, { lencana: string; teks: string }> = {
   belum: { lencana: "bg-amber-400 text-amber-950", teks: "text-amber-600 dark:text-amber-400" },
   galat: { lencana: "bg-muted-foreground/40 text-background", teks: "text-muted-foreground" },
 };
+
+// ---- Daftar periksa per butir ----
+
+type HasilButir = "lolos" | "gagal" | "peringatan" | "kosong";
+
+const IKON_BUTIR: Record<HasilButir, { ikon: typeof CircleCheck; warna: string }> = {
+  lolos: { ikon: CircleCheck, warna: "text-emerald-600 dark:text-emerald-400" },
+  gagal: { ikon: CircleX, warna: "text-red-600 dark:text-red-400" },
+  peringatan: { ikon: CircleAlert, warna: "text-amber-600 dark:text-amber-400" },
+  kosong: { ikon: CircleMinus, warna: "text-muted-foreground" },
+};
+
+interface Butir {
+  label: string;
+  nilai: string;
+  hasil: HasilButir;
+}
+
+function butirHealthCheck(row: RingkasHealthCheck): Butir[] | null {
+  // Baris lama tanpa nilai ukur → tidak bisa disusun per butir.
+  if (row.Sistolik === undefined) return null;
+  const b = BATAS_TENSI;
+  const butir: Butir[] = [];
+
+  if (row.Sistolik == null || row.Diastolik == null) {
+    butir.push({ label: "Tekanan darah", nilai: "Belum diisi", hasil: "gagal" });
+  } else {
+    const ok =
+      row.Sistolik >= b.sistolikMin &&
+      row.Sistolik <= b.sistolikMaks &&
+      row.Diastolik >= b.diastolikMin &&
+      row.Diastolik <= b.diastolikMaks;
+    butir.push({
+      label: "Tekanan darah",
+      nilai: `${row.Sistolik}/${row.Diastolik} mmHg`,
+      hasil: ok ? "lolos" : "gagal",
+    });
+  }
+
+  if (row.KadarAlkohol == null) {
+    butir.push({ label: "Kadar alkohol", nilai: "Belum diisi", hasil: "gagal" });
+  } else {
+    butir.push({
+      label: "Kadar alkohol",
+      nilai: row.KadarAlkohol.toLocaleString("id-ID", { maximumFractionDigits: 3 }),
+      hasil: row.KadarAlkohol === 0 ? "lolos" : "gagal",
+    });
+  }
+
+  butir.push({
+    label: "Fokus pandangan",
+    nilai: row.PandanganLolos == null ? "Belum diisi" : row.PandanganLolos ? "Lolos" : "Tidak lolos",
+    hasil: row.PandanganLolos ? "lolos" : "gagal",
+  });
+
+  // Masa berlaku SIM dinilai terhadap TANGGAL PEMERIKSAAN (bukan hari ini),
+  // supaya tooltip menceritakan keadaan saat driver diperiksa.
+  if (!row.SimBerlakuHingga) {
+    butir.push({ label: "SIM berlaku", nilai: "Tidak ada", hasil: "gagal" });
+  } else {
+    const st = statusSim(
+      { jenisSim: "", nomorSim: null, berlakuHingga: row.SimBerlakuHingga },
+      hariIniWibISO(new Date(row.DiperiksaPada))
+    );
+    butir.push({
+      label: "SIM berlaku",
+      nilai: `s.d. ${formatDate(row.SimBerlakuHingga)}`,
+      hasil: st === "berlaku" ? "lolos" : st === "hampir_habis" ? "peringatan" : "gagal",
+    });
+  }
+
+  butir.push({
+    label: "SIM fisik dibawa",
+    nilai: row.SimDibawa ? "Ya" : "Tidak",
+    hasil: row.SimDibawa ? "lolos" : "gagal",
+  });
+
+  return butir;
+}
+
+function DaftarPeriksa({ butir }: { butir: Butir[] }) {
+  return (
+    <ul className="mt-1.5 flex flex-col gap-1">
+      {butir.map((x) => {
+        const { ikon: Ikon, warna } = IKON_BUTIR[x.hasil];
+        return (
+          <li key={x.label} className="flex items-center gap-1.5">
+            <Ikon className={cn("size-3.5 shrink-0", warna)} strokeWidth={2.5} />
+            <span className="text-muted-foreground">{x.label}</span>
+            <span
+              className={cn(
+                "ml-auto pl-3 font-medium tabular-nums",
+                x.hasil === "gagal" && "text-red-600 dark:text-red-400",
+                x.hasil === "peringatan" && "text-amber-600 dark:text-amber-400"
+              )}
+            >
+              {x.nilai}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function Lencana({
   nada,
@@ -70,7 +187,7 @@ function Lencana({
           <Plus className="size-3" strokeWidth={4} />
         )}
       </TooltipTrigger>
-      <TooltipContent side="top" className="max-w-72">
+      <TooltipContent side="top" className="max-w-72 min-w-56">
         <p className="flex items-center gap-1.5 font-semibold">
           <span className={cn("size-2 shrink-0 rounded-full", w.lencana)} />
           <span className="text-muted-foreground">Health Check</span>
@@ -114,7 +231,36 @@ export function StatusHealthCheck({
     );
   }
   const waktu = `${formatDate(row.DiperiksaPada)} ${formatTime(row.DiperiksaPada)}`;
-  if (row.Lolos) return <Lencana {...umum} nada="lolos" judul="Lolos" waktu={waktu} />;
+  const butir = butirHealthCheck(row);
+  const alasan = (row.AlasanGagal ?? "").split("; ").filter(Boolean);
+  const catatan = row.Catatan ? <p className="mt-1.5 border-t pt-1.5 text-muted-foreground italic">{row.Catatan}</p> : null;
+
+  const daftar = butir ? (
+    <DaftarPeriksa butir={butir} />
+  ) : alasan.length > 0 ? (
+    <ul className="list-disc pl-4 text-foreground">
+      {alasan.map((a) => (
+        <li key={a}>{a}</li>
+      ))}
+    </ul>
+  ) : null;
+
+  if (row.Lolos) {
+    return (
+      <Lencana
+        {...umum}
+        nada="lolos"
+        judul="Lolos"
+        waktu={waktu}
+        rincian={
+          <>
+            {daftar}
+            {catatan}
+          </>
+        }
+      />
+    );
+  }
   if (row.AmbilAlih) {
     return (
       <Lencana
@@ -123,14 +269,17 @@ export function StatusHealthCheck({
         judul="Diambil alih"
         waktu={waktu}
         rincian={
-          <p className="text-muted-foreground">
-            Lolos lewat kode ambil alih{row.AmbilAlihAlasan ? ` — ${row.AmbilAlihAlasan}` : ""}
-          </p>
+          <>
+            {daftar}
+            <p className="mt-1.5 text-muted-foreground">
+              Lolos lewat kode ambil alih{row.AmbilAlihAlasan ? ` — ${row.AmbilAlihAlasan}` : ""}
+            </p>
+            {catatan}
+          </>
         }
       />
     );
   }
-  const alasan = (row.AlasanGagal ?? "").split("; ").filter(Boolean);
   return (
     <Lencana
       {...umum}
@@ -139,14 +288,9 @@ export function StatusHealthCheck({
       waktu={waktu}
       rincian={
         <>
-          {alasan.length > 0 && (
-            <ul className="list-disc pl-4 text-foreground">
-              {alasan.map((a) => (
-                <li key={a}>{a}</li>
-              ))}
-            </ul>
-          )}
-          <p className="text-muted-foreground">Perlu periksa ulang data kesehatan pengiriman ini.</p>
+          {daftar}
+          <p className="mt-1.5 text-muted-foreground">Perlu periksa ulang data kesehatan pengiriman ini.</p>
+          {catatan}
         </>
       }
     />
