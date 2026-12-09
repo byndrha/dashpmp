@@ -27,7 +27,7 @@ const cacheGaya = new Map<string, Promise<StyleSpecification>>();
 // basemap dunia, kontur, dan hillshade — masing-masing maxLOD-nya beda.
 async function sumberTile(url: string): Promise<{ tiles: string[]; maxzoom: number }> {
   try {
-    const r = await fetch(`${url}?f=json`);
+    const r = await fetch(`${url}?f=json`, { signal: AbortSignal.timeout(BATAS_MUAT_MS) });
     const meta = (await r.json()) as { tiles?: string[]; maxLOD?: number };
     const tiles = meta.tiles?.length ? meta.tiles : ["tile/{z}/{y}/{x}.pbf"];
     return { tiles: tiles.map((t) => `${url}/${t}`), maxzoom: meta.maxLOD ?? 15 };
@@ -39,7 +39,7 @@ async function sumberTile(url: string): Promise<{ tiles: string[]; maxzoom: numb
 function muatGaya(v: VektorTile): Promise<StyleSpecification> {
   let p = cacheGaya.get(v.styleUrl);
   if (!p) {
-    p = fetch(v.styleUrl)
+    p = fetch(v.styleUrl, { signal: AbortSignal.timeout(BATAS_MUAT_MS) })
       .then((r) => {
         if (!r.ok) throw new Error(`Gaya peta gagal dimuat (${r.status})`);
         return r.json() as Promise<StyleSpecification>;
@@ -61,13 +61,36 @@ function muatGaya(v: VektorTile): Promise<StyleSpecification> {
   return p;
 }
 
+// Batas tunggu peta vektor sampai event "load" (gaya + sprite + tile
+// pertama). Di sebagian device (2026-12-09: mode Terang & Gelap sama-sama
+// kosong) MapLibre tidak pernah selesai memuat TANPA melempar error — mis.
+// worker gagal dibuat — sehingga tanpa batas waktu peta kosong selamanya.
+const BATAS_MUAT_MS = 15_000;
+
 // Lapisan peta dasar vektor (MapLibre GL) di dalam peta Leaflet. `onGagal`
-// dipanggil bila gaya gagal dimuat — pemanggil kembali ke tile raster.
+// dipanggil bila gaya gagal dimuat, MapLibre gagal dibuat, atau peta tidak
+// selesai dimuat dalam BATAS_MUAT_MS — pemanggil kembali ke tile raster
+// (PetaTile juga mengingatnya untuk sisa sesi, lihat tandaiVektorRusak).
 export function LapisanVektor({ vektor, onGagal }: { vektor: VektorTile; onGagal: () => void }) {
   const map = useMap();
   useEffect(() => {
     let batal = false;
     let lapisan: ReturnType<typeof maplibreGL> | null = null;
+    let pengawas: ReturnType<typeof setTimeout> | null = null;
+    const gagal = () => {
+      if (batal) return;
+      batal = true;
+      if (pengawas) clearTimeout(pengawas);
+      if (lapisan) {
+        try {
+          map.removeLayer(lapisan);
+        } catch {
+          // lapisan setengah jadi — abaikan, raster tetap dipasang
+        }
+        lapisan = null;
+      }
+      onGagal();
+    };
     muatGaya(vektor)
       .then((style) => {
         if (batal) return;
@@ -86,12 +109,16 @@ export function LapisanVektor({ vektor, onGagal }: { vektor: VektorTile; onGagal
         wadah.dataset.petaVektor = "memuat";
         mm.on("dataloading", () => (wadah.dataset.petaVektor = "memuat"));
         mm.on("idle", () => (wadah.dataset.petaVektor = "siap"));
+        pengawas = setTimeout(gagal, BATAS_MUAT_MS);
+        mm.once("load", () => {
+          if (pengawas) clearTimeout(pengawas);
+        });
+        mm.on("webglcontextlost", gagal);
       })
-      .catch(() => {
-        if (!batal) onGagal();
-      });
+      .catch(gagal);
     return () => {
       batal = true;
+      if (pengawas) clearTimeout(pengawas);
       if (lapisan) map.removeLayer(lapisan);
     };
     // onGagal sengaja tidak jadi dependensi (fungsi baru tiap render).
