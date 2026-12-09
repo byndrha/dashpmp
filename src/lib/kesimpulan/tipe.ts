@@ -63,6 +63,9 @@ export interface MasukanKesimpulan {
   cekBerangkat: VehicleCheckRow | null;
   cekDatang: VehicleCheckRow | null;
   healthCheck: { lolos: boolean; ambilAlih: boolean } | null;
+  // Status Health Check gagal dimuat (jaringan/server) — D14 tidak dinilai,
+  // bukan dianggap "tidak ada Health Check".
+  healthCheckGagalDimuat?: boolean;
   jumlahBan: JumlahBan;
   jejak: {
     analisis: AnalisisJejak;
@@ -76,7 +79,9 @@ export interface MasukanKesimpulan {
 }
 
 export interface Kesimpulan {
-  status: "baik" | "perlu_perhatian" | "bermasalah";
+  // "belum_berangkat": armada belum berangkat — status netral, temuan yang
+  // sudah bisa dinilai (mis. muat) tetap ditampilkan.
+  status: "baik" | "perlu_perhatian" | "bermasalah" | "belum_berangkat";
   sementara: boolean;
   temuan: Temuan[];
 }

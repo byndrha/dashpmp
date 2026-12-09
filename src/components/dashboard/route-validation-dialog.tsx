@@ -1691,7 +1691,11 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
     !loading &&
     cekDimuatUntuk === jadwalId &&
     (kunciHealthCheck == null || healthCheckDimuat) &&
-    jejak?.keadaan !== "memuat";
+    jejak?.keadaan !== "memuat" &&
+    !routeLoading;
+  // Estimasi kembali = berangkat + total durasi yang sama dengan tampilan
+  // dialog (Tempuh + Bongkar + Konfirmasi), bukan DurasiMenit (tempuh saja).
+  const totalDurasiMenit = route ? Math.round(route.durationMinutes + bongkarTotalMenit + konfirmasiTotalMenit) : null;
   const masukanKesimpulan = useMemo<Omit<MasukanKesimpulan, "catatan"> | null>(() => {
     if (!masukanSiap || jadwal == null) return null;
     const berangkat = keIso(jadwal.JamAktualBerangkat);
@@ -1703,7 +1707,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
         selesaiMuat: keIso(jadwal.JamSelesaiMuat),
         berangkat,
         estimasiKembali:
-          berangkat && jadwal.DurasiMenit != null ? new Date(Date.parse(berangkat) + jadwal.DurasiMenit * 60_000).toISOString() : null,
+          berangkat && totalDurasiMenit != null ? new Date(Date.parse(berangkat) + totalDurasiMenit * 60_000).toISOString() : null,
         tiba: cekDatang
           ? { jam: keIso(cekDatang.checkedAt)!, sumber: "INSPEKSI" }
           : tibaTanpaCek
@@ -1716,6 +1720,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
       cekBerangkat: vehicleChecks.find((c) => c.tipe === "BERANGKAT") ?? null,
       cekDatang: cekDatang ?? null,
       healthCheck: healthCheck ? { lolos: healthCheck.Lolos, ambilAlih: healthCheck.AmbilAlih } : null,
+      healthCheckGagalDimuat: healthCheckGalat != null,
       jumlahBan,
       jejak:
         jejakData && analisis
@@ -1723,7 +1728,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
           : null,
       tujuan: tujuan.map((o, i) => ({ id: o.JadwalDetailID, nomor: i + 1, nama: o.CustomerName })),
     };
-  }, [masukanSiap, jadwal, cekDatang, tibaTanpaCek, totalQty, kapasitasMaks, totalRetur, vehicleChecks, healthCheck, jumlahBan, jejakData, analisis, tujuan]);
+  }, [masukanSiap, jadwal, totalDurasiMenit, cekDatang, tibaTanpaCek, totalQty, kapasitasMaks, totalRetur, vehicleChecks, healthCheck, healthCheckGalat, jumlahBan, jejakData, analisis, tujuan]);
   // Jalur penjualan: jejak GPS aktual bila ada, selain itu rute rencana.
   const jalurKesimpulan = useMemo(
     () =>

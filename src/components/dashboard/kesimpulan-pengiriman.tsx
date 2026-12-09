@@ -86,6 +86,7 @@ const STATUS: Record<Kesimpulan["status"], { label: string; kelas: string }> = {
   baik: { label: "Baik", kelas: "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" },
   perlu_perhatian: { label: "Perlu Perhatian", kelas: "border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400" },
   bermasalah: { label: "Bermasalah", kelas: "border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400" },
+  belum_berangkat: { label: "Belum berangkat", kelas: "border-foreground/20 bg-muted text-muted-foreground" },
 };
 
 const IKON_TINGKAT: Record<Tingkat, { Ikon: typeof CheckCircle2; kelas: string; label: string }> = {
@@ -203,12 +204,16 @@ export function KesimpulanPengiriman({
     [data, jalur]
   );
 
+  // Penanda peta mengikuti isi daftar: 8 teratas per bagian, atau semua
+  // setelah "Tampilkan semua" bagian itu dibuka.
+  const batasMitra = ringkas || !semuaMitra ? BATAS_DAFTAR : Infinity;
+  const batasCalon = ringkas || !semuaCalon ? BATAS_DAFTAR : Infinity;
   const penanda = useMemo<PenandaPenjualan[]>(
     () => [
-      ...mitra.map((m) => ({ jenis: "mitra" as const, id: m.bpId, nama: m.nama, lat: m.lat, lng: m.lng, kelompok: m.kelompok })),
-      ...calon.map((c) => ({ jenis: "calon" as const, id: c.id, nama: c.nama, lat: c.lat, lng: c.lng })),
+      ...mitra.slice(0, batasMitra).map((m) => ({ jenis: "mitra" as const, id: m.bpId, nama: m.nama, lat: m.lat, lng: m.lng, kelompok: m.kelompok })),
+      ...calon.slice(0, batasCalon).map((c) => ({ jenis: "calon" as const, id: c.id, nama: c.nama, lat: c.lat, lng: c.lng })),
     ],
-    [mitra, calon]
+    [mitra, calon, batasMitra, batasCalon]
   );
   useEffect(() => {
     onPenanda(penanda);
@@ -268,8 +273,6 @@ export function KesimpulanPengiriman({
 
   const utama = kesimpulan?.temuan.filter((t) => t.tingkat === "masalah" || t.tingkat === "perhatian") ?? [];
   const sisaKapasitas = kapasitas != null ? kapasitas - muatan : 0;
-  const batasMitra = ringkas || !semuaMitra ? BATAS_DAFTAR : Infinity;
-  const batasCalon = ringkas || !semuaCalon ? BATAS_DAFTAR : Infinity;
 
   return (
     <div className={kotak}>
@@ -280,7 +283,7 @@ export function KesimpulanPengiriman({
             {STATUS[kesimpulan.status].label}
           </span>
         )}
-        {kesimpulan?.sementara && (
+        {kesimpulan?.sementara && kesimpulan.status !== "belum_berangkat" && (
           <span
             className={cn(CHIP, "border-dashed border-foreground/25 text-muted-foreground")}
             title="Armada belum tiba — kesimpulan masih bisa berubah"
