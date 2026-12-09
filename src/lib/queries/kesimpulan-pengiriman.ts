@@ -37,7 +37,7 @@ export async function getDataKesimpulan(
   const tgl = new Date(`${tanggal}T00:00:00Z`);
 
   // Tahap 1 — jadwal (ada/tidak), pin tujuan, catatan driver, pabrik, ambang.
-  const [jadwalRes, pinRes, catatanRes, pabrik, ambang] = await Promise.all([
+  const [jadwalRes, pinRes, catatanRes, pabrik, ambang, dikecualikanRes] = await Promise.all([
     pool.request().input("jid", sql.Int, jadwalId).query(
       `SELECT JadwalID FROM DashboardPengirimanJadwal WHERE JadwalID = @jid AND IsDeleted = 0`,
     ),
@@ -69,7 +69,33 @@ export async function getDataKesimpulan(
     `),
     getPabrikLocation(),
     getAmbangKesimpulan(kode),
+    // Himpunan ID yang dikecualikan, digerakkan tanggal (bukan per mitra):
+    // Cadangan; SO pada tanggal (TransDate naif-WIB); DO pada tanggal
+    // (Takeaway / DO ERP tanpa Jadwal); Jadwal ini; Jadwal lain pada hari
+    // papan yang sama (JamJadwal 14:00 WIB kemarin s.d. 14:00 WIB tanggal itu).
+    pool.request().input("tgl", sql.Date, tgl).input("jid", sql.Int, jadwalId).query(`
+      SELECT BusinessPartnerID FROM DashboardMitraCadangan
+      UNION
+      SELECT BusinessPartnerID FROM SalesOrder
+        WHERE IsDeleted = 0 AND TransDate >= @tgl AND TransDate < DATEADD(DAY, 1, @tgl)
+      UNION
+      SELECT BusinessPartnerID FROM DeliveryOrder
+        WHERE IsDeleted = 0 AND TransDate >= @tgl AND TransDate < DATEADD(DAY, 1, @tgl)
+      UNION
+      SELECT s2.BusinessPartnerID
+        FROM DashboardPengirimanJadwal j
+        JOIN DashboardPengirimanJadwalDetail jd ON jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
+        JOIN SalesOrder s2 ON s2.SalesOrderID = jd.SalesOrderID
+        WHERE j.IsDeleted = 0
+          AND (j.JadwalID = @jid
+               OR (j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@tgl AS DATETIME)))
+                   AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@tgl AS DATETIME))))
+    `),
   ]);
+
+  const dikecualikan = new Set(
+    (dikecualikanRes.recordset as { BusinessPartnerID: string }[]).map((r) => r.BusinessPartnerID),
+  );
   if (jadwalRes.recordset.length === 0) return null;
 
   const catatan: CatatanDriver = { istirahat: [], bbm: [], sos: [], terkendala: [] };
@@ -96,61 +122,47 @@ export async function getDataKesimpulan(
   const lngMin = Math.min(...lngs) - dLng;
   const lngMax = Math.max(...lngs) + dLng;
 
-  // Tahap 2 — mitra berpin di kotak (+ penanda pengecualian), riwayat SO, Overture.
-  const bbox = (r: ReturnType<typeof pool.request>) =>
-    r
+  // Tahap 2 — satu batch MSSQL (pin semua mitra di kotak + riwayat SO 180 hari
+  // hanya untuk mitra yang lolos pengecualian) paralel dengan Overture.
+  const [mitraRes, overtureRes] = await Promise.all([
+    pool
+      .request()
       .input("latMin", sql.Float, latMin)
       .input("latMax", sql.Float, latMax)
       .input("lngMin", sql.Float, lngMin)
       .input("lngMax", sql.Float, lngMax)
       .input("tgl", sql.Date, tgl)
-      .input("jid", sql.Int, jadwalId);
-
-  const [mitraRes, riwayatRes, overtureRes] = await Promise.all([
-    bbox(pool.request()).query(`
-      SELECT ml.BusinessPartnerID, bp.Name, sm.Name AS Marketing, ml.Latitude, ml.Longitude,
-        CASE WHEN
-          -- Cadangan (stok gratis), bukan tujuan antar.
-          EXISTS (SELECT 1 FROM DashboardMitraCadangan c WHERE c.BusinessPartnerID = ml.BusinessPartnerID)
-          -- Punya SO pada tanggal operasional (TransDate naif-WIB, bagian tanggal).
-          OR EXISTS (SELECT 1 FROM SalesOrder s WHERE s.BusinessPartnerID = ml.BusinessPartnerID
-                     AND s.IsDeleted = 0 AND s.TransDate >= @tgl AND s.TransDate < DATEADD(DAY, 1, @tgl))
-          -- Sudah ada DO (Takeaway / DO ERP tanpa Jadwal) pada tanggal itu.
-          OR EXISTS (SELECT 1 FROM DeliveryOrder d WHERE d.BusinessPartnerID = ml.BusinessPartnerID
-                     AND d.IsDeleted = 0 AND d.TransDate >= @tgl AND d.TransDate < DATEADD(DAY, 1, @tgl))
-          -- Sudah di Jadwal ini, atau di Jadwal lain pada hari papan yang sama
-          -- (jendela JamJadwal 14:00 WIB kemarin s.d. 14:00 WIB tanggal itu).
-          OR EXISTS (
-            SELECT 1 FROM DashboardPengirimanJadwalDetail jd
-            JOIN DashboardPengirimanJadwal j ON j.JadwalID = jd.JadwalID AND j.IsDeleted = 0
-            JOIN SalesOrder s2 ON s2.SalesOrderID = jd.SalesOrderID
-            WHERE jd.IsDeleted = 0 AND s2.BusinessPartnerID = ml.BusinessPartnerID
-              AND (j.JadwalID = @jid
-                   OR (j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@tgl AS DATETIME)))
-                       AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@tgl AS DATETIME))))
-          )
-        THEN 1 ELSE 0 END AS Dikecualikan
-      FROM DashboardMitraLocation ml
-      JOIN BusinessPartner bp ON bp.BusinessPartnerID = ml.BusinessPartnerID
-      LEFT JOIN Salesman sm ON sm.SalesmanID = bp.SalesmanID
-      WHERE ISNULL(bp.IsDeleted, 0) = 0
-        AND ml.Latitude BETWEEN @latMin AND @latMax
-        AND ml.Longitude BETWEEN @lngMin AND @lngMax
-    `),
-    bbox(pool.request()).query(`
-      SELECT so.BusinessPartnerID,
-             CONVERT(VARCHAR(10), CAST(so.TransDate AS DATE), 23) AS Tgl,
-             ${JADWAL_KANTONG_EXPR} AS Kantong
-      FROM SalesOrder so
-      JOIN DashboardMitraLocation ml ON ml.BusinessPartnerID = so.BusinessPartnerID
-      LEFT JOIN SalesOrderDetail sod ON sod.SalesOrderID = so.SalesOrderID
-      WHERE so.IsDeleted = 0
-        AND ml.Latitude BETWEEN @latMin AND @latMax
-        AND ml.Longitude BETWEEN @lngMin AND @lngMax
-        AND so.TransDate >= DATEADD(DAY, -${HARI_RIWAYAT}, CAST(@tgl AS DATETIME))
-        AND so.TransDate < DATEADD(DAY, 1, CAST(@tgl AS DATETIME))
-      GROUP BY so.BusinessPartnerID, so.SalesOrderID, CAST(so.TransDate AS DATE)
-    `),
+      .input("excl", sql.NVarChar(sql.MAX), JSON.stringify([...dikecualikan]))
+      .query(`
+        DECLARE @m TABLE (BusinessPartnerID VARCHAR(16) PRIMARY KEY, Name NVARCHAR(200), Marketing NVARCHAR(200), Latitude FLOAT, Longitude FLOAT, Lolos BIT);
+        INSERT INTO @m
+        SELECT ml.BusinessPartnerID, bp.Name, sm.Name, ml.Latitude, ml.Longitude,
+               CASE WHEN ml.BusinessPartnerID IN (SELECT [value] FROM OPENJSON(@excl)) THEN 0 ELSE 1 END
+        FROM DashboardMitraLocation ml
+        JOIN BusinessPartner bp ON bp.BusinessPartnerID = ml.BusinessPartnerID
+        LEFT JOIN Salesman sm ON sm.SalesmanID = bp.SalesmanID
+        WHERE ISNULL(bp.IsDeleted, 0) = 0
+          AND ml.Latitude BETWEEN @latMin AND @latMax
+          AND ml.Longitude BETWEEN @lngMin AND @lngMax;
+        SELECT BusinessPartnerID, Name, Marketing, Latitude, Longitude, Lolos FROM @m;
+        -- Riwayat per mitra lolos: tanggal SO (dipisah koma) dan rata-rata kantong per SO.
+        SELECT x.BusinessPartnerID,
+               STRING_AGG(x.Tgl, ',') AS Tanggal,
+               AVG(x.Kantong) AS RataKantong
+        FROM (
+          SELECT so.BusinessPartnerID, so.SalesOrderID,
+                 CONVERT(VARCHAR(10), CAST(so.TransDate AS DATE), 23) AS Tgl,
+                 ${JADWAL_KANTONG_EXPR} AS Kantong
+          FROM SalesOrder so
+          LEFT JOIN SalesOrderDetail sod ON sod.SalesOrderID = so.SalesOrderID
+          WHERE so.IsDeleted = 0
+            AND so.BusinessPartnerID IN (SELECT BusinessPartnerID FROM @m WHERE Lolos = 1)
+            AND so.TransDate >= DATEADD(DAY, -${HARI_RIWAYAT}, CAST(@tgl AS DATETIME))
+            AND so.TransDate < DATEADD(DAY, 1, CAST(@tgl AS DATETIME))
+          GROUP BY so.BusinessPartnerID, so.SalesOrderID, CAST(so.TransDate AS DATE)
+        ) x
+        GROUP BY x.BusinessPartnerID;
+      `),
     getPgPool().query<TempatOverture>(
       `SELECT id, nama, kategori, confidence, lat, lng, alamat
        FROM tempat_overture
@@ -159,37 +171,35 @@ export async function getDataKesimpulan(
     ),
   ]);
 
-  const riwayat = new Map<string, { tgl: string[]; kantong: number[] }>();
-  for (const r of riwayatRes.recordset as { BusinessPartnerID: string; Tgl: string; Kantong: number | null }[]) {
-    const e = riwayat.get(r.BusinessPartnerID) ?? { tgl: [], kantong: [] };
-    e.tgl.push(r.Tgl);
-    if (r.Kantong != null) e.kantong.push(Number(r.Kantong));
-    riwayat.set(r.BusinessPartnerID, e);
-  }
-
-  const rows = mitraRes.recordset as {
+  const semuaMitra = mitraRes.recordsets[0] as unknown as {
     BusinessPartnerID: string;
     Name: string;
     Marketing: string | null;
     Latitude: number;
     Longitude: number;
-    Dikecualikan: number;
+    Lolos: boolean;
   }[];
-  const pinMitra = rows.map((r) => ({ lat: Number(r.Latitude), lng: Number(r.Longitude) }));
-  const mitra: MitraKandidat[] = rows
-    .filter((r) => r.Dikecualikan === 0)
-    .map((r) => {
-      const h = riwayat.get(r.BusinessPartnerID);
-      return {
-        bpId: r.BusinessPartnerID,
-        nama: r.Name,
-        marketing: r.Marketing,
-        lat: Number(r.Latitude),
-        lng: Number(r.Longitude),
-        tanggalPesanan: (h?.tgl ?? []).sort().reverse(),
-        rataKantong: h && h.kantong.length ? h.kantong.reduce((a, b) => a + b, 0) / h.kantong.length : null,
-      };
+  const riwayat = new Map<string, { tgl: string[]; rata: number | null }>();
+  for (const r of mitraRes.recordsets[1] as unknown as { BusinessPartnerID: string; Tanggal: string; RataKantong: number | null }[]) {
+    riwayat.set(r.BusinessPartnerID, {
+      tgl: r.Tanggal.split(",").sort().reverse(),
+      rata: r.RataKantong == null ? null : Number(r.RataKantong),
     });
+  }
+  const rows = semuaMitra.filter((r) => r.Lolos);
+  const pinMitra = semuaMitra.map((r) => ({ lat: Number(r.Latitude), lng: Number(r.Longitude) }));
+  const mitra: MitraKandidat[] = rows.map((r) => {
+    const h = riwayat.get(r.BusinessPartnerID);
+    return {
+      bpId: r.BusinessPartnerID,
+      nama: r.Name,
+      marketing: r.Marketing,
+      lat: Number(r.Latitude),
+      lng: Number(r.Longitude),
+      tanggalPesanan: h?.tgl ?? [],
+      rataKantong: h?.rata ?? null,
+    };
+  });
 
   const overture = overtureRes.rows.map((o) => ({
     ...o,
