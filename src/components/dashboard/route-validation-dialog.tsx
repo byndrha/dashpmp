@@ -7,7 +7,7 @@ import { SortableContext, useSortable, arrayMove, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound } from "lucide-react";
+import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound, Lock, LockOpen } from "lucide-react";
 import { SerahEsKristal } from "@/components/icons/serah-barang";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -87,6 +87,7 @@ import { BarisCatatan, BarisUrutan, MasalahTujuanBaris, type FokusPeta } from "@
 import { analisisJejak, tempatkanCatatan, type CatatanPerjalanan, type MasalahTujuan } from "@/lib/analisis-jejak";
 import type { BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
 import { RingkasTiba, TombolTiba, muatPengirimanTiba } from "@/components/dashboard/tiba-pengiriman";
+import { TombolOptimasiRute } from "@/components/dashboard/optimasi-rute";
 import type { PengirimanTiba } from "@/lib/queries/pengiriman-tiba";
 
 const RouteMap = dynamic(() => import("@/components/dashboard/route-map").then((m) => m.RouteMap), {
@@ -134,9 +135,18 @@ function SortableStopRow({
   bongkarGps,
   masalahGps,
   onFokus,
+  urutanSebelumnya,
+  terkunci = false,
+  onUbahKunci,
 }: {
   detail: DriverStopRow;
   index: number;
+  // Nomor urut sebelum "Optimalkan rute" (1-based) — chip di bawah nomor.
+  urutanSebelumnya?: number;
+  // Gembok "Optimalkan rute": tujuan terkunci tetap di posisinya. Gembok
+  // muncul saat nomor urut di-hover (hanya Draft sebelum Mulai Muat).
+  terkunci?: boolean;
+  onUbahKunci?: () => void;
   onEdit: (detail: DriverStopRow) => void;
   disabled: boolean;
   onOpenSi: (detail: DriverStopRow) => void;
@@ -211,8 +221,38 @@ function SortableStopRow({
               <GripVertical className="size-4" />
             </button>
           )}
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-            {index + 1}
+          <span className="flex shrink-0 flex-col items-center gap-0.5">
+            {onUbahKunci && !ekspor ? (
+              <button
+                type="button"
+                onClick={onUbahKunci}
+                aria-label={terkunci ? `Lepas kunci posisi #${index + 1}` : `Kunci di posisi #${index + 1}`}
+                title={terkunci ? "Terkunci di posisi ini saat Optimalkan rute — klik untuk melepas" : "Kunci di posisi ini saat Optimalkan rute"}
+                className={cn(
+                  "group/nomor relative flex size-6 items-center justify-center rounded-full text-xs font-semibold transition-colors",
+                  terkunci ? "bg-amber-500/20 text-amber-700 dark:text-amber-300" : "bg-primary/10 text-primary hover:bg-primary/20"
+                )}
+              >
+                <span className={cn(terkunci ? "hidden" : "group-hover/nomor:hidden")}>{index + 1}</span>
+                {terkunci ? (
+                  <Lock className="size-3.5" />
+                ) : (
+                  <LockOpen className="hidden size-3.5 group-hover/nomor:block" />
+                )}
+              </button>
+            ) : (
+              <span className="flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                {index + 1}
+              </span>
+            )}
+            {urutanSebelumnya != null && urutanSebelumnya !== index + 1 && (
+              <span
+                title={`Sebelum dioptimalkan: urutan #${urutanSebelumnya}`}
+                className="rounded bg-muted px-1 text-[9px] font-medium leading-tight text-muted-foreground tabular-nums"
+              >
+                #{urutanSebelumnya}
+              </span>
+            )}
           </span>
         </>
       )}
@@ -438,6 +478,11 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   const [loading, setLoading] = useState(false);
   const [order, setOrder] = useState<DriverStopRow[]>([]);
   const [vehicleChecks, setVehicleChecks] = useState<VehicleCheckRow[]>([]);
+  // "Optimalkan rute": tujuan terkunci (gembok di nomor urut) dan nomor urut
+  // sebelum optimasi terakhir (chip #n) — disimpan bersama kuncinya supaya
+  // tidak terbawa ke Jadwal lain.
+  const [kunciRute, setKunciRute] = useState<{ jadwalId: number; ids: Set<number> } | null>(null);
+  const [urutanLama, setUrutanLama] = useState<{ jadwalId: number; nomor: Map<number, number> } | null>(null);
   // Kedatangan tanpa inspeksi Cek Datang (tombol "Tiba" / otomatis), disimpan
   // bersama kuncinya supaya milik Jadwal lain tidak sempat terpakai.
   const [tibaState, setTibaState] = useState<{ jadwalId: number; tiba: PengirimanTiba | null } | null>(null);
@@ -924,7 +969,13 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
     const oldIndex = tujuan.findIndex((o) => o.JadwalDetailID === active.id);
     const newIndex = tujuan.findIndex((o) => o.JadwalDetailID === over.id);
     if (oldIndex === -1 || newIndex === -1) return;
-    const next = [...arrayMove(tujuan, oldIndex, newIndex), ...cadanganStops];
+    setUrutanLama(null); // geser manual: chip urutan sebelum optimasi tidak relevan lagi
+    simpanUrutan([...arrayMove(tujuan, oldIndex, newIndex), ...cadanganStops]);
+  }
+
+  // Urutan baru (geser manual atau "Optimalkan rute") — tampil langsung,
+  // disimpan di latar belakang.
+  function simpanUrutan(next: DriverStopRow[]) {
     setOrder(next);
     if (jadwalId != null) {
       const targetId = jadwalId;
@@ -1613,6 +1664,27 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // di antara kartu sesuai urutan waktu.
   const sisipan = analisis ? tempatkanCatatan(analisis) : new Map<number | "awal", CatatanPerjalanan[]>();
   const fokuskan = (f: FokusPeta) => setFokusBerhenti({ ...f, n: Date.now() });
+  // "Optimalkan rute" hanya selama Draft dan sebelum Mulai Muat: setelah itu
+  // urutan muat di bak sudah mengikuti urutan rute.
+  const bisaOptimasi = isDraft && jamMulaiMuat == null && !capturing && tujuan.length >= 2;
+  const kunciAktif = kunciRute?.jadwalId === jadwalId ? kunciRute.ids : new Set<number>();
+  const nomorLama = urutanLama?.jadwalId === jadwalId ? urutanLama.nomor : null;
+  // "Reset Rute": pulihkan urutan sebelum Optimasi Rute terakhir.
+  // Tujuan yang ditambahkan sesudahnya (tanpa nomor lama) tetap di akhir.
+  function kembalikanUrutan() {
+    if (!nomorLama) return;
+    const lama = nomorLama;
+    const urut = [...tujuan].sort((a, b) => (lama.get(a.JadwalDetailID) ?? Infinity) - (lama.get(b.JadwalDetailID) ?? Infinity));
+    setUrutanLama(null);
+    simpanUrutan([...urut, ...cadanganStops]);
+  }
+  function ubahKunciRute(id: number) {
+    if (jadwalId == null) return;
+    const ids = new Set(kunciAktif);
+    if (ids.has(id)) ids.delete(id);
+    else ids.add(id);
+    setKunciRute({ jadwalId, ids });
+  }
   const barisSisipan = (kunci: number | "awal") =>
     (sisipan.get(kunci) ?? []).map((c) => (
       <BarisCatatan key={`${c.jenis}-${c.mulai}`} c={c} onPilih={fokuskan} />
@@ -1635,6 +1707,20 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
               <div className="flex flex-wrap items-center gap-2">
                 <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-40 shrink-0" />
                 <TimeInput value={time} onChange={setTime} className="shrink-0" />
+                {bisaOptimasi && (
+                  <TombolOptimasiRute
+                    tujuan={tujuan.map((o) => ({ id: o.JadwalDetailID, lat: o.Latitude, lng: o.Longitude }))}
+                    pabrik={pabrik}
+                    kunci={kunciAktif}
+                    onTerapkan={(idUrut) => {
+                      if (jadwalId == null) return;
+                      const peta = new Map(tujuan.map((o) => [o.JadwalDetailID, o]));
+                      setUrutanLama({ jadwalId, nomor: new Map(tujuan.map((o, i) => [o.JadwalDetailID, i + 1])) });
+                      simpanUrutan([...idUrut.map((id) => peta.get(id)!), ...cadanganStops]);
+                    }}
+                    onKembalikan={nomorLama ? kembalikanUrutan : undefined}
+                  />
+                )}
                 <Select value={driverId} onValueChange={(v) => setDriverId(v ?? "")}>
                   <SelectTrigger className="min-w-40 flex-1">
                     <SelectValue placeholder="Driver">
@@ -1696,6 +1782,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
                   <SortableContext items={tujuan.map((o) => o.JadwalDetailID)} strategy={verticalListSortingStrategy}>
                     {analisis?.urutanAktual && <BarisUrutan urutan={analisis.urutanAktual} />}
+                    {/* Hanya sebelum Mulai Muat: setelah itu urutan muat di bak
+                        sudah mengikuti urutan rute. */}
                     {barisSisipan("awal")}
                     {tujuan.map((d, i) => (
                       <Fragment key={d.JadwalDetailID}>
@@ -1714,6 +1802,9 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                           bongkarGps={analisis ? (analisis.bongkarPerTujuan.get(d.JadwalDetailID) ?? []) : undefined}
                           masalahGps={analisis?.masalahPerTujuan.get(d.JadwalDetailID)}
                           onFokus={fokuskan}
+                          urutanSebelumnya={nomorLama?.get(d.JadwalDetailID)}
+                          terkunci={kunciAktif.has(d.JadwalDetailID)}
+                          onUbahKunci={bisaOptimasi ? () => ubahKunciRute(d.JadwalDetailID) : undefined}
                         />
                         {barisSisipan(d.JadwalDetailID)}
                       </Fragment>
