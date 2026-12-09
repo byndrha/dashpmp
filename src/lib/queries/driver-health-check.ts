@@ -112,9 +112,11 @@ export async function getHealthCheckRingkasPerJadwal(
   const req = pool.request();
   ids.forEach((id, i) => req.input(`j${i}`, sql.Int, id));
   const result = await req.query(`
-    SELECT x.JadwalID, x.Lolos, x.AmbilAlih, x.DiperiksaPada, x.AlasanGagal, x.AmbilAlihAlasan
+    SELECT x.JadwalID, x.Lolos, x.AmbilAlih, x.DiperiksaPada, x.AlasanGagal, x.AmbilAlihAlasan,
+           x.Sistolik, x.Diastolik, x.KadarAlkohol, x.PandanganLolos, x.SimDibawa, x.SimBerlakuHingga, x.Catatan
     FROM (
       SELECT hc.JadwalID, hc.Lolos, hc.AmbilAlih, hc.DiperiksaPada, hc.AlasanGagal, hc.AmbilAlihAlasan,
+             hc.Sistolik, hc.Diastolik, hc.KadarAlkohol, hc.PandanganLolos, hc.SimDibawa, hc.SimBerlakuHingga, hc.Catatan,
              ROW_NUMBER() OVER (PARTITION BY hc.JadwalID ORDER BY hc.HealthCheckID DESC) AS rn
       FROM DashboardDriverHealthCheck hc
       JOIN DashboardPengirimanJadwal j ON j.JadwalID = hc.JadwalID AND j.SalesmanID = hc.SalesmanID
@@ -129,6 +131,13 @@ export async function getHealthCheckRingkasPerJadwal(
     DiperiksaPada: Date;
     AlasanGagal: string | null;
     AmbilAlihAlasan: string | null;
+    Sistolik: number | null;
+    Diastolik: number | null;
+    KadarAlkohol: number | string | null;
+    PandanganLolos: boolean | null;
+    SimDibawa: boolean;
+    SimBerlakuHingga: Date | null;
+    Catatan: string | null;
   }[]) {
     hasil.set(r.JadwalID, {
       Lolos: Boolean(r.Lolos),
@@ -136,6 +145,13 @@ export async function getHealthCheckRingkasPerJadwal(
       DiperiksaPada: r.DiperiksaPada.toISOString(),
       AlasanGagal: r.AlasanGagal,
       AmbilAlihAlasan: r.AmbilAlihAlasan,
+      Sistolik: r.Sistolik,
+      Diastolik: r.Diastolik,
+      KadarAlkohol: r.KadarAlkohol == null ? null : Number(r.KadarAlkohol),
+      PandanganLolos: r.PandanganLolos,
+      SimDibawa: Boolean(r.SimDibawa),
+      SimBerlakuHingga: r.SimBerlakuHingga ? r.SimBerlakuHingga.toISOString().slice(0, 10) : null,
+      Catatan: r.Catatan,
     });
   }
   return hasil;
