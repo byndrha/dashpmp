@@ -171,7 +171,7 @@ export async function getDataKesimpulan(
     ),
   ]);
 
-  const semuaMitra = mitraRes.recordsets[0] as unknown as {
+  const semuaMitra = (mitraRes.recordsets as unknown as unknown[][])[0] as {
     BusinessPartnerID: string;
     Name: string;
     Marketing: string | null;
@@ -180,7 +180,7 @@ export async function getDataKesimpulan(
     Lolos: boolean;
   }[];
   const riwayat = new Map<string, { tgl: string[]; rata: number | null }>();
-  for (const r of mitraRes.recordsets[1] as unknown as { BusinessPartnerID: string; Tanggal: string; RataKantong: number | null }[]) {
+  for (const r of (mitraRes.recordsets as unknown as unknown[][])[1] as { BusinessPartnerID: string; Tanggal: string; RataKantong: number | null }[]) {
     riwayat.set(r.BusinessPartnerID, {
       tgl: r.Tanggal.split(",").sort().reverse(),
       rata: r.RataKantong == null ? null : Number(r.RataKantong),
