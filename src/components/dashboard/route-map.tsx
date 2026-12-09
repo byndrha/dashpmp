@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MapContainer, Marker, Popup, Polyline, CircleMarker, useMap, useMapEvents } from "react-leaflet";
 import { PetaTile } from "@/components/dashboard/peta-tile";
 import L from "leaflet";
-import { Search, X } from "lucide-react";
+import { Gauge, Search, X } from "lucide-react";
+import { ringkasKecepatan, AMBANG_BERGERAK_KMJ } from "@/lib/kecepatan-jejak";
 import { formatJarakM, type BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
 import type { AnalisisJejak, MasalahTujuan } from "@/lib/analisis-jejak";
 import {
@@ -576,7 +577,7 @@ export function RouteMap({
         </div>
       )}
       {jejak && (
-        <div className="absolute top-12 right-2 z-1000 flex max-w-[calc(100%-1rem)] flex-col items-end">
+        <div className="absolute top-12 right-2 z-1000 flex max-w-[calc(100%-1rem)] flex-col items-end gap-1">
           <KeteranganJejak
             jejak={jejak}
             jumlahSinggah={analisis?.berhentiPeta.length ?? 0}
@@ -586,6 +587,7 @@ export function RouteMap({
             tampilAktual={tampilAktual}
             onTampilAktual={setTampilAktual}
           />
+          {jejakAda && <KotakKecepatan jejak={jejakAda} />}
         </div>
       )}
       <StopSearchBox stops={stops} onSelect={handleSelectStop} />
@@ -645,6 +647,55 @@ function ringkasMasalah(m: MasalahTujuan): string {
     case "bongkar_lama":
       return `Singgah lama ${m.menit} mnt`;
   }
+}
+
+// Kotak kecepatan di bawah keterangan garis: kecepatan terkini (selama
+// perjalanan berlangsung), rata-rata saat berjalan (berhenti tidak
+// dihitung — lib/kecepatan-jejak.ts) dan tertinggi.
+function KotakKecepatan({ jejak }: { jejak: JejakAktual }) {
+  const r = useMemo(() => ringkasKecepatan(jejak), [jejak]);
+  if (!r) return null;
+  const kmj = (v: number) => `${Math.round(v).toLocaleString("id-ID")} km/j`;
+  const durasi =
+    r.menitBergerak != null
+      ? r.menitBergerak >= 60
+        ? `${Math.floor(r.menitBergerak / 60)} j ${r.menitBergerak % 60} mnt`
+        : `${r.menitBergerak} mnt`
+      : null;
+  const baris = (label: string, nilai: ReactNode, judul?: string) => (
+    <div className="flex items-baseline justify-between gap-3" title={judul}>
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-semibold tabular-nums">{nilai}</span>
+    </div>
+  );
+  return (
+    <div className="flex min-w-36 flex-col gap-0.5 rounded-md border border-white/15 bg-popover/85 dark:bg-popover/70 px-2 py-1.5 text-[11px] font-medium shadow-lg ring-1 ring-inset ring-white/5 backdrop-blur-[1px] backdrop-saturate-150">
+      <span className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+        <Gauge className="size-3" />
+        Kecepatan
+      </span>
+      {!jejak.final &&
+        r.terakhirKmj != null &&
+        baris(
+          "Saat ini",
+          <span className={r.terakhirKmj > 80 ? "text-amber-600 dark:text-amber-400" : undefined}>
+            {kmj(r.terakhirKmj)}
+            {/* Titik terakhir sudah lama (alat telat/sinyal hilang) → tampilkan jamnya. */}
+            {r.terakhirPada != null && Date.parse(jejak.diambilAt) - r.terakhirPada > 3 * 60_000 && (
+              <span className="ml-1 text-[10px] font-normal text-muted-foreground">· {formatTime(new Date(r.terakhirPada).toISOString())}</span>
+            )}
+          </span>,
+          r.terakhirPada != null ? `Titik GPS terakhir ${formatTime(new Date(r.terakhirPada).toISOString())}` : undefined
+        )}
+      {r.rataBergerakKmj != null &&
+        baris(
+          "Rata-rata jalan",
+          kmj(r.rataBergerakKmj),
+          `Hanya saat bergerak (≥ ${AMBANG_BERGERAK_KMJ} km/j)${durasi ? `, total ${durasi}` : ""} — berhenti tidak dihitung`
+        )}
+      {r.tertinggiKmj != null && baris("Tertinggi", kmj(r.tertinggiKmj))}
+    </div>
+  );
 }
 
 // Keterangan garis di pojok kanan atas (di bawah pemilih gaya peta), dengan
