@@ -4,7 +4,7 @@ import type { AnalisisJejak } from "../analisis-jejak";
 
 export type Tingkat = "baik" | "perhatian" | "masalah" | "info" | "tidak_dinilai";
 export type Pihak = "driver" | "muat" | "satpam" | "data_mitra" | "info";
-export type Bahasan = "waktu" | "perilaku" | "pengiriman" | "kendaraan" | "kelengkapan";
+export type Bahasan = "waktu" | "perilaku" | "pengiriman" | "kendaraan" | "inspeksi" | "kelengkapan";
 export type KodeAturan =
   | "berangkat_telat"
   | "tunggu_berangkat"
@@ -25,6 +25,12 @@ export type KodeAturan =
   | "selisih_km"
   | "muatan_lebih"
   | "tiba_tanpa_inspeksi"
+  | "cek_berangkat"
+  | "foto_inspeksi"
+  | "muatan_cek"
+  | "bbm_berangkat"
+  | "odometer_mundur"
+  | "catatan_satpam"
   | "sinyal_hilang"
   | "pin_di_pabrik"
   | "tanpa_jejak";

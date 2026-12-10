@@ -7,7 +7,7 @@ import { SortableContext, useSortable, arrayMove, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound, Lock, LockOpen, ListCollapse } from "lucide-react";
+import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound, Lock, LockOpen, ListCollapse, TrendingUp } from "lucide-react";
 import { SerahEsKristal } from "@/components/icons/serah-barang";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -89,7 +89,8 @@ import type { BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
 import { RingkasTiba, TombolTiba, muatPengirimanTiba } from "@/components/dashboard/tiba-pengiriman";
 import { TombolOptimasiRute } from "@/components/dashboard/optimasi-rute";
 import type { PengirimanTiba } from "@/lib/queries/pengiriman-tiba";
-import { KesimpulanPengiriman, type PenandaPenjualan } from "@/components/dashboard/kesimpulan-pengiriman";
+import { KesimpulanPengiriman } from "@/components/dashboard/kesimpulan-pengiriman";
+import { PenjualanPengiriman, type PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
 import type { MasukanKesimpulan } from "@/lib/kesimpulan/tipe";
 
 const RouteMap = dynamic(() => import("@/components/dashboard/route-map").then((m) => m.RouteMap), {
@@ -606,8 +607,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   const [portrait, setPortrait] = useState(false);
   // Mode melayang (opsi B): kotak Efektifitas lipat.
   const [efekBuka, setEfekBuka] = useState(false);
-  // Laci Kesimpulan Pengiriman di kanan peta (mode melayang), tertutup awalnya.
-  const [kesimpulanBuka, setKesimpulanBuka] = useState(false);
+  // Laci kanan peta (mode melayang): Kesimpulan atau Penjualan, tertutup awalnya.
+  const [laci, setLaci] = useState<"kesimpulan" | "penjualan" | null>(null);
   // Tinggi kotak Bukti yang melayang di dasar peta (mode melayang) — kotak
   // pencarian, Efektifitas, dan pembingkaian rute naik setinggi ini.
   const [elBukti, setElBukti] = useState<HTMLDivElement | null>(null);
@@ -1516,8 +1517,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   async function tungguKesimpulanSiap(akar: HTMLElement, batasMs = 15000) {
     const mulai = Date.now();
     while (Date.now() - mulai < batasMs) {
-      const panel = akar.querySelector("[data-kesimpulan]");
-      if (!panel || panel.getAttribute("data-kesimpulan-siap") === "true") return;
+      const panel = [...akar.querySelectorAll("[data-kesimpulan]")];
+      if (panel.every((p) => p.getAttribute("data-kesimpulan-siap") === "true")) return;
       await new Promise((r) => setTimeout(r, 100));
     }
   }
@@ -1767,13 +1768,23 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
       <KesimpulanPengiriman
         key={jadwalId}
         masukan={masukanKesimpulan}
+        jadwalId={jadwalId}
+        tanggal={businessDate}
+        bolehAtur={bolehAturKesimpulan}
+        ringkas={capturing}
+        onFokus={fokuskan}
+      />
+    ) : null;
+  const bagianPenjualan =
+    !isDraft && jadwalId != null ? (
+      <PenjualanPengiriman
+        key={jadwalId}
         jalur={jalurKesimpulan.titik}
         waktuJalur={jalurKesimpulan.waktu}
         jadwalId={jadwalId}
         tanggal={businessDate}
         kapasitas={kapasitasMaks}
         muatan={totalQty}
-        bolehAtur={bolehAturKesimpulan}
         ringkas={capturing}
         onFokus={fokuskan}
         onPenanda={setPenandaPenjualan}
@@ -2553,37 +2564,54 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                 {bagianBukti}
               </div>
             )}
-            {/* Laci Kesimpulan Pengiriman: meluncur dari kanan, di atas kotak
-                Bukti. Tetap terpasang saat tertutup supaya data & penanda
-                penjualan di peta tetap ada. */}
+            {/* Laci kanan: Kesimpulan atau Penjualan, meluncur dari kanan di
+                atas kotak Bukti. Kedua panel tetap terpasang saat tertutup
+                supaya data & penanda penjualan di peta tetap ada. */}
             {bagianKesimpulan && (
               <>
                 <div
-                  id="laci-kesimpulan"
-                  inert={!kesimpulanBuka}
-                  aria-hidden={!kesimpulanBuka}
+                  id="laci-kanan"
+                  inert={laci == null}
+                  aria-hidden={laci == null}
                   className={cn(
                     "absolute top-3 right-3 z-[1150] flex flex-col overflow-hidden rounded-xl border border-white/15 bg-popover/90 dark:bg-popover/80 shadow-2xl ring-1 ring-inset ring-white/5 backdrop-blur-[1px] backdrop-saturate-150 transition-[translate,opacity] duration-300 ease-out",
-                    kesimpulanBuka ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[calc(100%+1.5rem)] opacity-0"
+                    laci != null ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[calc(100%+1.5rem)] opacity-0"
                   )}
                   style={{ width: LEBAR_LACI_KESIMPULAN, bottom: 12 + ruangBukti }}
                 >
-                  <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-2">{bagianKesimpulan}</div>
+                  <div className={cn("no-scrollbar min-h-0 flex-1 overflow-y-auto p-2", laci === "penjualan" && "hidden")}>
+                    {bagianKesimpulan}
+                  </div>
+                  <div className={cn("no-scrollbar min-h-0 flex-1 overflow-y-auto p-2", laci !== "penjualan" && "hidden")}>
+                    {bagianPenjualan}
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setKesimpulanBuka((v) => !v)}
-                  aria-expanded={kesimpulanBuka}
-                  aria-controls="laci-kesimpulan"
-                  title={kesimpulanBuka ? "Tutup Kesimpulan Pengiriman" : "Buka Kesimpulan Pengiriman"}
-                  className={cn(
-                    "absolute top-1/2 z-[1150] flex -translate-y-1/2 items-center justify-center rounded-l-lg border border-r-0 border-white/15 py-3 pr-1 pl-1.5 shadow-xl backdrop-blur-[1px] transition-[right,background-color] duration-300 ease-out",
-                    kesimpulanBuka ? "bg-primary text-primary-foreground" : "bg-popover/90 text-foreground hover:bg-popover dark:bg-popover/80"
-                  )}
-                  style={{ right: kesimpulanBuka ? 12 + LEBAR_LACI_KESIMPULAN : 0 }}
+                <div
+                  className="absolute top-1/2 z-[1150] flex -translate-y-1/2 flex-col gap-1 transition-[right] duration-300 ease-out"
+                  style={{ right: laci != null ? 12 + LEBAR_LACI_KESIMPULAN : 0 }}
                 >
-                  <ListCollapse className="size-4" />
-                </button>
+                  {(
+                    [
+                      { id: "kesimpulan", label: "Kesimpulan Pengiriman", Ikon: ListCollapse },
+                      { id: "penjualan", label: "Penjualan", Ikon: TrendingUp },
+                    ] as const
+                  ).map(({ id, label, Ikon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setLaci((v) => (v === id ? null : id))}
+                      aria-expanded={laci === id}
+                      aria-controls="laci-kanan"
+                      title={laci === id ? `Tutup ${label}` : `Buka ${label}`}
+                      className={cn(
+                        "flex items-center justify-center rounded-l-lg border border-r-0 border-white/15 py-3 pr-1 pl-1.5 shadow-xl backdrop-blur-[1px] transition-colors",
+                        laci === id ? "bg-primary text-primary-foreground" : "bg-popover/90 text-foreground hover:bg-popover dark:bg-popover/80"
+                      )}
+                    >
+                      <Ikon className="size-4" />
+                    </button>
+                  ))}
+                </div>
               </>
             )}
           </div>
@@ -2628,6 +2656,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
             {bagianRingkas}
             {bagianBukti}
             {bagianKesimpulan}
+            {bagianPenjualan}
             {bagianGalat}
           </div>
         </div>

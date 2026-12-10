@@ -11,7 +11,7 @@ import { formatJarakM, type BerhentiTerklasifikasi } from "@/lib/klasifikasi-ber
 import { BATAS_NGEBUT_KMJ, type AnalisisJejak, type MasalahTujuan } from "@/lib/analisis-jejak";
 import { tautanGoogleMaps, type KelompokMitra } from "@/lib/kesimpulan/penjualan";
 // Hanya tipe (tanpa impor runtime) supaya tidak ada siklus dengan panel Kesimpulan.
-import type { PenandaPenjualan } from "@/components/dashboard/kesimpulan-pengiriman";
+import type { PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
 import {
   WARNA_JENIS_BERHENTI,
   LABEL_JENIS_BERHENTI,

@@ -1,10 +1,10 @@
-// Aturan penilaian Kesimpulan Pengiriman: waktu, kendaraan, kelengkapan,
+// Aturan penilaian Kesimpulan Pengiriman: waktu, kendaraan, inspeksi,
 // status akhir. Murni (tanpa I/O) supaya bisa diuji.
 import { type AmbangKesimpulan, tingkatTiga } from "./ambang";
 import type { CatatanDriver, Kesimpulan, MasukanKesimpulan, Temuan, Tingkat } from "./tipe";
 import { jarakKeGarisM, jarakM } from "../klasifikasi-berhenti";
 import { SINYAL_HILANG_MS, type CatatanPerjalanan } from "../analisis-jejak";
-import { LABEL_POSISI_BAN, psiAman } from "../vehicle-check-types";
+import { JENIS_FOTO_LABEL, JENIS_FOTO_LIST, LABEL_POSISI_BAN, psiAman, type JenisFotoKendaraan } from "../vehicle-check-types";
 
 const MS_MENIT = 60_000;
 const WIB_MS = 7 * 3_600_000;
@@ -152,6 +152,89 @@ export function nilaiKendaraan(m: MasukanKesimpulan, a: AmbangKesimpulan): Temua
     });
   }
 
+  // Muatan melebihi kapasitas
+  const { muatan, kapasitas } = m.jadwal;
+  if (kapasitas !== null && kapasitas > 0) {
+    hasil.push({
+      kode: "muatan_lebih",
+      bahasan: "kendaraan",
+      tingkat: muatan > kapasitas ? "perhatian" : "baik",
+      pihak: "muat",
+      judul:
+        muatan > kapasitas
+          ? `Muatan ${muatan} melebihi kapasitas ${kapasitas}`
+          : `Muatan ${muatan} dalam kapasitas ${kapasitas}`,
+    });
+  }
+  return hasil;
+}
+
+/**
+ * Inspeksi kendaraan oleh satpam (Cek Berangkat & Cek Datang): ada/tidaknya
+ * cek, kelengkapan foto, hitungan muatan, BBM, tekanan ban, odometer, dan
+ * catatan satpam.
+ */
+export function nilaiInspeksi(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] {
+  const hasil: Temuan[] = [];
+  const cb = m.cekBerangkat;
+  const cd = m.cekDatang;
+
+  // Cek Berangkat wajib sebelum armada berangkat.
+  if (cb) {
+    hasil.push({
+      kode: "cek_berangkat", bahasan: "inspeksi", tingkat: "baik", pihak: "satpam",
+      judul: `Cek Berangkat dicatat pukul ${jamWib(cb.checkedAt)}`,
+    });
+  } else if (m.jadwal.berangkat) {
+    hasil.push({
+      kode: "cek_berangkat", bahasan: "inspeksi", tingkat: "masalah", pihak: "satpam",
+      judul: "Armada berangkat tanpa Cek Berangkat",
+    });
+  }
+
+  // Foto wajib per cek. Foto tekanan ban hanya diminta pada Cek Berangkat
+  // yang mencatat tekanan ban (cek sebelum fitur itu tidak punya).
+  for (const c of [cb, cd]) {
+    if (!c) continue;
+    const wajib: JenisFotoKendaraan[] =
+      c.tipe === "BERANGKAT" && c.tekananBan.length > 0 ? [...JENIS_FOTO_LIST, "TEKANAN_BAN"] : JENIS_FOTO_LIST;
+    const ada = new Set(c.photos.map((f) => f.jenisFoto));
+    const kurang = wajib.filter((j) => !ada.has(j));
+    const nama = c.tipe === "BERANGKAT" ? "Cek Berangkat" : "Cek Datang";
+    hasil.push({
+      kode: "foto_inspeksi", bahasan: "inspeksi", tingkat: kurang.length > 0 ? "perhatian" : "baik", pihak: "satpam",
+      judul:
+        kurang.length > 0
+          ? `${nama} kurang ${kurang.length} foto (${kurang.map((j) => JENIS_FOTO_LABEL[j]).join(", ")})`
+          : `Foto ${nama} lengkap (${wajib.length})`,
+    });
+  }
+
+  // Hitungan muatan satpam saat Cek Berangkat vs rencana muatan jadwal.
+  if (cb) {
+    // Kantong 5 KG dihitung setengah (rencana bisa x,5) sedangkan hitungan
+    // satpam bilangan bulat — selisih < 1 kantong dianggap sesuai.
+    const beda = cb.muatanQty - m.jadwal.muatan;
+    const sesuai = Math.abs(beda) < 1;
+    const angka = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 1 });
+    hasil.push({
+      kode: "muatan_cek", bahasan: "inspeksi", tingkat: sesuai ? "baik" : "perhatian", pihak: "muat",
+      judul: sesuai
+        ? `Hitungan muatan satpam sesuai rencana (${angka(cb.muatanQty)} kantong)`
+        : `Hitungan muatan satpam ${angka(cb.muatanQty)} kantong, rencana ${angka(m.jadwal.muatan)} (${beda > 0 ? "+" : ""}${angka(beda)})`,
+      rincian: sesuai ? undefined : "Bila tujuan diubah setelah Cek Berangkat, selisih ini bisa berasal dari perubahan itu.",
+    });
+  }
+
+  // BBM saat berangkat
+  if (cb && cb.fuelBar <= a.bbmBerangkatBar) {
+    hasil.push({
+      kode: "bbm_berangkat", bahasan: "inspeksi", tingkat: "perhatian", pihak: "driver",
+      judul: `Berangkat dengan BBM ${cb.fuelBar} bar`,
+    });
+  }
+
+
   // Tekanan ban: kekurangan terbesar dari psiAman (Cek Berangkat; cadangan Cek Datang).
   const ban = m.cekBerangkat?.tekananBan?.length
     ? m.cekBerangkat.tekananBan
@@ -171,7 +254,7 @@ export function nilaiKendaraan(m: MasukanKesimpulan, a: AmbangKesimpulan): Temua
     const aman = psiAman(m.jumlahBan, terburuk.posisi);
     hasil.push({
       kode: "tekanan_ban",
-      bahasan: "kendaraan",
+      bahasan: "inspeksi",
       tingkat: tingkatTiga(Math.max(0, kurang), a.banKurangPersen),
       pihak: "driver",
       judul:
@@ -185,38 +268,18 @@ export function nilaiKendaraan(m: MasukanKesimpulan, a: AmbangKesimpulan): Temua
   if (m.cekDatang && m.cekDatang.fuelBar <= a.bbmDatangBar) {
     hasil.push({
       kode: "bbm_datang",
-      bahasan: "kendaraan",
+      bahasan: "inspeksi",
       tingkat: "info",
       pihak: "info",
       judul: `BBM saat datang tinggal ${m.cekDatang.fuelBar} bar, perlu isi`,
     });
   }
 
-  // Muatan melebihi kapasitas
-  const { muatan, kapasitas } = m.jadwal;
-  if (kapasitas !== null && kapasitas > 0) {
-    hasil.push({
-      kode: "muatan_lebih",
-      bahasan: "kendaraan",
-      tingkat: muatan > kapasitas ? "perhatian" : "baik",
-      pihak: "muat",
-      judul:
-        muatan > kapasitas
-          ? `Muatan ${muatan} melebihi kapasitas ${kapasitas}`
-          : `Muatan ${muatan} dalam kapasitas ${kapasitas}`,
-    });
-  }
-  return hasil;
-}
-
-export function nilaiKelengkapan(m: MasukanKesimpulan, a: AmbangKesimpulan): Temuan[] {
-  const hasil: Temuan[] = [];
-
   const tiba = m.jadwal.tiba;
   if (tiba && tiba.sumber !== "INSPEKSI") {
     hasil.push({
       kode: "tiba_tanpa_inspeksi",
-      bahasan: "kelengkapan",
+      bahasan: "inspeksi",
       tingkat: "perhatian",
       pihak: "satpam",
       judul:
@@ -227,7 +290,26 @@ export function nilaiKelengkapan(m: MasukanKesimpulan, a: AmbangKesimpulan): Tem
   }
 
   // Selisih odometer vs jarak GPS (butuh kedua odometer dan jejak)
-  if (m.cekBerangkat && m.cekDatang && m.jejak && m.jejak.titik.length > 1) {
+  const odoMundur = !!(cb && cd && cd.odometerKM < cb.odometerKM);
+  if (odoMundur) {
+    hasil.push({
+      kode: "odometer_mundur", bahasan: "inspeksi", tingkat: "perhatian", pihak: "satpam",
+      judul: `Odometer Cek Datang (${cd!.odometerKM.toLocaleString("id-ID")} km) lebih kecil dari Cek Berangkat (${cb!.odometerKM.toLocaleString("id-ID")} km)`,
+      rincian: "Kemungkinan salah ketik saat inspeksi.",
+    });
+  }
+
+  // Catatan satpam umumnya rutin ("aman, retur nihil") — ditampilkan sebagai
+  // info, tidak memengaruhi status.
+  if (cd?.remark?.trim()) {
+    hasil.push({
+      kode: "catatan_satpam", bahasan: "inspeksi", tingkat: "info", pihak: "info",
+      judul: "Catatan satpam saat Cek Datang",
+      rincian: cd.remark.trim(),
+    });
+  }
+
+  if (!odoMundur && m.cekBerangkat && m.cekDatang && m.jejak && m.jejak.titik.length > 1) {
     let meter = 0;
     for (let i = 1; i < m.jejak.titik.length; i++) {
       const [lat1, lng1] = m.jejak.titik[i - 1];
@@ -239,7 +321,7 @@ export function nilaiKelengkapan(m: MasukanKesimpulan, a: AmbangKesimpulan): Tem
     if (gpsKm > 0 && sinyalHilang(m.jejak.analisis?.catatan).length > 0) {
       // Jarak GPS kurang selama sinyal hilang — perbandingan tidak adil.
       hasil.push({
-        kode: "selisih_km", bahasan: "kelengkapan", tingkat: "tidak_dinilai", pihak: "info",
+        kode: "selisih_km", bahasan: "inspeksi", tingkat: "tidak_dinilai", pihak: "info",
         judul: `Selisih odometer tidak dinilai — sinyal GPS hilang, jarak GPS (${Math.round(gpsKm)} km) tidak lengkap`,
       });
     } else if (gpsKm > 0) {
@@ -247,7 +329,7 @@ export function nilaiKelengkapan(m: MasukanKesimpulan, a: AmbangKesimpulan): Tem
       const lewat = persen > a.selisihKmPersen;
       hasil.push({
         kode: "selisih_km",
-        bahasan: "kelengkapan",
+        bahasan: "inspeksi",
         tingkat: lewat ? "perhatian" : "baik",
         pihak: "satpam",
         judul: lewat
@@ -563,7 +645,7 @@ export function nilaiKesimpulan(m: MasukanKesimpulan, a: AmbangKesimpulan): Kesi
     ...nilaiPerilaku(m, a),
     ...nilaiPengiriman(m, a),
     ...nilaiKendaraan(m, a),
-    ...nilaiKelengkapan(m, a),
+    ...nilaiInspeksi(m, a),
   ];
   // Sort stabil: urutan asal dipertahankan dalam tingkat yang sama.
   const temuan = semua
