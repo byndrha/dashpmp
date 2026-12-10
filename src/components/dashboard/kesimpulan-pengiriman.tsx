@@ -134,11 +134,12 @@ export function KesimpulanPengiriman({
     );
   }
 
-  const utama = kesimpulan?.temuan.filter((t) => t.tingkat === "masalah" || t.tingkat === "perhatian") ?? [];
+  const adaTemuan = kesimpulan?.temuan.some((t) => t.tingkat === "masalah" || t.tingkat === "perhatian") ?? false;
 
   return (
     <div className={kotak} {...tandaSiap}>
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Kepala menempel di atas saat isi panel digulir. */}
+      <div className="sticky top-0 z-10 -mx-3 -mt-3 flex flex-wrap items-center gap-2 rounded-t-[inherit] border-b border-foreground/10 bg-popover px-3 pt-3 pb-2.5 shadow-[0_6px_10px_-8px_rgba(0,0,0,0.35)]">
         {judul}
         {kesimpulan && (
           <span className={cn(CHIP, "px-2 py-0.5 text-[11px] font-semibold", STATUS[kesimpulan.status].kelas)}>
@@ -171,16 +172,10 @@ export function KesimpulanPengiriman({
         <p className="text-muted-foreground">Menyiapkan penilaian…</p>
       ) : (
         <>
-          {utama.length === 0 ? (
+          {!adaTemuan && (
             <p className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="size-3.5" /> Tidak ada temuan masalah atau perhatian.
             </p>
-          ) : (
-            <ul className="flex flex-col gap-1">
-              {utama.map((t, i) => (
-                <BarisTemuan key={`${t.kode}-${i}`} t={t} onFokus={ringkas ? undefined : onFokus} />
-              ))}
-            </ul>
           )}
 
           <div className="flex flex-col gap-1">
@@ -188,8 +183,11 @@ export function KesimpulanPengiriman({
               const daftar = kesimpulan.temuan.filter((t) => t.bahasan === b);
               if (daftar.length === 0) return null;
               const hitung = (tk: Tingkat) => daftar.filter((t) => t.tingkat === tk).length;
+              // Bahasan dengan Masalah/Perhatian terbuka sejak awal (juga di
+              // tangkapan Bagikan) — satu-satunya tempat temuan ditampilkan.
+              const buka = hitung("masalah") + hitung("perhatian") > 0;
               return (
-                <details key={b} className="group rounded-md border border-foreground/10 bg-background/40">
+                <details key={b} open={buka} className="group rounded-md border border-foreground/10 bg-background/40">
                   <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1 [&::-webkit-details-marker]:hidden">
                     <ChevronRight className="size-3 text-muted-foreground transition-transform group-open:rotate-90" />
                     <span className="font-medium">{LABEL_BAHASAN[b]}</span>
