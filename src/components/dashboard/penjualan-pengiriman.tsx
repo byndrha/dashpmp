@@ -285,7 +285,7 @@ export function PenjualanPengiriman({
   return (
     <div className={kotak} {...tandaSiap}>
       {/* Kepala, tab, pencarian, dan filter tetap di atas saat daftar digulir. */}
-      <div className="sticky -top-2 z-10 -mx-3 -mt-3 flex flex-col gap-2 rounded-t-lg border-b border-foreground/10 bg-popover px-3 pt-3 pb-2.5 shadow-[0_6px_10px_-8px_rgba(0,0,0,0.35)]">
+      <div className="sticky top-0 z-10 -mx-3 -mt-3 flex flex-col gap-2 rounded-t-[inherit] border-b border-foreground/10 bg-popover px-3 pt-3 pb-2.5 shadow-[0_6px_10px_-8px_rgba(0,0,0,0.35)]">
       {kepala}
 
       {/* Pilihan daftar */}
@@ -535,7 +535,7 @@ function Kosong({ children, onReset }: { children: ReactNode; onReset?: () => vo
 // Sakelar "Tampilkan semua" yang menempel di dasar panel saat daftar digulir.
 function TombolSemua({ semua, n, onClick }: { semua: boolean; n: number; onClick: () => void }) {
   return (
-    <div className="sticky -bottom-2 z-10 -mx-3 -mb-3 mt-1 rounded-b-lg border-t border-foreground/10 bg-popover px-3 py-2 shadow-[0_-6px_10px_-8px_rgba(0,0,0,0.35)]">
+    <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 rounded-b-[inherit] border-t border-foreground/10 bg-popover px-3 py-2 shadow-[0_-6px_10px_-8px_rgba(0,0,0,0.35)]">
       <button
         type="button"
         role="switch"
