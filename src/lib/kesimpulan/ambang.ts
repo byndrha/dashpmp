@@ -21,6 +21,7 @@ export interface AmbangKesimpulan {
   returPersen: AmbangTiga;
   banKurangPersen: AmbangTiga;
   bbmDatangBar: number;
+  bbmBerangkatBar: number;
   selisihKmPersen: number;
   koridorM: number;
   mitraTelatFaktor: number;
@@ -46,6 +47,8 @@ export const AMBANG_BAWAAN: AmbangKesimpulan = {
   returPersen: { baikMaks: 10, perhatianMaks: 25 },
   banKurangPersen: { baikMaks: 10, perhatianMaks: 20 },
   bbmDatangBar: 1,
+  // Data Nov–Des 2026: 43% Cek Berangkat di 0–1 bar; bawaan hanya tangki kosong.
+  bbmBerangkatBar: 0,
   selisihKmPersen: 15,
   koridorM: 1000,
   mitraTelatFaktor: 1.5,

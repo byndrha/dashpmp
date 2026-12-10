@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AMBANG_BAWAAN } from "../kesimpulan/ambang";
 import {
-  nilaiWaktu, nilaiKendaraan, nilaiKelengkapan, nilaiPerilaku, nilaiPengiriman, menitTakTertutup,
+  nilaiWaktu, nilaiKendaraan, nilaiInspeksi, nilaiPerilaku, nilaiPengiriman, menitTakTertutup,
   statusAkhir, nilaiKesimpulan,
 } from "../kesimpulan/aturan";
 import type { MasukanKesimpulan, Temuan } from "../kesimpulan/tipe";
@@ -32,6 +32,11 @@ function masukan(ubah: Partial<MasukanKesimpulan> = {}, jadwal: Partial<MasukanK
     ...ubah,
   };
 }
+
+const fotoLengkap = (tipe: "BERANGKAT" | "DATANG", ban = false) =>
+  [...["DEPAN", "SAMPING_KANAN", "SAMPING_KIRI", "BELAKANG", "BOX_MUATAN", "KABIN"], ...(ban ? ["TEKANAN_BAN"] : [])].map(
+    (jenisFoto) => ({ jenisFoto, filePath: `${tipe}/${jenisFoto}.jpg` })
+  ) as VehicleCheckRow["photos"];
 
 const cari = (t: Temuan[], kode: string) => t.find((x) => x.kode === kode);
 
@@ -78,7 +83,9 @@ test("health_check: null masalah, ambil alih perhatian, lolos baik", () => {
 });
 
 test("health_check: gagal dimuat → tidak_dinilai, bukan masalah", () => {
-  const m = masukan({ healthCheck: null, healthCheckGagalDimuat: true }, { berangkat: jam("05.10") });
+  // Cek Berangkat lengkap supaya aturan inspeksi tidak ikut menurunkan status.
+  const cekLengkap = cek({ muatanQty: 100, photos: fotoLengkap("BERANGKAT") });
+  const m = masukan({ healthCheck: null, healthCheckGagalDimuat: true, cekBerangkat: cekLengkap }, { berangkat: jam("05.10") });
   const t = cari(nilaiKendaraan(m, A), "health_check")!;
   assert.equal(t.tingkat, "tidak_dinilai");
   assert.equal(t.pihak, "info");
@@ -96,18 +103,18 @@ test("belum berangkat: status belum_berangkat, D14 tidak dinilai, temuan muat te
 
 test("tekanan_ban: kekurangan terbesar dari psiAman", () => {
   const kurang = cek({ tekananBan: [{ posisi: "DKI", psi: 70 }, { posisi: "BKI_LUAR", psi: 60 }] });
-  const t = cari(nilaiKendaraan(masukan({ cekBerangkat: kurang }), A), "tekanan_ban")!;
+  const t = cari(nilaiInspeksi(masukan({ cekBerangkat: kurang }), A), "tekanan_ban")!;
   assert.equal(t.tingkat, "perhatian"); // (75-60)/75 = 20%
   assert.match(t.judul, /20%/);
   const aman = cek({ tekananBan: [{ posisi: "DKI", psi: 70 }, { posisi: "BKI_LUAR", psi: 75 }] });
-  assert.equal(cari(nilaiKendaraan(masukan({ cekBerangkat: aman }), A), "tekanan_ban")!.tingkat, "baik");
-  assert.equal(cari(nilaiKendaraan(masukan({ cekBerangkat: cek() }), A), "tekanan_ban"), undefined);
+  assert.equal(cari(nilaiInspeksi(masukan({ cekBerangkat: aman }), A), "tekanan_ban")!.tingkat, "baik");
+  assert.equal(cari(nilaiInspeksi(masukan({ cekBerangkat: cek() }), A), "tekanan_ban"), undefined);
 });
 
 test("bbm_datang: 1 bar info, 3 bar tidak ada", () => {
-  const t = cari(nilaiKendaraan(masukan({ cekDatang: cek({ tipe: "DATANG", fuelBar: 1 }) }), A), "bbm_datang")!;
+  const t = cari(nilaiInspeksi(masukan({ cekDatang: cek({ tipe: "DATANG", fuelBar: 1 }) }), A), "bbm_datang")!;
   assert.equal(t.tingkat, "info");
-  assert.equal(cari(nilaiKendaraan(masukan({ cekDatang: cek({ tipe: "DATANG", fuelBar: 3 }) }), A), "bbm_datang"), undefined);
+  assert.equal(cari(nilaiInspeksi(masukan({ cekDatang: cek({ tipe: "DATANG", fuelBar: 3 }) }), A), "bbm_datang"), undefined);
 });
 
 test("muatan_lebih: 400 > 380 perhatian, pihak muat", () => {
@@ -117,10 +124,10 @@ test("muatan_lebih: 400 > 380 perhatian, pihak muat", () => {
 });
 
 test("tiba_tanpa_inspeksi: MANUAL perhatian, INSPEKSI tidak ada", () => {
-  const t = cari(nilaiKelengkapan(masukan({}, { tiba: { jam: jam("09.00"), sumber: "MANUAL" } }), A), "tiba_tanpa_inspeksi")!;
+  const t = cari(nilaiInspeksi(masukan({}, { tiba: { jam: jam("09.00"), sumber: "MANUAL" } }), A), "tiba_tanpa_inspeksi")!;
   assert.equal(t.tingkat, "perhatian");
   assert.equal(t.pihak, "satpam");
-  assert.equal(cari(nilaiKelengkapan(masukan({}, { tiba: { jam: jam("09.00"), sumber: "INSPEKSI" } }), A), "tiba_tanpa_inspeksi"), undefined);
+  assert.equal(cari(nilaiInspeksi(masukan({}, { tiba: { jam: jam("09.00"), sumber: "INSPEKSI" } }), A), "tiba_tanpa_inspeksi"), undefined);
 });
 
 test("selisih_km: odometer 100 km vs GPS 80 km → 25% perhatian; tanpa jejak tidak ada", () => {
@@ -130,11 +137,11 @@ test("selisih_km: odometer 100 km vs GPS 80 km → 25% perhatian; tanpa jejak ti
     waktu: [0, 1], kecepatan: [0, 0], final: true, adaRencana: true,
   };
   const base = { cekBerangkat: cek({ odometerKM: 1000 }), cekDatang: cek({ tipe: "DATANG", odometerKM: 1100 }) };
-  const t = cari(nilaiKelengkapan(masukan({ ...base, jejak }), A), "selisih_km")!;
+  const t = cari(nilaiInspeksi(masukan({ ...base, jejak }), A), "selisih_km")!;
   assert.equal(t.tingkat, "perhatian");
   assert.equal(t.pihak, "satpam");
   assert.match(t.judul, /25%/);
-  assert.equal(cari(nilaiKelengkapan(masukan({ ...base }), A), "selisih_km"), undefined);
+  assert.equal(cari(nilaiInspeksi(masukan({ ...base }), A), "selisih_km"), undefined);
 });
 
 test("statusAkhir", () => {
@@ -465,7 +472,7 @@ test("I8 selisih_km: ada sinyal hilang → tidak dinilai", () => {
     analisis: analisis({ catatan: [sinyal] }), titik: [[-7.0, 111.0], [-7.72, 111.0]] as [number, number][],
     waktu: [0, 1], kecepatan: [0, 0], final: true, adaRencana: true,
   };
-  const t = cari(nilaiKelengkapan(masukan({ cekBerangkat: cek({ odometerKM: 1000 }), cekDatang: cek({ tipe: "DATANG", odometerKM: 1100 }), jejak }), A), "selisih_km")!;
+  const t = cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ odometerKM: 1000 }), cekDatang: cek({ tipe: "DATANG", odometerKM: 1100 }), jejak }), A), "selisih_km")!;
   assert.equal(t.tingkat, "tidak_dinilai");
   assert.equal(t.pihak, "info");
 });
@@ -474,4 +481,68 @@ test("durasi tunggu/muat negatif → tidak dinilai", () => {
   const w = nilaiWaktu(masukan({}, { mulaiMuat: jam("05.30"), selesaiMuat: jam("05.20"), berangkat: jam("05.10") }), A);
   assert.equal(cari(w, "tunggu_berangkat")!.tingkat, "tidak_dinilai");
   assert.equal(cari(w, "lama_muat")!.tingkat, "tidak_dinilai");
+});
+
+// ---- Inspeksi kendaraan ----
+
+
+test("cek_berangkat: berangkat tanpa cek = masalah satpam; ada cek = baik; belum berangkat tanpa cek = tidak ada", () => {
+  const tanpa = cari(nilaiInspeksi(masukan({}, { berangkat: jam("05.20") }), A), "cek_berangkat")!;
+  assert.equal(tanpa.tingkat, "masalah");
+  assert.equal(tanpa.pihak, "satpam");
+  assert.equal(tanpa.bahasan, "inspeksi");
+  assert.equal(cari(nilaiInspeksi(masukan({ cekBerangkat: cek() }, { berangkat: jam("05.20") }), A), "cek_berangkat")!.tingkat, "baik");
+  assert.equal(cari(nilaiInspeksi(masukan(), A), "cek_berangkat"), undefined);
+});
+
+test("foto_inspeksi: foto kurang = perhatian dengan nama foto; foto ban hanya wajib bila tekanan ban dicatat", () => {
+  const kurang = cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ photos: fotoLengkap("BERANGKAT").slice(0, 4) }) }), A), "foto_inspeksi")!;
+  assert.equal(kurang.tingkat, "perhatian");
+  assert.match(kurang.judul, /kurang 2 foto \(Muatan, Kabin\)/);
+  const lamaTanpaBan = cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ photos: fotoLengkap("BERANGKAT") }) }), A), "foto_inspeksi")!;
+  assert.equal(lamaTanpaBan.tingkat, "baik");
+  const banTanpaFoto = cari(
+    nilaiInspeksi(masukan({ cekBerangkat: cek({ photos: fotoLengkap("BERANGKAT"), tekananBan: [{ posisi: "DKI", psi: 70 }] }) }), A),
+    "foto_inspeksi"
+  )!;
+  assert.match(banTanpaFoto.judul, /Ban/);
+  const datang = nilaiInspeksi(masukan({ cekDatang: cek({ tipe: "DATANG", photos: fotoLengkap("DATANG") }) }), A).filter((t) => t.kode === "foto_inspeksi");
+  assert.equal(datang.length, 1);
+  assert.match(datang[0].judul, /Cek Datang lengkap/);
+});
+
+test("muatan_cek: hitungan satpam beda dari rencana = perhatian pihak muat", () => {
+  const beda = cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ muatanQty: 95 }) }, { muatan: 100 }), A), "muatan_cek")!;
+  assert.equal(beda.tingkat, "perhatian");
+  assert.equal(beda.pihak, "muat");
+  assert.match(beda.judul, /95 kantong, rencana 100 \(-5\)/);
+  assert.equal(cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ muatanQty: 100 }) }, { muatan: 100 }), A), "muatan_cek")!.tingkat, "baik");
+  // 5 KG setengah kantong: rencana 319,5 vs satpam 320 → sesuai.
+  assert.equal(cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ muatanQty: 320 }) }, { muatan: 319.5 }), A), "muatan_cek")!.tingkat, "baik");
+});
+
+test("bbm_berangkat: 0 bar perhatian driver, 1 bar tidak ada (bawaan)", () => {
+  const t = cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ fuelBar: 0 }) }), A), "bbm_berangkat")!;
+  assert.equal(t.tingkat, "perhatian");
+  assert.equal(t.pihak, "driver");
+  assert.equal(cari(nilaiInspeksi(masukan({ cekBerangkat: cek({ fuelBar: 1 }) }), A), "bbm_berangkat"), undefined);
+});
+
+test("odometer_mundur: perhatian satpam dan selisih_km tidak dihitung", () => {
+  const jejak = jejakDari({});
+  const m = masukan({
+    cekBerangkat: cek({ odometerKM: 1000 }),
+    cekDatang: cek({ tipe: "DATANG", odometerKM: 900 }),
+    jejak: { ...jejak, titik: [[-7.8, 111.4], [-7.9, 111.5]] } as MasukanKesimpulan["jejak"],
+  });
+  const t = nilaiInspeksi(m, A);
+  assert.equal(cari(t, "odometer_mundur")!.tingkat, "perhatian");
+  assert.equal(cari(t, "selisih_km"), undefined);
+});
+
+test("catatan_satpam: remark Cek Datang jadi info dengan rincian", () => {
+  const t = cari(nilaiInspeksi(masukan({ cekDatang: cek({ tipe: "DATANG", remark: "  Driver beda  " }) }), A), "catatan_satpam")!;
+  assert.equal(t.tingkat, "info");
+  assert.equal(t.rincian, "Driver beda");
+  assert.equal(cari(nilaiInspeksi(masukan({ cekDatang: cek({ tipe: "DATANG", remark: " " }) }), A), "catatan_satpam"), undefined);
 });

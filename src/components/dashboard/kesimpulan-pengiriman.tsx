@@ -1,12 +1,12 @@
 "use client";
 
 // Panel "Kesimpulan Pengiriman" di Validasi Rute: penilaian berbasis aturan
-// (src/lib/kesimpulan) + peluang penjualan (mitra sekitar belum pesan dan
-// calon mitra Overture). Data mentah (ambang, catatan driver, mitra,
-// Overture) dimuat lewat route handler — panel ini tidak pernah membuat
-// dialog menunggu.
+// (src/lib/kesimpulan). Peluang penjualan ada di panel terpisah
+// (penjualan-pengiriman.tsx); keduanya berbagi data lewat kesimpulan-data.
+// Data dimuat lewat route handler — panel ini tidak pernah membuat dialog
+// menunggu.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -17,56 +17,18 @@ import {
   MinusCircle,
   RotateCcw,
   Settings,
-  Store,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { TautanGoogleMaps } from "@/components/ui/ikon-google-maps";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { formatTime } from "@/lib/format";
-import { formatJarakM } from "@/lib/klasifikasi-berhenti";
 import { nilaiKesimpulan } from "@/lib/kesimpulan/aturan";
 import { AMBANG_BAWAAN, type AmbangKesimpulan, type AmbangTiga } from "@/lib/kesimpulan/ambang";
-import {
-  pilihCalonMitra,
-  pilihMitraSekitar,
-  labelJenisUsaha,
-  tautanGoogleMaps,
-  type KelompokMitra,
-} from "@/lib/kesimpulan/penjualan";
 import type { Bahasan, Kesimpulan, MasukanKesimpulan, Pihak, Temuan, Tingkat } from "@/lib/kesimpulan/tipe";
-// Hanya tipe — modul kueri menarik mssql dan tidak boleh masuk bundel klien.
-import type { DataKesimpulan } from "@/lib/queries/kesimpulan-pengiriman";
-
-/** Penanda peluang penjualan di peta (RouteMap). */
-export interface PenandaPenjualan {
-  jenis: "mitra" | "calon";
-  id: string;
-  nama: string;
-  lat: number;
-  lng: number;
-  kelompok?: KelompokMitra;
-  /** Jenis usaha calon mitra (label siap tampil). */
-  jenisUsaha?: string;
-}
+import { useDataKesimpulan } from "@/components/dashboard/kesimpulan-data";
 
 type Titik = { lat: number; lng: number };
-
-export const LABEL_KELOMPOK: Record<KelompokMitra, string> = {
-  telat_pesan: "Telat pesan",
-  tidur: "Tidur",
-  belum_pernah: "Belum pernah pesan",
-  belum_jadwal: "Belum jadwal pesan",
-};
-
-const KELAS_KELOMPOK: Record<KelompokMitra, string> = {
-  telat_pesan: "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400",
-  tidur: "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  belum_pernah: "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  belum_jadwal: "border-foreground/15 bg-background text-muted-foreground",
-};
 
 const LABEL_PIHAK: Record<Pihak, string> = {
   driver: "Driver",
@@ -80,10 +42,11 @@ const LABEL_BAHASAN: Record<Bahasan, string> = {
   waktu: "Ketepatan waktu",
   perilaku: "Perilaku di jalan",
   pengiriman: "Proses pengiriman",
-  kendaraan: "Kendaraan",
+  kendaraan: "Driver & muatan",
+  inspeksi: "Inspeksi kendaraan",
   kelengkapan: "Kelengkapan pencatatan",
 };
-const URUTAN_BAHASAN: Bahasan[] = ["waktu", "perilaku", "pengiriman", "kendaraan", "kelengkapan"];
+const URUTAN_BAHASAN: Bahasan[] = ["waktu", "perilaku", "pengiriman", "kendaraan", "inspeksi", "kelengkapan"];
 
 const STATUS: Record<Kesimpulan["status"], { label: string; kelas: string }> = {
   baik: { label: "Baik", kelas: "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" },
@@ -102,134 +65,31 @@ const IKON_TINGKAT: Record<Tingkat, { Ikon: typeof CheckCircle2; kelas: string; 
 
 const CHIP = "inline-flex shrink-0 items-center rounded border px-1.5 py-px text-[10px] leading-4";
 
-// Batas baris daftar penjualan sebelum "tampilkan semua" (tangkapan Bagikan
-// selalu memakai batas ini).
-const BATAS_DAFTAR = 8;
-// Data mentah disimpan sebentar per jadwal+tanggal supaya pindah tata letak
-// (mis. tangkapan Bagikan memasang ulang panel) tidak memuat ulang.
-const UMUR_CACHE_MS = 5 * 60_000;
-const cache = new Map<string, { data: DataKesimpulan; pada: number }>();
-
-function ambilCache(kunci: string): DataKesimpulan | null {
-  const c = cache.get(kunci);
-  if (!c) return null;
-  if (Date.now() - c.pada > UMUR_CACHE_MS) {
-    cache.delete(kunci);
-    return null;
-  }
-  return c.data;
-}
-
-function simpanCache(kunci: string, data: DataKesimpulan) {
-  cache.set(kunci, { data, pada: Date.now() });
-  if (cache.size > 20) cache.delete(cache.keys().next().value as string);
-}
-
-// "1 Des" dari "YYYY-MM-DD" (tanggal kalender, tanpa geser zona waktu).
-const FMT_TGL = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
-const tglPendek = (s: string) => FMT_TGL.format(new Date(`${s}T00:00:00Z`));
-const jamDariMs = (ms: number) => formatTime(new Date(ms).toISOString());
 
 export function KesimpulanPengiriman({
   masukan,
-  jalur,
-  waktuJalur,
   jadwalId,
   tanggal,
-  kapasitas,
-  muatan,
   bolehAtur,
   ringkas,
   onFokus,
-  onPenanda,
 }: {
   masukan: Omit<MasukanKesimpulan, "catatan"> | null;
-  jalur: Titik[];
-  waktuJalur: (number | null)[];
   jadwalId: number;
   // Tanggal operasional (businessDate dialog), YYYY-MM-DD.
   tanggal: string;
-  kapasitas: number | null;
-  muatan: number;
   bolehAtur: boolean;
   ringkas: boolean;
   onFokus: (f: Titik) => void;
-  onPenanda: (p: PenandaPenjualan[]) => void;
 }) {
-  const kunci = `${jadwalId}|${tanggal}`;
-  // Hasil muat disimpan bersama kuncinya; kunci tak cocok = sedang memuat.
-  const [hasil, setHasil] = useState<{ kunci: string; data: DataKesimpulan | null; galat: string | null } | null>(() => {
-    const c = ambilCache(kunci);
-    return c ? { kunci, data: c, galat: null } : null;
-  });
-  const [cobaUlang, setCobaUlang] = useState(0);
+  const muatan = useDataKesimpulan(jadwalId, tanggal);
   const [aturBuka, setAturBuka] = useState(false);
-  const [semuaMitra, setSemuaMitra] = useState(false);
-  const [semuaCalon, setSemuaCalon] = useState(false);
-
-  const siap = hasil?.kunci === kunci ? hasil : null;
-  const data = siap?.data ?? null;
-
-  useEffect(() => {
-    if (hasil?.kunci === kunci && (hasil.data || hasil.galat)) return;
-    const kendali = new AbortController();
-    const qs = new URLSearchParams({ jadwalId: String(jadwalId), tanggal });
-    fetch(`/api/mkesindo/kesimpulan-pengiriman?${qs}`, { signal: kendali.signal })
-      .then(async (r) => {
-        const body = await r.json().catch(() => null);
-        if (!r.ok) throw new Error(body?.error ?? `Status ${r.status}`);
-        return body as DataKesimpulan;
-      })
-      .then((d) => {
-        simpanCache(kunci, d);
-        setHasil({ kunci, data: d, galat: null });
-      })
-      .catch((e: unknown) => {
-        if (kendali.signal.aborted) return;
-        setHasil({ kunci, data: null, galat: e instanceof Error ? e.message : "Gagal memuat" });
-      });
-    return () => kendali.abort();
-    // `hasil` sengaja tidak jadi dependensi: efek hanya berjalan per kunci / coba ulang.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kunci, jadwalId, tanggal, cobaUlang]);
+  const data = muatan.keadaan === "siap" ? muatan.data : null;
 
   const kesimpulan = useMemo(
     () => (data && masukan ? nilaiKesimpulan({ ...masukan, catatan: data.catatan }, data.ambang) : null),
     [data, masukan]
   );
-
-  const mitra = useMemo(
-    () => (data && jalur.length > 1 ? pilihMitraSekitar(data.mitra, jalur, waktuJalur, data.tanggal, data.ambang) : []),
-    [data, jalur, waktuJalur]
-  );
-  const calon = useMemo(
-    () => (data && jalur.length > 1 ? pilihCalonMitra(data.overture, data.pinMitra, jalur, data.ambang) : []),
-    [data, jalur]
-  );
-
-  // Penanda peta mengikuti isi daftar: 8 teratas per bagian, atau semua
-  // setelah "Tampilkan semua" bagian itu dibuka.
-  const batasMitra = ringkas || !semuaMitra ? BATAS_DAFTAR : Infinity;
-  const batasCalon = ringkas || !semuaCalon ? BATAS_DAFTAR : Infinity;
-  const penanda = useMemo<PenandaPenjualan[]>(
-    () => [
-      ...mitra.slice(0, batasMitra).map((m) => ({ jenis: "mitra" as const, id: m.bpId, nama: m.nama, lat: m.lat, lng: m.lng, kelompok: m.kelompok })),
-      ...calon.slice(0, batasCalon).map((c) => ({ jenis: "calon" as const, id: c.id, nama: c.nama, lat: c.lat, lng: c.lng, jenisUsaha: labelJenisUsaha(c.kategori) })),
-    ],
-    [mitra, calon, batasMitra, batasCalon]
-  );
-  useEffect(() => {
-    onPenanda(penanda);
-  }, [penanda, onPenanda]);
-  // Panel dilepas (ganti jadwal / Draft) → penanda di peta ikut hilang.
-  useEffect(() => () => onPenanda([]), [onPenanda]);
-
-  function simpanAmbang(ambang: AmbangKesimpulan) {
-    if (!data) return;
-    const baru = { ...data, ambang };
-    simpanCache(kunci, baru);
-    setHasil({ kunci, data: baru, galat: null });
-  }
 
   const kotak = "flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 text-xs";
   const judul = (
@@ -241,9 +101,12 @@ export function KesimpulanPengiriman({
 
   // Penanda siap untuk tangkapan Bagikan (lihat tungguKesimpulanSiap di
   // route-validation-dialog): data + penilaian selesai, atau galat.
-  const tandaSiap = { "data-kesimpulan": jadwalId, "data-kesimpulan-siap": String(!!siap && (!!siap.galat || !!kesimpulan)) };
+  const tandaSiap = {
+    "data-kesimpulan": jadwalId,
+    "data-kesimpulan-siap": String(muatan.keadaan === "galat" || !!kesimpulan),
+  };
 
-  if (!siap || (!data && !siap.galat)) {
+  if (muatan.keadaan === "memuat") {
     return (
       <div className={kotak} {...tandaSiap}>
         <div className="flex items-center justify-between gap-2">
@@ -253,22 +116,15 @@ export function KesimpulanPengiriman({
       </div>
     );
   }
-  if (!data) {
+  if (muatan.keadaan === "galat") {
     return (
       <div className={kotak} {...tandaSiap}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {judul}
           <span className="flex items-center gap-2 text-destructive">
-            Gagal memuat kesimpulan: {siap.galat}
+            Gagal memuat kesimpulan: {muatan.galat}
             {!ringkas && (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  setHasil(null);
-                  setCobaUlang((n) => n + 1);
-                }}
-              >
+              <Button size="xs" variant="outline" onClick={muatan.cobaLagi}>
                 <RotateCcw /> Coba lagi
               </Button>
             )}
@@ -279,7 +135,6 @@ export function KesimpulanPengiriman({
   }
 
   const utama = kesimpulan?.temuan.filter((t) => t.tingkat === "masalah" || t.tingkat === "perhatian") ?? [];
-  const sisaKapasitas = kapasitas != null ? kapasitas - muatan : 0;
 
   return (
     <div className={kotak} {...tandaSiap}>
@@ -364,104 +219,9 @@ export function KesimpulanPengiriman({
         </>
       )}
 
-      <div className="flex flex-col gap-1.5 border-t border-foreground/10 pt-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Penjualan</span>
-        {jalur.length < 2 ? (
-          <p className="text-muted-foreground">Belum ada jalur untuk mencari mitra di sekitar rute.</p>
-        ) : (
-          <>
-            <p className="font-medium">
-              Mitra sekitar belum pesan <span className="text-muted-foreground">({mitra.length})</span>
-            </p>
-            {mitra.length === 0 ? (
-              <p className="text-muted-foreground">Tidak ada mitra dalam {formatJarakM(data.ambang.koridorM)} dari jalur yang belum pesan.</p>
-            ) : (
-              <ul className="flex flex-col gap-1">
-                {mitra.slice(0, batasMitra).map((m) => {
-                  const terakhir = m.tanggalPesanan.find((d) => d < data.tanggal);
-                  return (
-                    <li key={m.bpId}>
-                      <button
-                        type="button"
-                        disabled={ringkas}
-                        onClick={() => onFokus({ lat: m.lat, lng: m.lng })}
-                        className="flex w-full flex-col gap-0.5 rounded px-1 py-0.5 text-left enabled:hover:bg-muted/60"
-                      >
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium">{m.nama}</span>
-                          <span className={cn(CHIP, KELAS_KELOMPOK[m.kelompok])}>{LABEL_KELOMPOK[m.kelompok]}</span>
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {[
-                            m.marketing,
-                            terakhir ? `pesan terakhir ${tglPendek(terakhir)}` : "belum pernah pesan",
-                            m.rataKantong != null ? `±${Math.round(m.rataKantong)} kantong/pesanan` : null,
-                            `dilewati ${formatJarakM(m.jarakM)}${m.lewatPada != null ? ` · ${jamDariMs(m.lewatPada)}` : ""}`,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {!ringkas && mitra.length > BATAS_DAFTAR && (
-              <button type="button" className="self-start text-[11px] text-primary hover:underline" onClick={() => setSemuaMitra((v) => !v)}>
-                {semuaMitra ? "Ringkas" : `Tampilkan semua (${mitra.length})`}
-              </button>
-            )}
-            {ringkas && mitra.length > BATAS_DAFTAR && (
-              <p className="text-[11px] text-muted-foreground">+{mitra.length - BATAS_DAFTAR} mitra lainnya</p>
-            )}
-            {sisaKapasitas > 0 && (
-              <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                Sisa kapasitas {sisaKapasitas.toLocaleString("id-ID")} kantong — bisa ditawarkan ke mitra di atas.
-              </p>
-            )}
-
-            <p className="mt-1 font-medium">
-              Calon mitra <span className="text-muted-foreground">({calon.length})</span>
-            </p>
-            {calon.length === 0 ? (
-              <p className="text-muted-foreground">Tidak ada calon mitra di sekitar jalur.</p>
-            ) : (
-              <ul className="flex flex-col gap-1">
-                {calon.slice(0, batasCalon).map((c) => (
-                  <li key={c.id} className="flex items-start gap-1.5 px-1 py-0.5">
-                    <Store className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                    <button
-                      type="button"
-                      disabled={ringkas}
-                      onClick={() => onFokus({ lat: c.lat, lng: c.lng })}
-                      className="flex min-w-0 flex-1 flex-col text-left enabled:hover:underline"
-                    >
-                      <span className="font-medium">{c.nama}</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {[labelJenisUsaha(c.kategori), `${formatJarakM(c.jarakM)} dari jalur`, c.alamat].filter(Boolean).join(" · ")}
-                      </span>
-                    </button>
-                    {!ringkas && <TautanGoogleMaps href={tautanGoogleMaps(c.lat, c.lng)} />}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!ringkas && calon.length > BATAS_DAFTAR && (
-              <button type="button" className="self-start text-[11px] text-primary hover:underline" onClick={() => setSemuaCalon((v) => !v)}>
-                {semuaCalon ? "Ringkas" : `Tampilkan semua (${calon.length})`}
-              </button>
-            )}
-            {ringkas && calon.length > BATAS_DAFTAR && (
-              <p className="text-[11px] text-muted-foreground">+{calon.length - BATAS_DAFTAR} calon lainnya</p>
-            )}
-          </>
-        )}
-      </div>
-
       {/* Dipasang hanya saat dibuka → formulir selalu mulai dari ambang tersimpan. */}
-      {bolehAtur && !ringkas && aturBuka && (
-        <DialogAmbang onTutup={() => setAturBuka(false)} ambang={data.ambang} onTersimpan={simpanAmbang} />
+      {bolehAtur && !ringkas && aturBuka && data && (
+        <DialogAmbang onTutup={() => setAturBuka(false)} ambang={data.ambang} onTersimpan={muatan.simpanAmbang} />
       )}
     </div>
   );
@@ -531,15 +291,13 @@ const KELOMPOK_AMBANG: { judul: string; isi: { kunci: KunciAmbang; label: string
     ],
   },
   {
-    judul: "Kendaraan",
+    judul: "Inspeksi kendaraan",
     isi: [
       { kunci: "banKurangPersen", label: "Kekurangan tekanan ban (% dari patokan)" },
+      { kunci: "bbmBerangkatBar", label: "BBM berangkat perlu perhatian bila ≤ (bar)" },
       { kunci: "bbmDatangBar", label: "BBM datang perlu isi bila ≤ (bar)" },
+      { kunci: "selisihKmPersen", label: "Selisih odometer vs jarak GPS (%)" },
     ],
-  },
-  {
-    judul: "Kelengkapan pencatatan",
-    isi: [{ kunci: "selisihKmPersen", label: "Selisih odometer vs jarak GPS (%)" }],
   },
   {
     judul: "Penjualan",
