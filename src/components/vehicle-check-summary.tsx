@@ -68,13 +68,13 @@ function BarisAs({ kiri, kanan }: { kiri: TekananBan[]; kanan: TekananBan[] }) {
   if (kiri.length === 0 && kanan.length === 0) return null;
   return (
     <>
-      <div className="flex justify-end gap-1">
+      <div className="flex min-w-0 flex-wrap justify-end gap-1">
         {kiri.map((b) => (
           <ChipBan key={b.posisi} ban={b} />
         ))}
       </div>
       <span aria-hidden className="h-px w-3 bg-foreground/25" />
-      <div className="flex gap-1">
+      <div className="flex min-w-0 flex-wrap gap-1">
         {kanan.map((b) => (
           <ChipBan key={b.posisi} ban={b} />
         ))}
@@ -91,9 +91,11 @@ function TataBan({ daftar }: { daftar: TekananBan[] }) {
   const urut = [...daftar].sort((a, b) => URUTAN_BAN.indexOf(a.posisi) - URUTAN_BAN.indexOf(b.posisi));
   const pilih = (awal: string) => urut.filter((b) => b.posisi.startsWith(awal));
   return (
-    <fieldset className="w-fit min-w-0 rounded-md border border-foreground/15 px-1 pb-1">
+    <fieldset className="w-fit max-w-full min-w-0 rounded-md border border-foreground/15 px-1 pb-1">
       <legend className="ms-auto px-1 text-[10px] leading-none font-medium text-muted-foreground">Ban (PSI)</legend>
-      <div className="grid grid-cols-[auto_auto_auto] items-center gap-x-1 gap-y-1">
+      {/* Sisi kiri/kanan boleh menyusut & melipat supaya kotak tidak keluar
+          dari kartu yang sempit; garis as tetap di tengah. */}
+      <div className="grid grid-cols-[minmax(0,auto)_auto_minmax(0,auto)] items-center gap-x-1 gap-y-1">
         <BarisAs kiri={pilih("DKI")} kanan={pilih("DKA")} />
         <BarisAs kiri={pilih("BKI")} kanan={pilih("BKA")} />
       </div>
@@ -122,9 +124,10 @@ export function CheckSummary({
   if (ringkas) {
     const Ikon = TIPE_IKON[check.tipe];
     return (
-      <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border bg-muted/30 p-2 text-xs">
-        {/* Kiri: data inspeksi + tekanan ban; kanan: foto maks. 4 per baris, rata kanan. */}
-        <div className="flex min-w-0 items-start gap-2">
+      // Kartu menyesuaikan lebarnya sendiri (container query): lebar → data di
+      // kiri, foto di kanan; sempit → foto turun ke bawah selebar kartu.
+      <div className="@container min-w-0 rounded-lg border bg-muted/30 p-2 text-xs">
+        <div className="flex min-w-0 flex-col gap-2 @sm:flex-row @sm:items-start">
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1 whitespace-nowrap">
               <span
@@ -155,10 +158,17 @@ export function CheckSummary({
                 {packageLabel ? ` ${packageLabel.replace(/^kantong\s+/i, "")}` : ""}
               </span>
             </div>
+            {/* Remark di kolom kiri, mengisi ruang di bawah chip. */}
+            {check.remark && (
+              <p className="line-clamp-3 text-[11px] text-foreground" title={check.remark}>
+                <span className="font-medium text-warning">Remark: </span>
+                {check.remark}
+              </p>
+            )}
             <TataBan daftar={check.tekananBan} />
           </div>
           {check.photos.length > 0 && (
-            <div className="ms-auto flex max-w-43 shrink-0 flex-wrap justify-end gap-1">
+            <div className="flex flex-wrap gap-1 @sm:ms-auto @sm:max-w-43 @sm:shrink-0 @sm:justify-end">
               {check.photos.map((p) => (
                 <ImageLightboxTrigger
                   key={p.jenisFoto}
@@ -170,12 +180,6 @@ export function CheckSummary({
             </div>
           )}
         </div>
-        {check.remark && (
-          <p className="truncate text-[11px] text-foreground" title={check.remark}>
-            <span className="font-medium text-warning">Remark: </span>
-            {check.remark}
-          </p>
-        )}
       </div>
     );
   }
