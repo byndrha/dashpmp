@@ -130,6 +130,8 @@ const LOKASI_UTAMA = "utama";
 // Lebar panel kiri melayang di mode peta latar penuh (px).
 const LEBAR_PANEL_APUNG = 440;
 const LEBAR_LACI_KESIMPULAN = 380;
+const KELAS_ISI_LACI =
+  "no-scrollbar min-h-0 flex-1 overflow-y-auto [&>[data-kesimpulan]]:min-h-full [&>[data-kesimpulan]]:rounded-none [&>[data-kesimpulan]]:border-0 [&>[data-kesimpulan]]:bg-transparent";
 
 function SortableStopRow({
   detail,
@@ -1775,6 +1777,9 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
         onFokus={fokuskan}
       />
     ) : null;
+  // Laci kanan tidak menimpa panel kiri di jendela sempit: lebar dibatasi
+  // sisa ruang peta (panel kiri + celah + tombol), minimal 300 px.
+  const lebarLaci = `max(300px, min(${LEBAR_LACI_KESIMPULAN}px, calc(100% - ${LEBAR_PANEL_APUNG + 56}px)))`;
   const bagianPenjualan =
     !isDraft && jadwalId != null ? (
       <PenjualanPengiriman
@@ -2526,7 +2531,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                 {isDraft && bagianAksi}
               </div>
             </div>
-            {route && (
+            {/* Disembunyikan selama laci kanan terbuka (laci menutupinya). */}
+            {route && laci == null && (
               <div
                 className="absolute right-3 z-[1100] w-[min(360px,calc(100%-1.5rem))] overflow-hidden rounded-xl border border-white/15 bg-popover/85 dark:bg-popover/70 shadow-2xl ring-1 ring-inset ring-white/5 backdrop-blur-[1px] backdrop-saturate-150"
                 style={{ bottom: 12 + ruangBukti }}
@@ -2574,21 +2580,21 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                   inert={laci == null}
                   aria-hidden={laci == null}
                   className={cn(
-                    "absolute top-3 right-3 z-[1150] flex flex-col overflow-hidden rounded-xl border border-white/15 bg-popover/90 dark:bg-popover/80 shadow-2xl ring-1 ring-inset ring-white/5 backdrop-blur-[1px] backdrop-saturate-150 transition-[translate,opacity] duration-300 ease-out",
+                    // Latar padat: kotak Efektifitas & legenda peta di bawah laci
+                    // tidak boleh tembus terlihat saat isi laci digulir.
+                    "absolute top-3 right-3 z-[1150] flex flex-col overflow-hidden rounded-xl border border-white/15 bg-popover shadow-2xl ring-1 ring-inset ring-white/5 transition-[translate,opacity] duration-300 ease-out",
                     laci != null ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[calc(100%+1.5rem)] opacity-0"
                   )}
-                  style={{ width: LEBAR_LACI_KESIMPULAN, bottom: 12 + ruangBukti }}
+                  style={{ width: lebarLaci, bottom: 12 + ruangBukti }}
                 >
-                  <div className={cn("no-scrollbar min-h-0 flex-1 overflow-y-auto p-2", laci === "penjualan" && "hidden")}>
-                    {bagianKesimpulan}
-                  </div>
-                  <div className={cn("no-scrollbar min-h-0 flex-1 overflow-y-auto p-2", laci !== "penjualan" && "hidden")}>
-                    {bagianPenjualan}
-                  </div>
+                  {/* Panel rata ke tepi laci: tanpa padding pembungkus, dan
+                      bingkai/latar kotak panel dilepas di dalam laci. */}
+                  <div className={cn(KELAS_ISI_LACI, laci === "penjualan" && "hidden")}>{bagianKesimpulan}</div>
+                  <div className={cn(KELAS_ISI_LACI, laci !== "penjualan" && "hidden")}>{bagianPenjualan}</div>
                 </div>
                 <div
                   className="absolute top-1/2 z-[1150] flex -translate-y-1/2 flex-col gap-1 transition-[right] duration-300 ease-out"
-                  style={{ right: laci != null ? 12 + LEBAR_LACI_KESIMPULAN : 0 }}
+                  style={{ right: laci != null ? `calc(12px + ${lebarLaci})` : 0 }}
                 >
                   {(
                     [
