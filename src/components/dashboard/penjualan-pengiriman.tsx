@@ -284,6 +284,8 @@ export function PenjualanPengiriman({
 
   return (
     <div className={kotak} {...tandaSiap}>
+      {/* Kepala, tab, pencarian, dan filter tetap di atas saat daftar digulir. */}
+      <div className="sticky -top-2 z-10 -mx-3 -mt-3 flex flex-col gap-2 rounded-t-lg border-b border-foreground/10 bg-popover px-3 pt-3 pb-2.5 shadow-[0_6px_10px_-8px_rgba(0,0,0,0.35)]">
       {kepala}
 
       {/* Pilihan daftar */}
@@ -299,7 +301,7 @@ export function PenjualanPengiriman({
       </div>
 
       {tab === "mitra" ? (
-        <div role="tabpanel" className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2">
           <KotakCari nilai={cariMitra} onUbah={setCariMitra} placeholder="Cari nama mitra atau marketing" />
           <div className="flex flex-wrap gap-1">
             {KELOMPOK.map((g) => {
@@ -334,29 +336,9 @@ export function PenjualanPengiriman({
               </select>
             </label>
           )}
-          {mitra.length === 0 ? (
-            <Kosong>Tidak ada mitra dalam {koridor} dari jalur yang belum pesan.</Kosong>
-          ) : mitraTersaring.length === 0 ? (
-            <Kosong
-              onReset={() => {
-                setCariMitra("");
-                setKelompokPilih(new Set());
-                setMarketingPilih("");
-              }}
-            >
-              Tidak ada mitra yang cocok dengan filter.
-            </Kosong>
-          ) : (
-            <>
-              <DaftarMitra daftar={mitraTersaring.slice(0, batasMitra)} tanggal={sumber.data.tanggal} onFokus={onFokus} />
-              {mitraTersaring.length > BATAS_DAFTAR && (
-                <TombolSemua semua={semuaMitra} n={mitraTersaring.length} onClick={() => setSemuaMitra((v) => !v)} />
-              )}
-            </>
-          )}
         </div>
       ) : (
-        <div role="tabpanel" className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2">
           <KotakCari nilai={cariCalon} onUbah={setCariCalon} placeholder="Cari nama, alamat, atau jenis usaha" />
           <div className="flex flex-wrap gap-1">
             {JARAK_CALON.map((j) => (
@@ -381,6 +363,35 @@ export function PenjualanPengiriman({
               ))}
             </div>
           )}
+        </div>
+      )}
+      </div>
+
+      {tab === "mitra" ? (
+        <div role="tabpanel" className="flex flex-col gap-2">
+          {mitra.length === 0 ? (
+            <Kosong>Tidak ada mitra dalam {koridor} dari jalur yang belum pesan.</Kosong>
+          ) : mitraTersaring.length === 0 ? (
+            <Kosong
+              onReset={() => {
+                setCariMitra("");
+                setKelompokPilih(new Set());
+                setMarketingPilih("");
+              }}
+            >
+              Tidak ada mitra yang cocok dengan filter.
+            </Kosong>
+          ) : (
+            <>
+              <DaftarMitra daftar={mitraTersaring.slice(0, batasMitra)} tanggal={sumber.data.tanggal} onFokus={onFokus} />
+              {mitraTersaring.length > BATAS_DAFTAR && (
+                <TombolSemua semua={semuaMitra} n={mitraTersaring.length} onClick={() => setSemuaMitra((v) => !v)} />
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <div role="tabpanel" className="flex flex-col gap-2">
           {calon.length === 0 ? (
             <Kosong>Tidak ada calon mitra di sekitar jalur.</Kosong>
           ) : calonTersaring.length === 0 ? (
@@ -521,11 +532,36 @@ function Kosong({ children, onReset }: { children: ReactNode; onReset?: () => vo
   );
 }
 
+// Sakelar "Tampilkan semua" yang menempel di dasar panel saat daftar digulir.
 function TombolSemua({ semua, n, onClick }: { semua: boolean; n: number; onClick: () => void }) {
   return (
-    <button type="button" className="self-start text-[11px] text-primary hover:underline" onClick={onClick}>
-      {semua ? "Ringkas" : `Tampilkan semua (${n})`}
-    </button>
+    <div className="sticky -bottom-2 z-10 -mx-3 -mb-3 mt-1 rounded-b-lg border-t border-foreground/10 bg-popover px-3 py-2 shadow-[0_-6px_10px_-8px_rgba(0,0,0,0.35)]">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={semua}
+        onClick={onClick}
+        className="flex w-full items-center gap-2 text-left text-[11px]"
+      >
+        <span
+          className={cn(
+            "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+            semua ? "bg-primary" : "bg-muted-foreground/30"
+          )}
+        >
+          <span
+            className={cn(
+              "absolute size-3 rounded-full bg-white shadow-sm transition-transform",
+              semua ? "translate-x-3.5" : "translate-x-0.5"
+            )}
+          />
+        </span>
+        <span className={semua ? "text-foreground" : "text-muted-foreground"}>
+          Tampilkan semua <span className="tabular-nums">({n})</span>
+        </span>
+        <span className="ml-auto text-muted-foreground tabular-nums">{semua ? n : BATAS_DAFTAR} tampil</span>
+      </button>
+    </div>
   );
 }
 
