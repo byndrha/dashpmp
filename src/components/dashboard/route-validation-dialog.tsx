@@ -845,8 +845,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // Armada GPS tracker position for a Jadwal that is actually en route
   // (departed, not yet back — the DATANG check closes the trip). Only reads
   // what the GPS Kendaraan sync last stored, every 30s; the marker's own
-  // label shows how old that ping is. Used only when the driver app has no
-  // ping (see truckPosition below).
+  // label shows how old that ping is. The only source of the truck icon —
+  // the driver app ping is drawn as a person, never as the vehicle.
   // Jam kembali aktual: inspeksi Cek Datang, atau — bila tidak ada —
   // kedatangan yang dicatat lewat tombol Tiba / otomatis.
   const cekDatang = vehicleChecks.find((c) => c.tipe === "DATANG");
@@ -876,7 +876,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
       clearInterval(interval);
     };
   }, [jadwalId, armadaId, enRoute]);
-  const truckPosition = driverPosition ?? armadaGpsPosition;
+  // Ikon truk hanya dari GPS armada; GPS driver tampil sebagai ikon orang
+  // (lihat RouteMap) dan jadi rute aktual hanya bila armada tanpa GPS.
 
   // Rute AKTUAL dari riwayat provider GPS — diminta terpisah setelah dialog
   // tampil (tidak ikut pemuatan utama), jadi membuka Validasi Rute tidak
@@ -901,6 +902,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
     const kendali = new AbortController();
     const qs = new URLSearchParams({ jadwalId: String(jadwalId), armadaId: String(armadaId), berangkat: berangkatAktualIso });
     if (kembaliAktualIso) qs.set("kembali", new Date(kembaliAktualIso).toISOString());
+    // Dipakai server hanya bila armada tanpa alat GPS (rute dari GPS driver).
+    if (salesmanIdForTracking) qs.set("salesmanId", salesmanIdForTracking);
     function muat(awal: boolean) {
       if (awal) setJejak({ keadaan: "memuat" });
       fetch(`/api/mkesindo/jejak-armada?${qs}`, { signal: kendali.signal })
@@ -922,7 +925,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
       kendali.abort();
       if (interval) clearInterval(interval);
     };
-  }, [jadwalId, armadaId, berangkatAktualIso, kembaliAktualIso, cekDimuatUntuk]);
+  }, [jadwalId, armadaId, berangkatAktualIso, kembaliAktualIso, cekDimuatUntuk, salesmanIdForTracking]);
 
   // Recomputes the route whenever the stop order or the pabrik location
   // changes. Every stop must have a saved coordinate — otherwise a full
@@ -2300,7 +2303,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
         stops={tujuan.filter((o) => o.Latitude != null && o.Longitude != null) as (JadwalDetailRow & { Latitude: number; Longitude: number })[]}
         geometry={route?.geometry ?? null}
         refitTrigger={refitTrigger}
-        driverPosition={truckPosition}
+        armadaPosition={armadaGpsPosition}
+        driverPosition={driverPosition}
         jejak={jejak}
         analisis={analisis}
         penandaPenjualan={isDraft ? undefined : penandaPenjualan}

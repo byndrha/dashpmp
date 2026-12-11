@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { canView } from "@/lib/permissions";
 import { canAccessAllPT } from "@/lib/require-access";
 import { getArmadaList } from "@/lib/queries/armada";
-import { getJejakAktualJadwal, type JejakAktual } from "@/lib/queries/jejak-armada";
+import { getJejakAktualJadwal, getJejakDriverJadwal, type JejakAktual } from "@/lib/queries/jejak-armada";
 
 // Validasi Rute — jejak rute yang BENAR-BENAR ditempuh armada untuk satu
 // Jadwal (riwayat provider GPS, lihat jejak-armada.ts).
@@ -13,7 +13,9 @@ import { getJejakAktualJadwal, type JejakAktual } from "@/lib/queries/jejak-arma
 // (bisa beberapa detik saat login pertama) akan menahan semua aksi lain di
 // dialog — dan sebaliknya. fetch() biasa berjalan paralel.
 //
-// GET ?jadwalId&armadaId&berangkat=<ISO>&kembali=<ISO, opsional>
+// GET ?jadwalId&armadaId&berangkat=<ISO>&kembali=<ISO, opsional>&salesmanId=<opsional>
+// salesmanId (driver Jadwal): dipakai HANYA bila armada tanpa alat GPS — rute
+// aktual lalu diambil dari GPS Aplikasi Driver.
 export async function GET(req: NextRequest) {
   const session = await auth();
   if (!session?.user) return NextResponse.json({ error: "Belum masuk" }, { status: 401 });
@@ -27,6 +29,10 @@ export async function GET(req: NextRequest) {
   const berangkat = new Date(sp.get("berangkat") ?? "");
   const kembaliRaw = sp.get("kembali");
   const kembali = kembaliRaw ? new Date(kembaliRaw) : null;
+  const salesmanId = sp.get("salesmanId");
+  if (salesmanId != null && !/^[A-Za-z0-9._-]{1,16}$/.test(salesmanId)) {
+    return NextResponse.json({ error: "Parameter tidak valid" }, { status: 400 });
+  }
   if (!Number.isInteger(jadwalId) || !Number.isInteger(armadaId) || Number.isNaN(berangkat.getTime()) || (kembali && Number.isNaN(kembali.getTime()))) {
     return NextResponse.json({ error: "Parameter tidak valid" }, { status: 400 });
   }
@@ -53,9 +59,12 @@ export async function GET(req: NextRequest) {
         final: false,
         diambilAt: new Date().toISOString(),
       };
-      return NextResponse.json(kosong);
+      return NextResponse.json(salesmanId ? await getJejakDriverJadwal({ salesmanId, berangkat, kembali }) : kosong);
     }
     const jejak = await getJejakAktualJadwal({ jadwalId, armadaId, platNomor: armada.PlatNomor, berangkat, kembali });
+    if (jejak.status === "tanpa_alat" && salesmanId) {
+      return NextResponse.json(await getJejakDriverJadwal({ salesmanId, berangkat, kembali }));
+    }
     return NextResponse.json(jejak);
   } catch (err) {
     console.error("[jejak-armada] gagal:", err instanceof Error ? err.message : err);

@@ -42,7 +42,9 @@ export interface TitikBerhenti {
 
 export interface JejakAktual {
   status: "ada" | "kosong" | "tanpa_alat";
-  sumber: SumberJejak | null;
+  // "driver" = armada tanpa alat GPS; jejak diambil dari ping Aplikasi Driver
+  // (akun_lokasi) — lihat getJejakDriverJadwal.
+  sumber: SumberJejak | "driver" | null;
   // [lat, lng] siap digambar Leaflet.
   titik: [number, number][];
   jarakKm: number | null;
@@ -125,7 +127,7 @@ export function hitungBerhenti(titik: TitikJejak[]): TitikBerhenti[] {
 // Lihat GESER_WIB_MS. Terdeteksi bila titik TERAKHIR jatuh > 1 jam setelah
 // ujung jendela pengambilan — titik yang benar tidak pernah melewati jendela,
 // sedangkan titik bergeser selalu ±7 jam di depannya.
-export function koreksiZonaWaktu(sumber: SumberJejak | null, titik: TitikJejak[], sampai: Date): TitikJejak[] {
+export function koreksiZonaWaktu(sumber: SumberJejak | "driver" | null, titik: TitikJejak[], sampai: Date): TitikJejak[] {
   if (sumber !== "solofleet") return titik;
   const terakhir = Math.max(...titik.map((p) => p.t ?? -Infinity));
   if (!(terakhir > sampai.getTime() + 3600_000)) return titik;
@@ -133,7 +135,7 @@ export function koreksiZonaWaktu(sumber: SumberJejak | null, titik: TitikJejak[]
 }
 
 function bentuk(
-  sumber: SumberJejak | null,
+  sumber: SumberJejak | "driver" | null,
   titik: TitikJejak[],
   dari: Date,
   sampai: Date,
@@ -214,4 +216,36 @@ export async function getJejakAktualJadwal(input: {
     [kode, input.jadwalId, input.armadaId, sumber, JSON.stringify(titik), dari, sampai, final && titik.length >= 2, diambilAt]
   );
   return bentuk(sumber, titik, dari, sampai, final, diambilAt);
+}
+
+// Rute aktual dari GPS Aplikasi Driver — HANYA untuk armada tanpa alat GPS
+// (SoloFleet/Hino). Ping driver mengikuti ponsel, bukan kendaraan, jadi tidak
+// dipakai bila armada punya GPS sendiri. Jendela sama dengan jejak armada;
+// tidak di-cache (akun_lokasi sudah tabel lokal, kueri ringan).
+export async function getJejakDriverJadwal(input: {
+  salesmanId: string;
+  berangkat: Date;
+  kembali: Date | null;
+}): Promise<JejakAktual> {
+  const sekarang = Date.now();
+  const dari = new Date(input.berangkat.getTime() - JEDA_MS);
+  const sampai = new Date(Math.min(sekarang, (input.kembali?.getTime() ?? sekarang) + JEDA_MS));
+  const final = input.kembali != null && input.kembali.getTime() + JEDA_MS < sekarang;
+  const baris = (
+    await getPgPool().query<{ latitude: number; longitude: number; recorded_at: Date }>(
+      `SELECT al.latitude, al.longitude, al.recorded_at
+       FROM akun a
+       JOIN akun_lokasi al ON al.akun_id = a.id
+       WHERE a.salesman_id = $1 AND al.recorded_at BETWEEN $2 AND $3
+       ORDER BY al.recorded_at`,
+      [input.salesmanId, dari, sampai]
+    )
+  ).rows;
+  const titik: TitikJejak[] = baris.map((r) => ({
+    lat: Number(r.latitude),
+    lng: Number(r.longitude),
+    t: r.recorded_at.getTime(),
+    spd: null,
+  }));
+  return bentuk("driver", titik, dari, sampai, final, new Date());
 }

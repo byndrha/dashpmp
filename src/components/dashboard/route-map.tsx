@@ -9,9 +9,10 @@ import { Gauge, Search, X } from "lucide-react";
 import { ringkasKecepatan, AMBANG_BERGERAK_KMJ } from "@/lib/kecepatan-jejak";
 import { formatJarakM, type BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
 import { BATAS_NGEBUT_KMJ, type AnalisisJejak, type MasalahTujuan } from "@/lib/analisis-jejak";
-import { tautanGoogleMaps, type KelompokMitra } from "@/lib/kesimpulan/penjualan";
+import type { KelompokMitra } from "@/lib/kesimpulan/penjualan";
 // Hanya tipe (tanpa impor runtime) supaya tidak ada siklus dengan panel Kesimpulan.
 import type { PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
+import { PopupPenandaPenjualan } from "@/components/dashboard/popup-penanda-penjualan";
 import {
   WARNA_JENIS_BERHENTI,
   LABEL_JENIS_BERHENTI,
@@ -21,7 +22,6 @@ import {
   type FokusPeta,
 } from "@/components/dashboard/log-pergerakan";
 import type { MapStyle } from "@/lib/map-styles";
-import { TautanGoogleMaps } from "@/components/ui/ikon-google-maps";
 import { MapStyleSwitcher, MapZoomControl, MapAttribution } from "@/components/dashboard/map-controls";
 import { formatRelativeTime, formatTime } from "@/lib/format";
 import type { JadwalDetailRow } from "@/lib/queries/pengiriman-jadwal";
@@ -34,7 +34,7 @@ export type JejakPeta =
   | { keadaan: "gagal"; pesan: string }
   | { keadaan: "siap"; data: JejakAktual };
 
-const LABEL_SUMBER_JEJAK = { solofleet: "SoloFleet", hino: "Hino Connect" } as const;
+const LABEL_SUMBER_JEJAK = { solofleet: "SoloFleet", hino: "Hino Connect", driver: "Aplikasi Driver" } as const;
 const WARNA_AKTUAL = "#ea580c";
 const WARNA_RENCANA = "#2563eb";
 
@@ -226,6 +226,25 @@ function truckIcon(bearingDeg: number, stale = false) {
   });
 }
 
+// Driver (ponsel Aplikasi Driver) digambar sebagai orang, BUKAN kendaraan:
+// posisi kendaraan hanya dari GPS armada (SoloFleet/Hino) — ponsel driver bisa
+// saja tidak sedang di dalam truk.
+function driverIcon(stale = false) {
+  const isi = stale ? "#9ca3af" : "#0d9488";
+  return L.divIcon({
+    className: "",
+    html: `<div style="width:26px;height:26px;border-radius:50%;background:${isi};border:2px solid white;box-sizing:border-box;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,.45)">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="7.5" r="3.5" fill="white" stroke="none" />
+        <path d="M5 21v-1.5a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6V21" />
+      </svg>
+    </div>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -13],
+  });
+}
+
 // Nearest-segment heading: finds the route polyline segment whose midpoint
 // is closest to the driver's current position, then returns that segment's
 // compass bearing. A single GPS ping has no bearing of its own (no prior
@@ -380,6 +399,7 @@ export function RouteMap({
   stops,
   geometry,
   refitTrigger = 0,
+  armadaPosition = null,
   driverPosition = null,
   jejak = null,
   ruangKiri = 0,
@@ -405,6 +425,9 @@ export function RouteMap({
   // would fight any manual pan/zoom and jump the view around as the truck
   // moves, when the point is to watch it move within a fixed frame.
   driverPosition?: TruckPosition | null;
+  // Posisi kendaraan dari GPS armada (SoloFleet/Hino) — satu-satunya sumber
+  // ikon truk. Null = armada tanpa GPS / belum berangkat.
+  armadaPosition?: TruckPosition | null;
   // Rute yang benar-benar ditempuh (null = tidak ditampilkan sama sekali,
   // mis. armada belum berangkat).
   jejak?: JejakPeta | null;
@@ -436,7 +459,7 @@ export function RouteMap({
   const mapRef = useRef<L.Map | null>(null);
   const markerRefs = useRef<Map<number, L.Marker>>(new Map());
   const [mapStyle, setMapStyle] = useState<MapStyle>("light");
-  const driverBearing = driverPosition?.heading != null ? driverPosition.heading : driverPosition && polylinePositions ? bearingToNearestSegment([driverPosition.latitude, driverPosition.longitude], polylinePositions) : 0;
+  const armadaBearing = armadaPosition?.heading != null ? armadaPosition.heading : armadaPosition && polylinePositions ? bearingToNearestSegment([armadaPosition.latitude, armadaPosition.longitude], polylinePositions) : 0;
 
   // Re-evaluated every 30s so a ping ages into "(lama)" and its relative
   // time keeps counting even between position updates.
@@ -445,11 +468,17 @@ export function RouteMap({
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
   }, []);
-  const ageMs = driverPosition?.recordedAt ? now - new Date(driverPosition.recordedAt).getTime() : null;
-  const isStale = ageMs != null && ageMs > STALE_MS;
-  const positionLabel = driverPosition?.source
-    ? `${SOURCE_LABELS[driverPosition.source]}${driverPosition.recordedAt ? ` · ${formatRelativeTime(driverPosition.recordedAt, new Date(now))}` : ""}${isStale ? " (lama)" : ""}`
-    : null;
+  const labelPosisi = (p: TruckPosition | null) => {
+    if (!p?.source) return { label: null, lama: false };
+    const umur = p.recordedAt ? now - new Date(p.recordedAt).getTime() : null;
+    const lama = umur != null && umur > STALE_MS;
+    return {
+      label: `${SOURCE_LABELS[p.source]}${p.recordedAt ? ` · ${formatRelativeTime(p.recordedAt, new Date(now))}` : ""}${lama ? " (lama)" : ""}`,
+      lama,
+    };
+  };
+  const { label: positionLabel, lama: isStale } = labelPosisi(armadaPosition);
+  const { label: driverLabel, lama: driverLama } = labelPosisi(driverPosition);
 
   function handleSelectStop(stop: Stop) {
     mapRef.current?.flyTo([stop.Latitude, stop.Longitude], 15);
@@ -619,24 +648,34 @@ export function RouteMap({
             zIndexOffset={-500}
           >
             <Popup>
-              <strong>{p.nama}</strong>
-              <br />
-              {p.jenis === "calon" ? (
-                <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ color: "#6b7280" }}>{p.jenisUsaha ?? "Calon mitra"}</span>
-                  <TautanGoogleMaps href={tautanGoogleMaps(p.lat, p.lng)} />
-                </span>
-              ) : (
-                <span style={{ color: GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].warna }}>
-                  Belum pesan · {GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].label}
-                </span>
-              )}
+              <PopupPenandaPenjualan
+                p={p}
+                warna={GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].warna}
+                labelKelompok={GAYA_KELOMPOK[p.kelompok ?? "belum_jadwal"].label}
+              />
             </Popup>
           </Marker>
         ))}
         {driverPosition && (
-          <Marker position={[driverPosition.latitude, driverPosition.longitude]} icon={truckIcon(driverBearing, isStale)} zIndexOffset={1000}>
-            {positionLabel && <Popup>{positionLabel}</Popup>}
+          <Marker position={[driverPosition.latitude, driverPosition.longitude]} icon={driverIcon(driverLama)} zIndexOffset={900}>
+            {driverLabel && (
+              <Popup>
+                <strong>Driver</strong>
+                <br />
+                {driverLabel}
+              </Popup>
+            )}
+          </Marker>
+        )}
+        {armadaPosition && (
+          <Marker position={[armadaPosition.latitude, armadaPosition.longitude]} icon={truckIcon(armadaBearing, isStale)} zIndexOffset={1000}>
+            {positionLabel && (
+              <Popup>
+                <strong>Armada</strong>
+                <br />
+                {positionLabel}
+              </Popup>
+            )}
           </Marker>
         )}
       </MapContainer>
