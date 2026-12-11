@@ -1751,11 +1751,15 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
         : { titik: (route?.geometry ?? []).map(([lng, lat]) => ({ lat, lng })), waktu: [] as (number | null)[] },
     [jejakData, route?.geometry]
   );
-  // key = jadwalId: pindah Jadwal memasang panel baru (data & penanda bersih).
+  // key memuat jadwalId: pindah Jadwal memasang panel baru (data & penanda
+  // bersih). Awalan beda per panel WAJIB — di tata letak bertumpuk keduanya
+  // bersaudara; kunci kembar (dulu sama-sama jadwalId) membuat React gagal
+  // melepas salah satunya, sehingga panel Kesimpulan tertinggal di gambar
+  // Bagikan Data Rute.
   const bagianKesimpulan =
     !isDraft && jadwalId != null ? (
       <KesimpulanPengiriman
-        key={jadwalId}
+        key={`kesimpulan-${jadwalId}`}
         masukan={masukanKesimpulan}
         jadwalId={jadwalId}
         tanggal={businessDate}
@@ -1770,7 +1774,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   const bagianPenjualan =
     !isDraft && jadwalId != null ? (
       <PenjualanPengiriman
-        key={jadwalId}
+        key={`penjualan-${jadwalId}`}
         jalur={jalurKesimpulan.titik}
         waktuJalur={jalurKesimpulan.waktu}
         jadwalId={jadwalId}
@@ -2077,9 +2081,11 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
               <div
                 className={cn(
                   "flex rounded-lg border bg-muted/30",
-                  // Ekspor: huruf & jarak lebih kecil, label disingkat, satu baris.
+                  // Ekspor: huruf & jarak lebih kecil, label disingkat; durasi
+                  // di baris pertama, BBM di baris kedua supaya tidak meluber
+                  // keluar kotak pada gambar selebar 600 px / potret.
                   capturing
-                    ? "flex-nowrap items-center gap-2 px-2.5 py-1.5 text-[11px] whitespace-nowrap [&_svg]:size-3.5"
+                    ? "flex-col items-start gap-1 px-2.5 py-1.5 text-[11px] whitespace-nowrap [&_svg]:size-3.5"
                     : "flex-wrap gap-3 px-3 py-2 text-sm"
                 )}
               >
@@ -2089,6 +2095,9 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                   {capturing ? "Konf." : "Konfirmasi"} {konfirmasiTotalMenit} ={" "}
                   {Math.round(route.durationMinutes + bongkarTotalMenit + konfirmasiTotalMenit)} {capturing ? "mnt" : "menit"}
                 </span>
+                {/* Layar: "contents" → butir BBM tetap ikut flex-wrap induk
+                    seperti sebelumnya. Ekspor: satu baris sendiri. */}
+                <span className={capturing ? "flex items-center gap-2" : "contents"}>
                 {totalFuelLiters != null && (
                   <span className="flex items-center gap-1">
                     <Fuel className="size-4 text-muted-foreground" />
@@ -2105,6 +2114,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                 {totalFuelCostWithExtra != null && (
                   <span className="flex items-center gap-1 font-semibold text-primary">= {formatRupiah(totalFuelCostWithExtra)}</span>
                 )}
+                </span>
               </div>
             )}
 
@@ -2609,7 +2619,15 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
             )}
           </div>
         ) : (
-        <div className={cn("flex flex-col", !portrait && (showMap ? "md:grid md:grid-cols-2 md:gap-4 md:p-4 md:pt-2 lg:grid-cols-[1fr_1.3fr]" : "md:p-4 md:pt-2"))}>
+        <div
+          className={cn(
+            "flex flex-col",
+            // Tanpa peta: hanya padding kolom isi (p-4) supaya tepi konten
+            // rata dengan header (juga p-4) — dulu md:p-4 di sini
+            // menggandakannya jadi 32 px di Data Rute.
+            !portrait && showMap && "md:grid md:grid-cols-2 md:gap-4 md:p-4 md:pt-2 lg:grid-cols-[1fr_1.3fr]"
+          )}
+        >
           {showMap && (
             <div className={cn("order-1 flex flex-col gap-3", !portrait && "md:order-2")}>
               {/* md:flex-1 → di tangkapan Bagikan peta mengisi tinggi kolom
