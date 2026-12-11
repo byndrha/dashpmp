@@ -1,13 +1,23 @@
 import type { Metadata } from "next";
 import { requirePmpakis } from "@/lib/require-access";
 import { muatGpsEsBalok } from "@/lib/gps-es-balok-handlers";
+import { muatPapanEsBalok, tanggalPapanBawaan } from "@/lib/papan-pengiriman-es-balok-handlers";
 import { PengirimanEsBalokView } from "@/components/dashboard/pengiriman-es-balok-view";
-import { muatGpsAction, muatJejakAction } from "./actions";
+import { muatGpsAction, muatJejakAction, muatPapanAction } from "./actions";
 
 export const metadata: Metadata = { title: "Pengiriman" };
 
 export default async function PmpakisDeliveryPage() {
   await requirePmpakis();
-  const awal = await muatGpsEsBalok("pmpakis", false);
-  return <PengirimanEsBalokView awal={awal} actions={{ muatGps: muatGpsAction, muatJejak: muatJejakAction }} />;
+  const [awal, papan] = await Promise.all([
+    muatGpsEsBalok("pmpakis", false),
+    muatPapanEsBalok("pmpakis", tanggalPapanBawaan()),
+  ]);
+  return (
+    <PengirimanEsBalokView
+      awal={awal}
+      papan={papan}
+      actions={{ muatGps: muatGpsAction, muatJejak: muatJejakAction, muatPapan: muatPapanAction }}
+    />
+  );
 }

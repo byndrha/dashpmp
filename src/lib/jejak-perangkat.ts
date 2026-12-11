@@ -15,10 +15,22 @@ export async function ambilJejakPerangkat(
   v: Pick<VehiclePositionRow, "provider" | "externalVehicleId" | "plateRaw">,
   jam: number
 ): Promise<VehicleTrailPoint[]> {
-  const tersimpan = () => getDeviceTrail(perusahaanId, v.provider, v.externalVehicleId, jam);
-  if (v.provider !== "solofleet") return tersimpan();
   const sampai = new Date();
-  const dari = new Date(sampai.getTime() - jam * 3600_000);
+  return ambilJejakRentang(perusahaanId, v, new Date(sampai.getTime() - jam * 3600_000), sampai);
+}
+
+/** Jejak satu perangkat dalam rentang waktu bebas (dari–sampai). */
+export async function ambilJejakRentang(
+  perusahaanId: number,
+  v: Pick<VehiclePositionRow, "provider" | "externalVehicleId" | "plateRaw">,
+  dari: Date,
+  sampai: Date
+): Promise<VehicleTrailPoint[]> {
+  const tersimpan = async () =>
+    (await getDeviceTrail(perusahaanId, v.provider, v.externalVehicleId, Math.ceil((Date.now() - dari.getTime()) / 3600_000))).filter(
+      (t) => Date.parse(t.recordedAt) <= sampai.getTime()
+    );
+  if (v.provider !== "solofleet") return tersimpan();
   try {
     const jejak = await ambilJejakAktual(perusahaanId, v.plateRaw, dari, sampai);
     if (!jejak || jejak.sumber !== "solofleet" || jejak.titik.length < 2) return tersimpan();

@@ -20,7 +20,7 @@ export interface GpsEsBalok {
   posisi: VehiclePositionRow[];
 }
 
-async function perusahaanIdDari(kode: string): Promise<number> {
+export async function perusahaanIdDari(kode: string): Promise<number> {
   const row = (await getPgPool().query<{ id: number }>(`SELECT id FROM perusahaan WHERE kode = $1`, [kode])).rows[0];
   if (!row) throw new AppError(`Perusahaan "${kode}" tidak ditemukan di direktori.`);
   return row.id;
