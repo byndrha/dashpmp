@@ -6,6 +6,8 @@ import { AppError } from "@/lib/action-result";
 import { getPgPool } from "@/lib/pg";
 import { syncEsBalokGps, type ProviderSyncStatus } from "@/lib/gps-providers/sync";
 import { resolveGpsKredensial } from "@/lib/queries/gps-kendaraan-kredensial";
+import { ambilJejakAktual } from "@/lib/gps-providers/riwayat";
+import { koreksiZonaWaktu } from "@/lib/queries/jejak-armada";
 import {
   getDeviceTrail,
   getLatestVehiclePositions,
@@ -37,6 +39,9 @@ export async function muatGpsEsBalok(kode: string, sinkron: boolean): Promise<Gp
   return { adaKredensial, sinkron: status, posisi: await getLatestVehiclePositions(perusahaanId) };
 }
 
+// Jejak diambil dari riwayat SoloFleet sendiri (sama dengan rute aktual
+// Validasi Rute) — ping yang kita simpan hanya terkumpul selama halaman
+// GPS terbuka, jadi bolong. Ping tersimpan jadi cadangan bila provider gagal.
 export async function muatJejakPerangkatEsBalok(
   kode: string,
   externalVehicleId: string,
@@ -44,5 +49,24 @@ export async function muatJejakPerangkatEsBalok(
 ): Promise<VehicleTrailPoint[]> {
   if (!JAM_RIWAYAT.has(jam)) throw new AppError("Rentang riwayat tidak valid");
   if (!/^[\w.-]{1,64}$/.test(externalVehicleId)) throw new AppError("Kendaraan tidak valid");
-  return getDeviceTrail(await perusahaanIdDari(kode), "solofleet", externalVehicleId, jam);
+  const perusahaanId = await perusahaanIdDari(kode);
+  const tersimpan = () => getDeviceTrail(perusahaanId, "solofleet", externalVehicleId, jam);
+  const plat = (await getLatestVehiclePositions(perusahaanId)).find(
+    (v) => v.provider === "solofleet" && v.externalVehicleId === externalVehicleId
+  )?.plateRaw;
+  if (!plat) return tersimpan();
+  const sampai = new Date();
+  const dari = new Date(sampai.getTime() - jam * 3600_000);
+  try {
+    const jejak = await ambilJejakAktual(perusahaanId, plat, dari, sampai);
+    if (!jejak || jejak.titik.length < 2) return tersimpan();
+    return koreksiZonaWaktu(jejak.sumber, jejak.titik, sampai).map((t) => ({
+      latitude: t.lat,
+      longitude: t.lng,
+      recordedAt: new Date(t.t ?? sampai.getTime()).toISOString(),
+    }));
+  } catch (err) {
+    console.warn("[gps-es-balok] riwayat SoloFleet gagal, pakai ping tersimpan:", err instanceof Error ? err.message : err);
+    return tersimpan();
+  }
 }

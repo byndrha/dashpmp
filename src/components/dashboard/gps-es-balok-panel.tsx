@@ -60,6 +60,10 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
   const [gaya, setGaya] = useState<MapStyle>("light");
   const [sekarang, setSekarang] = useState(() => Date.now());
   const petaRef = useRef<L.Map | null>(null);
+  const wadahPetaRef = useRef<HTMLDivElement | null>(null);
+  // Bingkai peta ke jejak hanya saat kendaraan/rentang dipilih, bukan tiap
+  // pembaruan berkala (tidak melawan geser/zoom manual).
+  const perluBingkaiRef = useRef(false);
   const penandaRef = useRef<Map<string, L.Marker>>(new Map());
 
   // Terbaru dulu: kendaraan yang sedang mengirim posisi di atas.
@@ -100,7 +104,15 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
     }
     let batal = false;
     actions.muatJejak(dipilih, jam).then((r) => {
-      if (!batal && r.success) setJejak(r.data);
+      if (batal || !r.success) return;
+      setJejak(r.data);
+      if (perluBingkaiRef.current && r.data.length >= 2) {
+        perluBingkaiRef.current = false;
+        petaRef.current?.fitBounds(L.latLngBounds(r.data.map((p) => [p.latitude, p.longitude] as [number, number])), {
+          padding: [40, 40],
+          maxZoom: 15,
+        });
+      }
     });
     return () => {
       batal = true;
@@ -108,7 +120,31 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
     // Muat ulang juga tiap posisi diperbarui, supaya ujung jejak ikut maju.
   }, [actions, dipilih, jam, data.posisi]);
 
+  // Tinggi kotak peta ikut daftar di sampingnya (bertambah setelah data
+  // masuk) — tanpa ini Leaflet tetap memakai ukuran awal dan bagian bawah
+  // peta abu-abu.
+  useEffect(() => {
+    const el = wadahPetaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => petaRef.current?.invalidateSize());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Bingkai awal: semua kendaraan sekaligus, sekali saja (setelah posisi
+  // pertama tersedia), supaya armada yang tersebar tidak tersembunyi.
+  const sudahBingkaiAwalRef = useRef(false);
+  useEffect(() => {
+    if (sudahBingkaiAwalRef.current || posisi.length === 0 || !petaRef.current) return;
+    sudahBingkaiAwalRef.current = true;
+    petaRef.current.fitBounds(L.latLngBounds(posisi.map((v) => [v.latitude, v.longitude] as [number, number])), {
+      padding: [40, 40],
+      maxZoom: 13,
+    });
+  }, [posisi]);
+
   function pilih(v: VehiclePositionRow) {
+    perluBingkaiRef.current = true;
     setDipilih(v.externalVehicleId);
     petaRef.current?.flyTo([v.latitude, v.longitude], 14);
     penandaRef.current.get(v.externalVehicleId)?.openPopup();
@@ -153,7 +189,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 lg:flex-row">
-        <div className="relative z-0 min-h-96 flex-1">
+        <div ref={wadahPetaRef} className="relative z-0 min-h-96 flex-1">
           <MapContainer
             ref={petaRef}
             center={posisi[0] ? [posisi[0].latitude, posisi[0].longitude] : PUSAT_BAWAAN}
@@ -170,7 +206,12 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
                 key={v.externalVehicleId}
                 position={[v.latitude, v.longitude]}
                 icon={ikonTruk(v.heading ?? 0, masihAktif(v, sekarang))}
-                eventHandlers={{ click: () => setDipilih(v.externalVehicleId) }}
+                eventHandlers={{
+                  click: () => {
+                    perluBingkaiRef.current = true;
+                    setDipilih(v.externalVehicleId);
+                  },
+                }}
                 ref={(m) => {
                   if (m) penandaRef.current.set(v.externalVehicleId, m);
                   else penandaRef.current.delete(v.externalVehicleId);
@@ -205,7 +246,10 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
                 variant={jam === j ? "default" : "outline"}
                 className="h-7 px-2 text-xs"
                 disabled={!terpilih}
-                onClick={() => setJam(j)}
+                onClick={() => {
+                  perluBingkaiRef.current = true;
+                  setJam(j);
+                }}
               >
                 {j} jam
               </Button>
