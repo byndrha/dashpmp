@@ -170,22 +170,30 @@ function stopIcon(order: number) {
 // pesan — warna per kelompok, prioritas tinggi (telat pesan / tidur) lebih
 // besar & tegas — dan calon mitra Overture (ikon toko abu-abu).
 const GAYA_KELOMPOK: Record<KelompokMitra, { warna: string; ukuran: number; label: string }> = {
-  telat_pesan: { warna: "#e11d48", ukuran: 16, label: "Telat pesan" },
-  tidur: { warna: "#d97706", ukuran: 16, label: "Tidur" },
-  belum_pernah: { warna: "#0284c7", ukuran: 13, label: "Belum pernah pesan" },
-  belum_jadwal: { warna: "#94a3b8", ukuran: 10, label: "Belum jadwal pesan" },
+  telat_pesan: { warna: "#e11d48", ukuran: 18, label: "Telat pesan" },
+  tidur: { warna: "#d97706", ukuran: 18, label: "Tidur" },
+  belum_pernah: { warna: "#0284c7", ukuran: 15, label: "Belum pernah pesan" },
+  belum_jadwal: { warna: "#94a3b8", ukuran: 12, label: "Belum jadwal pesan" },
 };
 const ikonMitraCache = new Map<KelompokMitra, L.DivIcon>();
+// Bentuk PIN TETES (ujung tajam ke bawah, bintik putih di tengah) — sengaja
+// beda dari lingkaran singgah GPS armada: warnanya bertabrakan (Telat pesan
+// merah ≈ "Di luar rute", Tidur oranye = "Berhenti di jalur").
 function ikonMitra(k: KelompokMitra): L.DivIcon {
   let ikon = ikonMitraCache.get(k);
   if (!ikon) {
-    const { warna, ukuran } = GAYA_KELOMPOK[k];
-    const tegas = ukuran >= 16;
+    const { warna, ukuran: s } = GAYA_KELOMPOK[k];
+    const tegas = s >= 18;
+    const bintik = Math.round(s * 0.36);
+    // Kotak s×s bersudut tajam kiri-bawah diputar −45° → ujung tepat di bawah
+    // pusat sejauh s·√2/2; jangkar diletakkan di ujung itu.
+    const ujung = Math.round((s * Math.SQRT2) / 2);
     ikon = L.divIcon({
       className: "",
-      html: `<div style="background:${warna};width:${ukuran}px;height:${ukuran}px;border-radius:9999px;border:2px solid white;box-shadow:0 0 0 ${tegas ? 2 : 1}px ${tegas ? warna + "66" : "rgba(0,0,0,.3)"};opacity:${k === "belum_jadwal" ? 0.85 : 1}"></div>`,
-      iconSize: [ukuran, ukuran],
-      iconAnchor: [ukuran / 2, ukuran / 2],
+      html: `<div style="width:${s}px;height:${s}px;background:${warna};border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid white;box-sizing:border-box;box-shadow:0 0 0 ${tegas ? 1.5 : 1}px ${tegas ? warna + "88" : "rgba(0,0,0,.3)"},0 2px 3px rgba(0,0,0,.35);opacity:${k === "belum_jadwal" ? 0.9 : 1};display:flex;align-items:center;justify-content:center"><div style="width:${bintik}px;height:${bintik}px;border-radius:9999px;background:white"></div></div>`,
+      iconSize: [s, s],
+      iconAnchor: [s / 2, s / 2 + ujung],
+      popupAnchor: [0, -ujung],
     });
     ikonMitraCache.set(k, ikon);
   }

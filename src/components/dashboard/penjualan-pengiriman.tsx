@@ -512,7 +512,8 @@ function ChipFilter({
           : "border-foreground/15 bg-background/60 text-muted-foreground hover:text-foreground"
       )}
     >
-      {titik && <span className={cn("size-2 rounded-full", titik)} />}
+      {/* Pin tetes kecil, sama bentuknya dengan penanda mitra di peta. */}
+      {titik && <span className={cn("size-2 -rotate-45 rounded-[50%_50%_50%_0]", titik)} />}
       {label}
       {n != null && <span className="tabular-nums opacity-70">{n}</span>}
     </button>
