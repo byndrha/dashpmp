@@ -1513,18 +1513,6 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // termuat (+ jeda transisi pudar 200 ms-nya) dan lapisan vektor MapLibre
   // (penanda data-peta-vektor dari LapisanVektor) sudah "idle". Batas 8 dtk
   // supaya tile yang gagal tidak menggantung Bagikan selamanya.
-  // Panel Kesimpulan Pengiriman memuat datanya sendiri; tangkapan menunggu
-  // panel menandai dirinya siap (data + penilaian, atau galat) lewat atribut
-  // data-kesimpulan-siap. Lewat batas waktu tetap ditangkap apa adanya.
-  async function tungguKesimpulanSiap(akar: HTMLElement, batasMs = 15000) {
-    const mulai = Date.now();
-    while (Date.now() - mulai < batasMs) {
-      const panel = [...akar.querySelectorAll("[data-kesimpulan]")];
-      if (panel.every((p) => p.getAttribute("data-kesimpulan-siap") === "true")) return;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-
   async function tungguPetaSiap(akar: HTMLElement, batasMs = 8000) {
     const mulai = Date.now();
     const jeda = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -1558,7 +1546,6 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
     // max-height removed) to reflow, one more for RouteMap's un-animated
     // fitBounds to finish repainting tiles at the new view.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (captureRef.current) await tungguKesimpulanSiap(captureRef.current);
     // Tangkapan memakai tata letak bertumpuk, jadi peta dipasang ULANG dari
     // nol (bukan peta mode melayang yang sudah termuat) — tunggu tile dasar
     // (raster & vektor) selesai, kalau tidak gambar berisi peta kosong.
@@ -2661,8 +2648,11 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
             {bagianTambah}
             {bagianRingkas}
             {bagianBukti}
-            {bagianKesimpulan}
-            {bagianPenjualan}
+            {/* Hasil Bagikan (tangkapan gambar) tidak memuat panel Kesimpulan
+                Pengiriman dan Penjualan — keduanya hanya untuk layar. Panel
+                Penjualan yang dilepas juga membersihkan penanda jualnya dari peta. */}
+            {!capturing && bagianKesimpulan}
+            {!capturing && bagianPenjualan}
             {bagianGalat}
           </div>
         </div>

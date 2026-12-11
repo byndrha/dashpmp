@@ -254,7 +254,11 @@ export async function warmItemAccountMappingCache(
 // jurnal provisional ikut diganti nilai resmi saat ERP closing. Bulan dokumen
 // itu SENDIRI yang sudah punya baris tetap selalu didahulukan (bukan
 // provisional).
-const BATAS_FALLBACK_BULAN = 2;
+// 6 bulan (bukan 2): closing ERP Okt/Nov 2026 menulis ItemAverage item es = 0 (biaya produksi belum
+// terhitung), sehingga rata-rata valid terakhir (Sep) sudah lewat jangkauan 2 bulan untuk Des dan aturan
+// "semua nol" salah menganggap item es gratis -> jurnal Des diposting berbiaya Rp 0. Dengan 6 bulan item es
+// tetap memakai rata-rata Sep (provisional); aturan nol hanya berlaku utk item yang nol sepanjang jendela (mis. 0112).
+const BATAS_FALLBACK_BULAN = 6;
 
 interface ItemAverageHasil {
   average: number;
