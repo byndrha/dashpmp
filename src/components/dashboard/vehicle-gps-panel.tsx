@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MapContainer, Marker, Popup, Polyline } from "react-leaflet";
+import { MapContainer, Marker, Polyline } from "react-leaflet";
 import { PetaTile } from "@/components/dashboard/peta-tile";
 import L from "leaflet";
 import {
@@ -22,9 +22,10 @@ import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/format";
 import type { MapStyle } from "@/lib/map-styles";
 import { MapStyleSwitcher, MapZoomControl, MapAttribution } from "@/components/dashboard/map-controls";
+import { KartuInfoArmada } from "@/components/dashboard/kartu-info-armada";
 import {
   getVehiclePositionsAction,
-  getVehicleTrailAction,
+  getDeviceTrailAction,
   syncVehicleGpsPositionsAction,
   getArmadaOperationalStatusesAction,
 } from "@/app/mkesindo/(dashboard)/delivery/actions";
@@ -110,51 +111,37 @@ function truckIcon(headingDeg: number, connected: boolean) {
   });
 }
 
-// Redesigned map popup: plate + provider as the header, a colored status
-// badge (with icon) as the primary content, then a quiet meta row for
-// speed/last-update — replaces the earlier plain stacked-paragraph version.
-function VehiclePopupContent({
-  v,
+// Baris status operasional (dari Jadwal) di panel info melayang.
+function StatusOperasional({
   status,
+  terhubung,
   otherProvider,
 }: {
-  v: VehiclePositionRow;
   status: ArmadaOperationalStatus | undefined;
+  terhubung: boolean;
   otherProvider: string | null;
 }) {
   const meta = status ? STATUS_META[status.kind] : null;
   const detail = status ? statusDetailText(status) : null;
   return (
-    <div className="w-56 overflow-hidden rounded-lg">
-      <div className="flex items-center justify-between gap-2 bg-foreground/[0.03] px-3 py-2 dark:bg-white/5">
-        <span className="text-sm font-semibold">{v.plateRaw}</span>
-        <Badge variant="secondary" className="text-[10px]">
-          {PROVIDER_LABELS[v.provider]}
-        </Badge>
-      </div>
-      <div className="flex flex-col gap-2 px-3 py-2.5">
-        {meta ? (
-          <div className={cn("flex items-start gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium", meta.badgeClassName)}>
-            <meta.Icon className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              {meta.label}
-              {detail && <span className="font-normal"> {detail}</span>}
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 rounded-md bg-muted px-2 py-1.5 text-xs text-muted-foreground">
+    <div className="flex flex-col gap-1">
+      {meta ? (
+        <div className={cn("flex items-start gap-1.5 rounded-md px-2 py-1.5 font-medium", meta.badgeClassName)}>
+          <meta.Icon className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            {meta.label}
+            {detail && <span className="font-normal"> {detail}</span>}
+          </span>
+        </div>
+      ) : (
+        !terhubung && (
+          <div className="flex items-center gap-1.5 rounded-md bg-muted px-2 py-1.5 text-muted-foreground">
             <PauseCircle className="size-3.5" />
             Belum terhubung ke Armada
           </div>
-        )}
-        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-          <span>{v.speedKmh != null ? `${Math.round(v.speedKmh)} km/h` : "Kecepatan tidak diketahui"}</span>
-          <span>{formatRelativeTime(v.recordedAt)}</span>
-        </div>
-        {otherProvider && (
-          <p className="text-[11px] text-muted-foreground">Juga dilacak: {otherProvider}</p>
-        )}
-      </div>
+        )
+      )}
+      {otherProvider && <p className="text-[11px] text-muted-foreground">Juga dilacak: {otherProvider}</p>}
     </div>
   );
 }
@@ -172,8 +159,11 @@ export function VehicleGpsPanel({
   );
   const [mapStyle, setMapStyle] = useState<MapStyle>("light");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [hoursBack, setHoursBack] = useState(1);
+  const [hoursBack, setHoursBack] = useState(6);
+  const [sekarang, setSekarang] = useState(() => Date.now());
   const [trail, setTrail] = useState<VehicleTrailPoint[]>([]);
+  // Device|range the current `trail` belongs to — differs while loading.
+  const [trailFor, setTrailFor] = useState<string | null>(null);
   const [failedProviders, setFailedProviders] = useState<string[]>([]);
   const mapRef = useRef<L.Map | null>(null);
   const markerRefs = useRef<Map<string, L.Marker>>(new Map());
@@ -205,27 +195,33 @@ export function VehicleGpsPanel({
   function handleSelect(v: VehiclePositionRow) {
     setSelectedKey(vehicleKey(v));
     mapRef.current?.flyTo([v.latitude, v.longitude], 14);
-    markerRefs.current.get(vehicleKey(v))?.openPopup();
   }
 
-  // Trail fetch: re-runs whenever the selected vehicle or the time-range
-  // control changes. Only meaningful for a vehicle matched to an Armada
-  // (getVehicleTrailAction needs an armadaId) — an unmatched device has
-  // nothing to key its history on, so the trail is simply left empty.
+  // Trail fetch per device: re-runs when the selected vehicle, the
+  // time-range, or the polled positions change (so the trail's tip follows
+  // the truck). Works for devices not yet matched to an Armada too.
+  const selProvider = selected?.provider;
+  const selDevice = selected?.externalVehicleId;
+  const selRecordedAt = selected?.recordedAt;
+  const trailReady = trailFor === `${selProvider}:${selDevice}|${hoursBack}`;
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (selected?.armadaId == null) {
+      if (!selProvider || !selDevice) {
         if (!cancelled) setTrail([]);
         return;
       }
-      const result = await getVehicleTrailAction(selected.armadaId, hoursBack);
-      if (!cancelled && result.success) setTrail(result.data);
+      const result = await getDeviceTrailAction(selProvider, selDevice, hoursBack);
+      if (!cancelled && result.success) {
+        setTrail(result.data);
+        setTrailFor(`${selProvider}:${selDevice}|${hoursBack}`);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [selected?.armadaId, hoursBack]);
+    // selRecordedAt: refetch when a new ping arrives.
+  }, [selProvider, selDevice, selRecordedAt, hoursBack]);
 
   // Polling: sync every provider, then re-read the latest positions — 45s,
   // cleared on unmount. Relies on this project's Tabs not keeping inactive
@@ -242,6 +238,7 @@ export function VehicleGpsPanel({
       const posResult = await getVehiclePositionsAction();
       if (cancelled || !posResult.success) return;
       setPositions(posResult.data);
+      setSekarang(Date.now());
 
       const armadaIds = [...new Set(posResult.data.map((p) => p.armadaId).filter((id): id is number => id != null))];
       if (armadaIds.length === 0) return;
@@ -276,7 +273,7 @@ export function VehicleGpsPanel({
         )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4 lg:flex-row">
-        <div className="relative z-0 min-h-80 flex-1">
+        <div className="relative z-0 min-h-[440px] flex-1">
           <MapContainer
             ref={mapRef}
             center={positions.length > 0 ? [positions[0].latitude, positions[0].longitude] : [-7.867, 111.463]}
@@ -284,7 +281,7 @@ export function VehicleGpsPanel({
             scrollWheelZoom
             zoomControl={false}
             attributionControl={false}
-            style={{ height: "100%", minHeight: 320, width: "100%", borderRadius: "var(--radius-lg)" }}
+            style={{ height: "100%", minHeight: 440, width: "100%", borderRadius: "var(--radius-lg)" }}
           >
             <PetaTile mapStyle={mapStyle} />
             <MapZoomControl className="top-2 left-2" />
@@ -298,17 +295,9 @@ export function VehicleGpsPanel({
                   if (instance) markerRefs.current.set(vehicleKey(v), instance);
                   else markerRefs.current.delete(vehicleKey(v));
                 }}
-              >
-                <Popup minWidth={220} className="[&_.leaflet-popup-content-wrapper]:p-0 [&_.leaflet-popup-content]:m-0">
-                  <VehiclePopupContent
-                    v={v}
-                    status={v.armadaId != null ? armadaStatuses.get(v.armadaId) : undefined}
-                    otherProvider={otherProviderLabel(v)}
-                  />
-                </Popup>
-              </Marker>
+              />
             ))}
-            {trail.length >= 2 && (
+            {trailReady && trail.length >= 2 && (
               <Polyline
                 positions={trail.map((p): [number, number] => [p.latitude, p.longitude])}
                 pathOptions={{ color: "#2563eb", weight: 4 }}
@@ -318,6 +307,24 @@ export function VehicleGpsPanel({
 
           <MapStyleSwitcher mapStyle={mapStyle} onChange={setMapStyle} className="top-2 right-2" />
           <MapAttribution className="bottom-2 right-2" />
+          {selected && (
+            <KartuInfoArmada
+              v={selected}
+              jejak={trail}
+              jam={hoursBack}
+              jejakSiap={trailReady}
+              sekarang={sekarang}
+              onTutup={() => setSelectedKey(null)}
+              className="bottom-2 left-2"
+              tambahan={
+                <StatusOperasional
+                  status={selected.armadaId != null ? armadaStatuses.get(selected.armadaId) : undefined}
+                  terhubung={selected.armadaId != null}
+                  otherProvider={otherProviderLabel(selected)}
+                />
+              }
+            />
+          )}
         </div>
 
         <div className="flex w-full flex-col gap-3 lg:w-80 lg:shrink-0">
@@ -330,7 +337,7 @@ export function VehicleGpsPanel({
                 size="sm"
                 variant={hoursBack === opt.hours ? "default" : "outline"}
                 className="h-7 px-2 text-xs"
-                disabled={selected?.armadaId == null}
+                disabled={!selected}
                 onClick={() => setHoursBack(opt.hours)}
               >
                 {opt.label}
@@ -338,7 +345,7 @@ export function VehicleGpsPanel({
             ))}
           </div>
 
-          <div className="flex flex-col gap-2 overflow-y-auto lg:max-h-96">
+          <div className="flex flex-col gap-2 overflow-y-auto lg:max-h-[400px]">
             {positions.length === 0 && (
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
                 Belum ada data posisi kendaraan.

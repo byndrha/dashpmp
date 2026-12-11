@@ -95,6 +95,7 @@ import {
   type SisaReturRow,
 } from "@/lib/queries/retur-resale";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
+import { ambilJejakPerangkat, JAM_JEJAK } from "@/lib/jejak-perangkat";
 import { verifikasiDanPakaiKodeAmbilAlih } from "@/lib/queries/kode-ambil-alih";
 import {
   getHealthCheckTerbaru,
@@ -839,6 +840,26 @@ export async function getVehicleTrailAction(armadaId: number, hoursBack: number)
   return runAction(async () => {
     await requireModuleAccess("delivery");
     return getVehicleTrail(await getMkesindoPerusahaanId(), armadaId, hoursBack);
+  });
+}
+
+// Jejak per perangkat (bukan per armada) untuk panel info GPS Kendaraan —
+// juga jalan untuk alat yang belum terhubung ke Armada, dan SoloFleet dibaca
+// dari riwayat provider (lengkap) alih-alih ping tersimpan.
+export async function getDeviceTrailAction(
+  provider: string,
+  externalVehicleId: string,
+  hoursBack: number
+): Promise<ActionResult<VehicleTrailPoint[]>> {
+  return runAction(async () => {
+    await requireModuleAccess("delivery");
+    if (!(JAM_JEJAK as readonly number[]).includes(hoursBack)) throw new AppError("Rentang riwayat tidak valid");
+    const perusahaanId = await getMkesindoPerusahaanId();
+    const v = (await getLatestVehiclePositions(perusahaanId)).find(
+      (p) => p.provider === provider && p.externalVehicleId === externalVehicleId
+    );
+    if (!v) throw new AppError("Kendaraan tidak ditemukan");
+    return ambilJejakPerangkat(perusahaanId, v, hoursBack);
   });
 }
 

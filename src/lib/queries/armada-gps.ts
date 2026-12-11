@@ -1,5 +1,6 @@
 import { getPgPool } from "@/lib/pg";
 import { normalizePlate, type NormalizedVehiclePosition } from "@/lib/gps-providers/types";
+import { rincianDariPayload, type RincianKendaraan } from "@/lib/gps-providers/rincian";
 
 const RETENTION_DAYS = 14;
 
@@ -13,12 +14,44 @@ export interface VehiclePositionRow {
   speedKmh: number | null;
   heading: number | null;
   recordedAt: string; // ISO
+  // Panel info melayang GPS Kendaraan (driver, lokasi, km hari ini, ...).
+  rincian: RincianKendaraan;
 }
 
 export interface VehicleTrailPoint {
   latitude: number;
   longitude: number;
   recordedAt: string; // ISO
+  speedKmh: number | null;
+}
+
+type BarisPosisi = {
+  armada_id: number | null;
+  provider: "hino" | "solofleet";
+  external_vehicle_id: string;
+  plat_nomor_raw: string;
+  latitude: number;
+  longitude: number;
+  speed_kmh: number | null;
+  heading: number | null;
+  recorded_at: Date;
+  ignition_on: boolean | null;
+  raw_payload: unknown;
+};
+
+function keBarisPosisi(r: BarisPosisi): VehiclePositionRow {
+  return {
+    armadaId: r.armada_id,
+    provider: r.provider,
+    externalVehicleId: r.external_vehicle_id,
+    plateRaw: r.plat_nomor_raw,
+    latitude: r.latitude,
+    longitude: r.longitude,
+    speedKmh: r.speed_kmh,
+    heading: r.heading,
+    recordedAt: r.recorded_at.toISOString(),
+    rincian: rincianDariPayload(r.provider, r.raw_payload, r.ignition_on),
+  };
 }
 
 // One row per ping, per provider position. `armadaByPlate` is built by the
@@ -79,35 +112,16 @@ export async function insertVehiclePositions(
 // two different physical devices ever collapse into one row, matched or not.
 export async function getLatestVehiclePositions(perusahaanId: number): Promise<VehiclePositionRow[]> {
   const pool = getPgPool();
-  const result = await pool.query<{
-    armada_id: number | null;
-    provider: "hino" | "solofleet";
-    external_vehicle_id: string;
-    plat_nomor_raw: string;
-    latitude: number;
-    longitude: number;
-    speed_kmh: number | null;
-    heading: number | null;
-    recorded_at: Date;
-  }>(
+  const result = await pool.query<BarisPosisi>(
     `SELECT DISTINCT ON (provider, external_vehicle_id)
-            armada_id, provider, external_vehicle_id, plat_nomor_raw, latitude, longitude, speed_kmh, heading, recorded_at
+            armada_id, provider, external_vehicle_id, plat_nomor_raw, latitude, longitude, speed_kmh, heading, recorded_at,
+            ignition_on, raw_payload
      FROM armada_gps_riwayat
      WHERE perusahaan_id = $1
      ORDER BY provider, external_vehicle_id, recorded_at DESC`,
     [perusahaanId]
   );
-  return result.rows.map((r) => ({
-    armadaId: r.armada_id,
-    provider: r.provider,
-    externalVehicleId: r.external_vehicle_id,
-    plateRaw: r.plat_nomor_raw,
-    latitude: r.latitude,
-    longitude: r.longitude,
-    speedKmh: r.speed_kmh,
-    heading: r.heading,
-    recordedAt: r.recorded_at.toISOString(),
-  }));
+  return result.rows.map(keBarisPosisi);
 }
 
 // Newest ping for ONE armada across all providers — for Validasi Rute's
@@ -118,18 +132,9 @@ export async function getLatestVehiclePositions(perusahaanId: number): Promise<V
 // (not matched by plate, or past the RETENTION_DAYS cleanup).
 export async function getLatestArmadaPosition(perusahaanId: number, armadaId: number): Promise<VehiclePositionRow | null> {
   const pool = getPgPool();
-  const result = await pool.query<{
-    armada_id: number | null;
-    provider: "hino" | "solofleet";
-    external_vehicle_id: string;
-    plat_nomor_raw: string;
-    latitude: number;
-    longitude: number;
-    speed_kmh: number | null;
-    heading: number | null;
-    recorded_at: Date;
-  }>(
-    `SELECT armada_id, provider, external_vehicle_id, plat_nomor_raw, latitude, longitude, speed_kmh, heading, recorded_at
+  const result = await pool.query<BarisPosisi>(
+    `SELECT armada_id, provider, external_vehicle_id, plat_nomor_raw, latitude, longitude, speed_kmh, heading, recorded_at,
+            ignition_on, raw_payload
      FROM armada_gps_riwayat
      WHERE perusahaan_id = $1 AND armada_id = $2
      ORDER BY recorded_at DESC
@@ -137,18 +142,7 @@ export async function getLatestArmadaPosition(perusahaanId: number, armadaId: nu
     [perusahaanId, armadaId]
   );
   const r = result.rows[0];
-  if (!r) return null;
-  return {
-    armadaId: r.armada_id,
-    provider: r.provider,
-    externalVehicleId: r.external_vehicle_id,
-    plateRaw: r.plat_nomor_raw,
-    latitude: r.latitude,
-    longitude: r.longitude,
-    speedKmh: r.speed_kmh,
-    heading: r.heading,
-    recordedAt: r.recorded_at.toISOString(),
-  };
+  return r ? keBarisPosisi(r) : null;
 }
 
 // Every ping in the last `hoursBack` hours for one armada, ordered oldest ->
@@ -161,8 +155,9 @@ export async function getVehicleTrail(perusahaanId: number, armadaId: number, ho
     latitude: number;
     longitude: number;
     recorded_at: Date;
+    speed_kmh: number | null;
   }>(
-    `SELECT latitude, longitude, recorded_at
+    `SELECT latitude, longitude, recorded_at, speed_kmh
      FROM armada_gps_riwayat
      WHERE perusahaan_id = $1 AND armada_id = $2 AND recorded_at >= now() - ($3 || ' hours')::interval
      ORDER BY recorded_at ASC`,
@@ -172,6 +167,7 @@ export async function getVehicleTrail(perusahaanId: number, armadaId: number, ho
     latitude: r.latitude,
     longitude: r.longitude,
     recordedAt: r.recorded_at.toISOString(),
+    speedKmh: r.speed_kmh,
   }));
 }
 
@@ -184,8 +180,8 @@ export async function getDeviceTrail(
   externalVehicleId: string,
   hoursBack: number
 ): Promise<VehicleTrailPoint[]> {
-  const result = await getPgPool().query<{ latitude: number; longitude: number; recorded_at: Date }>(
-    `SELECT latitude, longitude, recorded_at
+  const result = await getPgPool().query<{ latitude: number; longitude: number; recorded_at: Date; speed_kmh: number | null }>(
+    `SELECT latitude, longitude, recorded_at, speed_kmh
      FROM armada_gps_riwayat
      WHERE perusahaan_id = $1 AND provider = $2 AND external_vehicle_id = $3
        AND recorded_at >= now() - ($4 || ' hours')::interval
@@ -196,6 +192,7 @@ export async function getDeviceTrail(
     latitude: r.latitude,
     longitude: r.longitude,
     recordedAt: r.recorded_at.toISOString(),
+    speedKmh: r.speed_kmh,
   }));
 }
 

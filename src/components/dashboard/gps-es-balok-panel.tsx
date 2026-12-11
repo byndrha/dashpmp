@@ -9,7 +9,7 @@
 import "leaflet/dist/leaflet.css";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MapContainer, Marker, Polyline, Popup } from "react-leaflet";
+import { MapContainer, Marker, Polyline } from "react-leaflet";
 import L from "leaflet";
 import { AlertTriangle, KeyRound, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PetaTile } from "@/components/dashboard/peta-tile";
 import { MapAttribution, MapStyleSwitcher, MapZoomControl } from "@/components/dashboard/map-controls";
+import { KartuInfoArmada } from "@/components/dashboard/kartu-info-armada";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/format";
 import type { MapStyle } from "@/lib/map-styles";
@@ -55,8 +56,10 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
   const [memuat, setMemuat] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
   const [dipilih, setDipilih] = useState<string | null>(null);
-  const [jam, setJam] = useState(1);
+  const [jam, setJam] = useState(6);
   const [jejak, setJejak] = useState<VehicleTrailPoint[]>([]);
+  // Kendaraan|rentang milik `jejak` — beda dengan pilihan sekarang = masih memuat.
+  const [jejakUntuk, setJejakUntuk] = useState<string | null>(null);
   const [gaya, setGaya] = useState<MapStyle>("light");
   const [sekarang, setSekarang] = useState(() => Date.now());
   const petaRef = useRef<L.Map | null>(null);
@@ -72,6 +75,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
     [data.posisi]
   );
   const terpilih = posisi.find((v) => v.externalVehicleId === dipilih) ?? null;
+  const jejakSiap = jejakUntuk === `${dipilih}|${jam}`;
   const jumlahAktif = posisi.filter((v) => masihAktif(v, sekarang)).length;
 
   async function muat() {
@@ -106,6 +110,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
     actions.muatJejak(dipilih, jam).then((r) => {
       if (batal || !r.success) return;
       setJejak(r.data);
+      setJejakUntuk(`${dipilih}|${jam}`);
       if (perluBingkaiRef.current && r.data.length >= 2) {
         perluBingkaiRef.current = false;
         petaRef.current?.fitBounds(L.latLngBounds(r.data.map((p) => [p.latitude, p.longitude] as [number, number])), {
@@ -147,7 +152,6 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
     perluBingkaiRef.current = true;
     setDipilih(v.externalVehicleId);
     petaRef.current?.flyTo([v.latitude, v.longitude], 14);
-    penandaRef.current.get(v.externalVehicleId)?.openPopup();
   }
 
   if (!data.adaKredensial) {
@@ -216,15 +220,9 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
                   if (m) penandaRef.current.set(v.externalVehicleId, m);
                   else penandaRef.current.delete(v.externalVehicleId);
                 }}
-              >
-                <Popup>
-                  <strong>{v.plateRaw}</strong>
-                  <br />
-                  {kecepatan(v)} · {formatRelativeTime(v.recordedAt, new Date(sekarang))}
-                </Popup>
-              </Marker>
+              />
             ))}
-            {jejak.length >= 2 && (
+            {jejakSiap && jejak.length >= 2 && (
               <Polyline
                 positions={jejak.map((p): [number, number] => [p.latitude, p.longitude])}
                 pathOptions={{ color: "#ea580c", weight: 4, opacity: 0.85 }}
@@ -233,6 +231,17 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
           </MapContainer>
           <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-2 right-2" />
           <MapAttribution className="bottom-2 right-2" />
+          {terpilih && (
+            <KartuInfoArmada
+              v={terpilih}
+              jejak={jejak}
+              jam={jam}
+              jejakSiap={jejakSiap}
+              sekarang={sekarang}
+              onTutup={() => setDipilih(null)}
+              className="bottom-2 left-2"
+            />
+          )}
         </div>
 
         <div className="flex w-full flex-col gap-3 lg:w-80 lg:shrink-0">
@@ -255,7 +264,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
               </Button>
             ))}
           </div>
-          {terpilih && jejak.length < 2 && (
+          {terpilih && jejakSiap && jejak.length < 2 && (
             <p className="text-xs text-muted-foreground">Belum ada jejak {terpilih.plateRaw} dalam {jam} jam terakhir.</p>
           )}
           <div className="flex flex-col gap-2 overflow-y-auto lg:max-h-[28rem]">
@@ -282,6 +291,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
                       {aktif ? (v.speedKmh != null && v.speedKmh > 3 ? "Bergerak" : "Diam") : "Tidak mengirim"}
                     </Badge>
                   </div>
+                  {v.rincian.driver && <span className="truncate text-xs text-muted-foreground">{v.rincian.driver}</span>}
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
                     <span>{kecepatan(v)}</span>
                     <span>{formatRelativeTime(v.recordedAt, new Date(sekarang))}</span>
