@@ -14,7 +14,6 @@ import {
   CornerDownLeft,
   MapPinOff,
   RefreshCw,
-  Truck,
   UserRound,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -25,9 +24,10 @@ import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/format";
 import type { ActionResult } from "@/lib/action-result";
 import type { PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
-import type { KendaraanPapan, RitBalok } from "@/lib/queries/papan-pengiriman-es-balok";
+import type { RitBalok } from "@/lib/queries/papan-pengiriman-es-balok";
 import type { PesananBalok } from "@/lib/queries/pemesanan-es-balok";
 import type { VehiclePositionRow } from "@/lib/queries/armada-gps";
+import { LegendaTimeline, TimelinePapanEsBalok } from "@/components/dashboard/timeline-papan-es-balok";
 
 const INTERVAL_MS = 60_000;
 const LAMA_MS = 15 * 60_000;
@@ -75,7 +75,11 @@ function ChipGps({ v, sekarang }: { v: VehiclePositionRow | undefined; sekarang:
       <span className={cn("size-1.5 shrink-0 rounded-full", !aktif ? "bg-muted-foreground" : jalan ? "bg-emerald-500" : "bg-amber-500")} />
       <span className="truncate">
         <span className="font-medium">
-          {!aktif ? "Tidak mengirim" : jalan ? `${Math.round(v.speedKmh ?? 0)} km/j` : "Diam"}
+          {!aktif
+            ? `Posisi ${formatRelativeTime(v.recordedAt, new Date(sekarang))}`
+            : jalan
+              ? `${Math.round(v.speedKmh ?? 0)} km/j`
+              : "Diam"}
         </span>
         {v.rincian.lokasi && <span className="text-muted-foreground"> · {v.rincian.lokasi}</span>}
       </span>
@@ -129,7 +133,7 @@ function KartuRit({ r, urutan, kapasitas, data }: { r: RitBalok; urutan: number;
   const berpin = r.pesanan.filter((p) => p.agenId && data.pin[p.agenId]);
   const tiba = r.pesanan.filter((p) => data.kunjungan[p.id]).length;
   return (
-    <div className="flex w-full flex-col rounded-lg border bg-background sm:w-72">
+    <div className="flex w-80 max-w-[calc(100vw-2rem)] flex-col rounded-lg bg-background">
       <div className="flex items-start justify-between gap-2 border-b px-3 py-2">
         <div className="min-w-0">
           <div className="text-xs font-semibold leading-5">
@@ -175,31 +179,6 @@ function KartuRit({ r, urutan, kapasitas, data }: { r: RitBalok; urutan: number;
   );
 }
 
-function BarisKendaraan({ k, data, sekarang }: { k: KendaraanPapan; data: PapanEsBalok; sekarang: number }) {
-  return (
-    <Card size="sm" className="py-0">
-      <CardContent className="flex flex-col gap-2.5 px-3 py-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <div className="flex items-center gap-2">
-            <Truck className="size-4 shrink-0 text-muted-foreground" />
-            <span className="text-sm font-semibold">{k.nama}</span>
-          </div>
-          <ChipGps v={data.gps[k.id]} sekarang={sekarang} />
-          <span className="text-[11px] leading-4 text-muted-foreground sm:ml-auto">
-            {k.rit.length} rit · {ribuan(k.setara)} balok setara
-            {k.kapasitas ? ` · kapasitas ${ribuan(k.kapasitas)}/rit` : " · kapasitas belum diisi"}
-          </span>
-        </div>
-        <div className="flex min-w-0 flex-wrap gap-3">
-          {k.rit.map((r, i) => (
-            <KartuRit key={r.id} r={r} urutan={i + 1} kapasitas={k.kapasitas} data={data} />
-          ))}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
 export function PapanPengirimanEsBalok({
   awal,
   muatPapan,
@@ -235,6 +214,9 @@ export function PapanPengirimanEsBalok({
 
   // Segarkan berkala (status ERP, posisi & deteksi tiba).
   useEffect(() => {
+    // Render awal tanpa jejak GPS (supaya halaman cepat) — muat sekarang.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- muat jejak sekali saat dipasang
+    if (!awal.denganJejak) void muat(tanggal);
     const id = setInterval(() => void muat(tanggal), INTERVAL_MS);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- muat stabil cukup per tanggal
@@ -325,9 +307,27 @@ export function PapanPengirimanEsBalok({
               Belum ada jadwal pengiriman (DO) di ERP untuk tanggal ini.
             </p>
           )}
-          {aktif.map((k) => (
-            <BarisKendaraan key={k.id} k={k} data={data} sekarang={sekarang} />
-          ))}
+          {aktif.length > 0 && (
+            <>
+              <TimelinePapanEsBalok
+                kendaraan={aktif}
+                data={data}
+                sekarang={sekarang}
+                infoGps={(k) => <ChipGps v={data.gps[k.id]} sekarang={sekarang} />}
+                detailRit={(r, urutan) => {
+                  const k = aktif.find((x) => x.rit.includes(r));
+                  return <KartuRit r={r} urutan={urutan} kapasitas={k?.kapasitas ?? null} data={data} />;
+                }}
+              />
+              <LegendaTimeline />
+              {data.denganJejak && !data.pabrik && (
+                <p className="text-xs text-muted-foreground">
+                  Lokasi pabrik belum bisa ditebak dari GPS (data posisi kurang), jadi jam keluar/kembali rit belum
+                  tampil.
+                </p>
+              )}
+            </>
+          )}
           {kosong.length > 0 && (
             <div>
               <button

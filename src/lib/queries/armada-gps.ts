@@ -228,3 +228,28 @@ export function ringkasGpsPerArmada(posisi: VehiclePositionRow[]): ArmadaGpsRing
   }
   return [...peta.values()];
 }
+
+// Titik pabrik ditebak dari ping GPS: tempat diam (≤3 km/j) yang didatangi
+// paling banyak kendaraan berbeda dalam 7 hari terakhir (dibulatkan ±100 m),
+// lalu dipusatkan ke rata-rata ping di sel itu. Dipakai Papan Pengiriman Es
+// Balok (lokasi pabrik Es Balok tidak tersimpan di ERP maupun dashboard).
+export async function getTitikKumpulKendaraan(perusahaanId: number): Promise<{ lat: number; lng: number; kendaraan: number } | null> {
+  const r = await getPgPool().query<{ lat: number; lng: number; kendaraan: number }>(
+    `WITH sel AS (
+       SELECT round(latitude::numeric, 3) AS la, round(longitude::numeric, 3) AS lo,
+              COUNT(DISTINCT external_vehicle_id) AS kendaraan, COUNT(*) AS n
+       FROM armada_gps_riwayat
+       WHERE perusahaan_id = $1 AND recorded_at >= now() - interval '7 days' AND coalesce(speed_kmh, 0) <= 3
+       GROUP BY 1, 2
+       ORDER BY kendaraan DESC, n DESC
+       LIMIT 1
+     )
+     SELECT avg(g.latitude)::float8 AS lat, avg(g.longitude)::float8 AS lng, max(sel.kendaraan)::int AS kendaraan
+     FROM sel JOIN armada_gps_riwayat g
+       ON g.perusahaan_id = $1 AND round(g.latitude::numeric, 3) = sel.la AND round(g.longitude::numeric, 3) = sel.lo
+      AND g.recorded_at >= now() - interval '7 days' AND coalesce(g.speed_kmh, 0) <= 3`,
+    [perusahaanId]
+  );
+  const row = r.rows[0];
+  return row && row.lat != null && row.kendaraan >= 2 ? row : null;
+}

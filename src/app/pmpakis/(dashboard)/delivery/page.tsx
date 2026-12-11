@@ -11,7 +11,7 @@ export default async function PmpakisDeliveryPage() {
   await requirePmpakis();
   const [awal, papan] = await Promise.all([
     muatGpsEsBalok("pmpakis", false),
-    muatPapanEsBalok("pmpakis", tanggalPapanBawaan()),
+    muatPapanEsBalok("pmpakis", tanggalPapanBawaan(), false),
   ]);
   return (
     <PengirimanEsBalokView

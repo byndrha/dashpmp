@@ -11,7 +11,7 @@ export default async function PmpersadaDeliveryPage() {
   await requirePmpersada();
   const [awal, papan] = await Promise.all([
     muatGpsEsBalok("pmpersada", false),
-    muatPapanEsBalok("pmpersada", tanggalPapanBawaan()),
+    muatPapanEsBalok("pmpersada", tanggalPapanBawaan(), false),
   ]);
   return (
     <PengirimanEsBalokView

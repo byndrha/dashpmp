@@ -11,7 +11,7 @@ export default async function PmputraDeliveryPage() {
   await requirePmputra();
   const [awal, papan] = await Promise.all([
     muatGpsEsBalok("pmputra", false),
-    muatPapanEsBalok("pmputra", tanggalPapanBawaan()),
+    muatPapanEsBalok("pmputra", tanggalPapanBawaan(), false),
   ]);
   return (
     <PengirimanEsBalokView

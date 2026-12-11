@@ -6,8 +6,9 @@ import { getBusinessDateWithRollover } from "@/lib/business-date";
 import { normalizePlate } from "@/lib/gps-providers/types";
 import { perusahaanIdDari } from "@/lib/gps-es-balok-handlers";
 import { ambilJejakRentang } from "@/lib/jejak-perangkat";
-import { deteksiKunjungan, type Kunjungan } from "@/lib/pengiriman-es-balok/deteksi-tiba";
-import { getLatestVehiclePositions, type VehiclePositionRow } from "@/lib/queries/armada-gps";
+import { deteksiKunjungan, type Kunjungan, type TitikJejak } from "@/lib/pengiriman-es-balok/deteksi-tiba";
+import { deteksiPerjalanan, type Perjalanan } from "@/lib/pengiriman-es-balok/deteksi-perjalanan";
+import { getLatestVehiclePositions, getTitikKumpulKendaraan, type VehiclePositionRow } from "@/lib/queries/armada-gps";
 import { getPapanBalok, type PapanBalok } from "@/lib/queries/papan-pengiriman-es-balok";
 import type { KodeEsBalok } from "@/lib/queries/pemesanan-es-balok";
 
@@ -18,6 +19,11 @@ export const JAM_GANTI_HARI_PAPAN = 21;
 export interface PapanEsBalok extends PapanBalok {
   gps: Record<string, VehiclePositionRow>; // per DaftarKendaraanID (cocok plat)
   kunjungan: Record<string, Kunjungan>; // per PemesananID
+  // false = jejak GPS belum dimuat (render awal halaman — klien memuat
+  // ulang dengan jejak supaya halaman tidak menunggu SoloFleet).
+  denganJejak: boolean;
+  pabrik: { lat: number; lng: number } | null; // ditebak dari titik kumpul truk
+  perjalanan: Record<string, Perjalanan[]>; // per DaftarKendaraanID, keluar pada tanggal ini
 }
 
 // Inti plat "AE 9791 US" dari alias SoloFleet yang sering diberi catatan
@@ -28,16 +34,27 @@ export function intiPlat(s: string): string {
 }
 
 const CACHE_MS = 2 * 60_000;
-const cacheKunjungan = new Map<string, { kedaluwarsa: number; hasil: Record<string, Kunjungan> }>();
+const cacheJejak = new Map<string, { kedaluwarsa: number; jejak: TitikJejak[] }>();
+const PABRIK_MS = 6 * 3600_000;
+const cachePabrik = new Map<number, { kedaluwarsa: number; titik: { lat: number; lng: number } | null }>();
+
+async function titikPabrik(perusahaanId: number) {
+  const ada = cachePabrik.get(perusahaanId);
+  if (ada && ada.kedaluwarsa > Date.now()) return ada.titik;
+  const r = await getTitikKumpulKendaraan(perusahaanId);
+  const titik = r ? { lat: r.lat, lng: r.lng } : null;
+  cachePabrik.set(perusahaanId, { kedaluwarsa: Date.now() + PABRIK_MS, titik });
+  return titik;
+}
 
 export function tanggalPapanBawaan(): string {
   return getBusinessDateWithRollover(JAM_GANTI_HARI_PAPAN).toISOString().slice(0, 10);
 }
 
-export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string): Promise<PapanEsBalok> {
+export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denganJejak = true): Promise<PapanEsBalok> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || Number.isNaN(Date.parse(tanggal))) throw new AppError("Tanggal tidak valid");
   const [papan, perusahaanId] = await Promise.all([getPapanBalok(kode, tanggal), perusahaanIdDari(kode)]);
-  const posisi = await getLatestVehiclePositions(perusahaanId);
+  const [posisi, pabrik] = await Promise.all([getLatestVehiclePositions(perusahaanId), titikPabrik(perusahaanId)]);
   const perPlat = new Map(posisi.map((v) => [intiPlat(v.plateRaw), v]));
 
   const gps: PapanEsBalok["gps"] = {};
@@ -46,40 +63,43 @@ export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string): Prom
     if (v) gps[k.id] = v;
   }
 
-  // Deteksi tiba hanya untuk kendaraan ber-GPS yang punya ≥1 tujuan berpin,
-  // dan hanya untuk hari ini/lampau (00.00–24.00 WIB tanggal itu).
+  // Jejak 00.00–24.00 WIB tanggal itu (dipotong di "sekarang"), hanya untuk
+  // kendaraan ber-GPS yang punya rit hari itu.
   const awalHari = new Date(`${tanggal}T00:00:00+07:00`);
   const akhirHari = new Date(awalHari.getTime() + 24 * 3600_000);
   const sampai = new Date(Math.min(Date.now(), akhirHari.getTime()));
   const kunjungan: PapanEsBalok["kunjungan"] = {};
-  if (sampai > awalHari) {
+  const perjalanan: PapanEsBalok["perjalanan"] = {};
+  if (denganJejak && sampai > awalHari) {
     await Promise.all(
       papan.kendaraan.map(async (k) => {
         const v = gps[k.id];
-        const tujuan = k.rit.flatMap((r) => r.pesanan).filter((p) => p.agenId && papan.pin[p.agenId]);
-        if (!v || tujuan.length === 0) return;
-        const kunci = `${perusahaanId}:${v.externalVehicleId}:${tanggal}:${tujuan.map((p) => p.id).join(",")}`;
-        const ada = cacheKunjungan.get(kunci);
-        if (ada && ada.kedaluwarsa > Date.now()) return Object.assign(kunjungan, ada.hasil);
+        if (!v || k.rit.length === 0) return;
         try {
-          const jejak = (await ambilJejakRentang(perusahaanId, v, awalHari, sampai)).map((t) => ({
-            lat: t.latitude,
-            lng: t.longitude,
-            t: Date.parse(t.recordedAt),
-            spd: t.speedKmh,
-          }));
-          const hasil: Record<string, Kunjungan> = {};
-          for (const p of tujuan) {
-            const kj = deteksiKunjungan(jejak, papan.pin[p.agenId!]);
-            if (kj) hasil[p.id] = kj;
+          const kunci = `${perusahaanId}:${v.externalVehicleId}:${tanggal}`;
+          let jejak = cacheJejak.get(kunci);
+          if (!jejak || jejak.kedaluwarsa <= Date.now()) {
+            const titik = (await ambilJejakRentang(perusahaanId, v, awalHari, sampai)).map((t) => ({
+              lat: t.latitude,
+              lng: t.longitude,
+              t: Date.parse(t.recordedAt),
+              spd: t.speedKmh,
+            }));
+            // Hari yang sudah lewat tidak berubah lagi — simpan lebih lama.
+            jejak = { kedaluwarsa: Date.now() + (sampai < akhirHari ? CACHE_MS : 6 * 3600_000), jejak: titik };
+            cacheJejak.set(kunci, jejak);
           }
-          cacheKunjungan.set(kunci, { kedaluwarsa: Date.now() + CACHE_MS, hasil });
-          Object.assign(kunjungan, hasil);
+          if (pabrik) perjalanan[k.id] = deteksiPerjalanan(jejak.jejak, pabrik);
+          for (const p of k.rit.flatMap((r) => r.pesanan)) {
+            const pin = p.agenId ? papan.pin[p.agenId] : undefined;
+            const kj = pin ? deteksiKunjungan(jejak.jejak, pin) : null;
+            if (kj) kunjungan[p.id] = kj;
+          }
         } catch (err) {
           console.warn(`[papan-es-balok] jejak ${k.nama} gagal:`, err instanceof Error ? err.message : err);
         }
       })
     );
   }
-  return { ...papan, gps, kunjungan };
+  return { ...papan, gps, kunjungan, denganJejak, pabrik, perjalanan };
 }
