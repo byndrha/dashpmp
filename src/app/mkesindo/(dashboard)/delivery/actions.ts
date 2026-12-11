@@ -1,5 +1,6 @@
 "use server";
 
+import { getMkesindoPerusahaanId } from "@/lib/queries/perusahaan";
 import { revalidatePath } from "next/cache";
 import { requireModuleAccess } from "@/lib/require-access";
 import { createArmada, updateArmada, deleteArmada, type ArmadaInput } from "@/lib/queries/armada";
@@ -806,7 +807,7 @@ export async function syncVehicleGpsPositionsAction(): Promise<ActionResult<Prov
 export async function getVehiclePositionsAction(): Promise<ActionResult<VehiclePositionRow[]>> {
   return runAction(async () => {
     await requireModuleAccess("delivery");
-    return getLatestVehiclePositions();
+    return getLatestVehiclePositions(await getMkesindoPerusahaanId());
   });
 }
 
@@ -830,14 +831,14 @@ export async function getLatestArmadaPositionAction(armadaId: number): Promise<A
         console.warn("[armada-gps] Sinkron dari Validasi Rute gagal:", err instanceof Error ? err.message : err);
       }
     }
-    return getLatestArmadaPosition(armadaId);
+    return getLatestArmadaPosition(await getMkesindoPerusahaanId(), armadaId);
   });
 }
 
 export async function getVehicleTrailAction(armadaId: number, hoursBack: number): Promise<ActionResult<VehicleTrailPoint[]>> {
   return runAction(async () => {
     await requireModuleAccess("delivery");
-    return getVehicleTrail(armadaId, hoursBack);
+    return getVehicleTrail(await getMkesindoPerusahaanId(), armadaId, hoursBack);
   });
 }
 

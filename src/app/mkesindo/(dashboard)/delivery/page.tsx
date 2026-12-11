@@ -1,3 +1,4 @@
+import { getMkesindoPerusahaanId } from "@/lib/queries/perusahaan";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Printer } from "lucide-react";
@@ -62,7 +63,7 @@ export default async function DeliveryPage({
     getDriverProfiles(),
     getExpeditionVehicleOptions(),
     getKendalaReports(),
-    getLatestVehiclePositions(),
+    getMkesindoPerusahaanId().then(getLatestVehiclePositions),
   ]);
 
   // Best-effort: the GPS tooltip's status line is a nice-to-have on top of

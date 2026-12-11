@@ -8,7 +8,7 @@ export const PMPERSADA_MODULES: Record<string, string> = {
   penjualan: "Penjualan",
   transaksi: "Transaksi",
   listrik: "Kelistrikan",
-  pengiriman: "Pengiriman",
+  delivery: "Pengiriman",
   pemesanan: "Pemesanan",
   mitra: "Mitra",
   pemasaran: "Pemasaran",

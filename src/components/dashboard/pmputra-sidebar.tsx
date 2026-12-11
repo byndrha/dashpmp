@@ -19,7 +19,7 @@ const MODULE_ICONS: Record<string, typeof LineChart> = {
   penjualan: ShoppingCart,
   transaksi: ArrowLeftRight,
   listrik: Zap,
-  pengiriman: Truck,
+  delivery: Truck,
   pemesanan: ClipboardList,
   mitra: Users,
   pemasaran: Megaphone,

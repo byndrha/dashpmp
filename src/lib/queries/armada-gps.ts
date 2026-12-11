@@ -25,9 +25,13 @@ export interface VehicleTrailPoint {
 // caller (Task 8) from live Armada.PlatNomor (MSSQL ERP) keyed by
 // normalizePlate() — looked up here per position so an unmatched plate still
 // gets recorded (armada_id NULL) rather than being dropped.
+// perusahaanId: PT pemilik akun provider (perusahaan.id di Postgres) —
+// sejak 2026-12-11 tabel dipakai MKEsindo + PT Es Balok, tiap kueri baca
+// WAJIB menyaring perusahaan_id.
 export async function insertVehiclePositions(
   positions: NormalizedVehiclePosition[],
-  armadaByPlate: Map<string, number>
+  armadaByPlate: Map<string, number>,
+  perusahaanId: number
 ): Promise<void> {
   const pool = getPgPool();
   for (const position of positions) {
@@ -36,8 +40,8 @@ export async function insertVehiclePositions(
       await pool.query(
         `INSERT INTO armada_gps_riwayat
            (provider, external_vehicle_id, plat_nomor_raw, plat_nomor_normalized, armada_id,
-            latitude, longitude, speed_kmh, heading, ignition_on, recorded_at, raw_payload)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            latitude, longitude, speed_kmh, heading, ignition_on, recorded_at, raw_payload, perusahaan_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           position.provider,
           position.externalVehicleId,
@@ -51,6 +55,7 @@ export async function insertVehiclePositions(
           position.ignitionOn,
           position.recordedAtUtc,
           JSON.stringify(position.rawPayload),
+          perusahaanId,
         ]
       );
     } catch (err) {
@@ -72,7 +77,7 @@ export async function insertVehiclePositions(
 // for both sources to stay visible rather than the fresher one silently
 // hiding the other. Grouping by device identity alone already guarantees no
 // two different physical devices ever collapse into one row, matched or not.
-export async function getLatestVehiclePositions(): Promise<VehiclePositionRow[]> {
+export async function getLatestVehiclePositions(perusahaanId: number): Promise<VehiclePositionRow[]> {
   const pool = getPgPool();
   const result = await pool.query<{
     armada_id: number | null;
@@ -88,7 +93,9 @@ export async function getLatestVehiclePositions(): Promise<VehiclePositionRow[]>
     `SELECT DISTINCT ON (provider, external_vehicle_id)
             armada_id, provider, external_vehicle_id, plat_nomor_raw, latitude, longitude, speed_kmh, heading, recorded_at
      FROM armada_gps_riwayat
-     ORDER BY provider, external_vehicle_id, recorded_at DESC`
+     WHERE perusahaan_id = $1
+     ORDER BY provider, external_vehicle_id, recorded_at DESC`,
+    [perusahaanId]
   );
   return result.rows.map((r) => ({
     armadaId: r.armada_id,
@@ -109,7 +116,7 @@ export async function getLatestVehiclePositions(): Promise<VehiclePositionRow[]>
 // whatever the GPS Kendaraan sync last wrote, so recordedAt is the caller's
 // only signal for how stale it is. Null when the armada has no ping at all
 // (not matched by plate, or past the RETENTION_DAYS cleanup).
-export async function getLatestArmadaPosition(armadaId: number): Promise<VehiclePositionRow | null> {
+export async function getLatestArmadaPosition(perusahaanId: number, armadaId: number): Promise<VehiclePositionRow | null> {
   const pool = getPgPool();
   const result = await pool.query<{
     armada_id: number | null;
@@ -124,10 +131,10 @@ export async function getLatestArmadaPosition(armadaId: number): Promise<Vehicle
   }>(
     `SELECT armada_id, provider, external_vehicle_id, plat_nomor_raw, latitude, longitude, speed_kmh, heading, recorded_at
      FROM armada_gps_riwayat
-     WHERE armada_id = $1
+     WHERE perusahaan_id = $1 AND armada_id = $2
      ORDER BY recorded_at DESC
      LIMIT 1`,
-    [armadaId]
+    [perusahaanId, armadaId]
   );
   const r = result.rows[0];
   if (!r) return null;
@@ -148,7 +155,7 @@ export async function getLatestArmadaPosition(armadaId: number): Promise<Vehicle
 // newest, ready to draw directly as a Polyline path (same shape as
 // akun-lokasi.ts's getMarketingPositionHistory, scoped to a single armada_id
 // instead of grouping by account).
-export async function getVehicleTrail(armadaId: number, hoursBack: number): Promise<VehicleTrailPoint[]> {
+export async function getVehicleTrail(perusahaanId: number, armadaId: number, hoursBack: number): Promise<VehicleTrailPoint[]> {
   const pool = getPgPool();
   const result = await pool.query<{
     latitude: number;
@@ -157,9 +164,33 @@ export async function getVehicleTrail(armadaId: number, hoursBack: number): Prom
   }>(
     `SELECT latitude, longitude, recorded_at
      FROM armada_gps_riwayat
-     WHERE armada_id = $1 AND recorded_at >= now() - ($2 || ' hours')::interval
+     WHERE perusahaan_id = $1 AND armada_id = $2 AND recorded_at >= now() - ($3 || ' hours')::interval
      ORDER BY recorded_at ASC`,
-    [armadaId, hoursBack]
+    [perusahaanId, armadaId, hoursBack]
+  );
+  return result.rows.map((r) => ({
+    latitude: r.latitude,
+    longitude: r.longitude,
+    recordedAt: r.recorded_at.toISOString(),
+  }));
+}
+
+// Jejak satu PERANGKAT (provider + external_vehicle_id) — untuk PT yang
+// kendaraannya belum dicocokkan ke tabel Armada (Es Balok), jadi tidak bisa
+// lewat armada_id seperti getVehicleTrail.
+export async function getDeviceTrail(
+  perusahaanId: number,
+  provider: VehiclePositionRow["provider"],
+  externalVehicleId: string,
+  hoursBack: number
+): Promise<VehicleTrailPoint[]> {
+  const result = await getPgPool().query<{ latitude: number; longitude: number; recorded_at: Date }>(
+    `SELECT latitude, longitude, recorded_at
+     FROM armada_gps_riwayat
+     WHERE perusahaan_id = $1 AND provider = $2 AND external_vehicle_id = $3
+       AND recorded_at >= now() - ($4 || ' hours')::interval
+     ORDER BY recorded_at ASC`,
+    [perusahaanId, provider, externalVehicleId, hoursBack]
   );
   return result.rows.map((r) => ({
     latitude: r.latitude,

@@ -57,7 +57,7 @@ export async function syncVehicleGpsPositions(): Promise<ProviderSyncStatus[]> {
   for (const p of providers) {
     try {
       const positions = await p.fetchPositions(perusahaanId);
-      await insertVehiclePositions(positions, armadaByPlate);
+      await insertVehiclePositions(positions, armadaByPlate, perusahaanId);
       statuses.push({ provider: p.provider, ok: true, error: null, syncedAt: new Date().toISOString() });
     } catch (err) {
       statuses.push({
@@ -70,4 +70,35 @@ export async function syncVehicleGpsPositions(): Promise<ProviderSyncStatus[]> {
   }
   await cleanupOldVehiclePositions();
   return statuses;
+}
+
+// GPS Kendaraan PT Es Balok (PMPutra/PMPersada/PMPakis): satu akun SoloFleet
+// per PT (gps_kendaraan_kredensial per perusahaan_id). Kendaraan belum
+// dicocokkan ke Armada (Es Balok belum punya tabel Armada di dashboard), jadi
+// armada_id selalu NULL; halaman membaca per perangkat. Throttle per PT
+// supaya beberapa tab terbuka tidak login ke SoloFleet berkali-kali.
+const SINKRON_ES_BALOK_MIN_MS = 30_000;
+const sinkronTerakhir = new Map<number, number>();
+
+export async function syncEsBalokGps(perusahaanId: number): Promise<ProviderSyncStatus> {
+  const sekarang = Date.now();
+  if (sekarang - (sinkronTerakhir.get(perusahaanId) ?? 0) < SINKRON_ES_BALOK_MIN_MS) {
+    return { provider: "solofleet", ok: true, error: null, syncedAt: new Date(sinkronTerakhir.get(perusahaanId)!).toISOString() };
+  }
+  sinkronTerakhir.set(perusahaanId, sekarang);
+  try {
+    const positions = await solofleetProvider.fetchPositions(perusahaanId);
+    await insertVehiclePositions(positions, new Map(), perusahaanId);
+    await cleanupOldVehiclePositions();
+    return { provider: "solofleet", ok: true, error: null, syncedAt: new Date().toISOString() };
+  } catch (err) {
+    // Gagal = boleh dicoba lagi segera (mis. kredensial baru saja diisi).
+    sinkronTerakhir.delete(perusahaanId);
+    return {
+      provider: "solofleet",
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+      syncedAt: new Date().toISOString(),
+    };
+  }
 }

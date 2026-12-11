@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { PackageSearch } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { PMPAKIS_MODULES } from "@/lib/pmpakis-modules";
@@ -12,6 +12,8 @@ export async function generateMetadata({ params }: { params: Promise<{ modul: st
 export default async function PmpakisModulePage({ params }: { params: Promise<{ modul: string }> }) {
   const { modul } = await params;
   const label = PMPAKIS_MODULES[modul];
+  // Rute lama /pmpakis/pengiriman (sebelum 2026-12-11) → /pmpakis/delivery.
+  if (modul === "pengiriman") redirect("/pmpakis/delivery");
   if (!label) notFound();
 
   return (

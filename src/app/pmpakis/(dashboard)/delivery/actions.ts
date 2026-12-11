@@ -1,0 +1,22 @@
+// Server action modul Pengiriman Es Balok (pmpakis) — tab GPS Kendaraan.
+"use server";
+
+import { runAction } from "@/lib/action-result";
+import { requirePmpakis } from "@/lib/require-access";
+import { muatGpsEsBalok, muatJejakPerangkatEsBalok } from "@/lib/gps-es-balok-handlers";
+
+const KODE = "pmpakis";
+
+export async function muatGpsAction() {
+  return runAction(async () => {
+    await requirePmpakis();
+    return muatGpsEsBalok(KODE, true);
+  });
+}
+
+export async function muatJejakAction(externalVehicleId: string, jam: number) {
+  return runAction(async () => {
+    await requirePmpakis();
+    return muatJejakPerangkatEsBalok(KODE, externalVehicleId, jam);
+  });
+}

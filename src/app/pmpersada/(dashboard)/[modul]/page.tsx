@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { PackageSearch } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { PMPERSADA_MODULES } from "@/lib/pmpersada-modules";
@@ -12,6 +12,8 @@ export async function generateMetadata({ params }: { params: Promise<{ modul: st
 export default async function PmpersadaModulePage({ params }: { params: Promise<{ modul: string }> }) {
   const { modul } = await params;
   const label = PMPERSADA_MODULES[modul];
+  // Rute lama /pmpersada/pengiriman (sebelum 2026-12-11) → /pmpersada/delivery.
+  if (modul === "pengiriman") redirect("/pmpersada/delivery");
   if (!label) notFound();
 
   return (
