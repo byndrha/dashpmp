@@ -1,6 +1,7 @@
 // Padanan blok "Tahun Berjalan" di SalesOverviewPanels (Es Kristal) untuk
 // Es Balok: nominal, harga rata-rata per balok, jumlah agen, jumlah pesanan,
 // total balok (kecil/besar), dan total pembayaran masuk.
+import { balokSetara } from "@/lib/balok-setara";
 import { ClipboardList, Coins, Users, Wallet, Box } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -52,7 +53,7 @@ export function PenjualanBalokYtdPanel({ ytd }: { ytd: PenjualanBalokYtd }) {
                 <Box className="size-3.5" /> Total Balok
               </span>
               <span className="font-display text-lg font-semibold tabular-nums">
-                {(ytd.qtyKecil + ytd.qtyBesar).toLocaleString("id-ID")}
+                {balokSetara(ytd.qtyKecil, ytd.qtyBesar).toLocaleString("id-ID")}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -64,7 +65,7 @@ export function PenjualanBalokYtdPanel({ ytd }: { ytd: PenjualanBalokYtd }) {
           </div>
           <div className="flex flex-col items-end gap-1.5 border-l border-border pl-3">
             <BalokChip label="Balok Kecil" value={ytd.qtyKecil} />
-            <BalokChip label="Balok Besar" value={ytd.qtyBesar} />
+            <BalokChip label="Balok Besar (×2)" value={ytd.qtyBesar} />
           </div>
         </CardContent>
       </Card>

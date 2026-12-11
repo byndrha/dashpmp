@@ -4,6 +4,7 @@
 // Angka diambil dari query yang SAMA dengan modul Penjualan
 // (getPenjualanBalokHari) dan Piutang (getPiutangSummary), jadi selalu
 // cocok dengan halaman detailnya.
+import { balokSetara } from "@/lib/balok-setara";
 import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowRight, Boxes, ClipboardList, Factory, LineChart, Receipt, ShoppingCart, Users, Wallet } from "lucide-react";
@@ -28,7 +29,7 @@ function persen(p: number | null): string | undefined {
 async function KpiEsBalok({ kode }: { kode: string }) {
   const todayISO = getTodayWib().toISOString().slice(0, 10);
   const [hari, piutang] = await Promise.all([getPenjualanBalokHari(kode, todayISO), getPiutangSummary(kode)]);
-  const balok = hari.qtyKecil + hari.qtyBesar;
+  const balok = balokSetara(hari.qtyKecil, hari.qtyBesar);
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <KpiCard
@@ -41,7 +42,7 @@ async function KpiEsBalok({ kode }: { kode: string }) {
       <KpiCard
         label="Balok Terjual"
         value={fmtAngka(balok)}
-        hint={`Kecil ${fmtAngka(hari.qtyKecil)} · Besar ${fmtAngka(hari.qtyBesar)} · kemarin ${fmtAngka(hari.kemarinQty)}`}
+        hint={`Kecil ${fmtAngka(hari.qtyKecil)} · Besar ${fmtAngka(hari.qtyBesar)} (×2) · kemarin ${fmtAngka(hari.kemarinQty)}`}
         icon={Boxes}
       />
       <KpiCard

@@ -22,6 +22,7 @@
 //  - Tanggal dianggap tanggal kalender WIB (naive). PMPutra menyimpan
 //    tanggal saja; dua PT lain menyimpan jam. "Hari ini" = tanggal WIB,
 //    tanpa rollover 14:00 (rollover itu aturan Es Kristal).
+import { balokSetara } from "@/lib/balok-setara";
 import { sql } from "@/lib/db";
 import { getCompanyPool } from "@/lib/db-company";
 import { getBusinessDateWithRollover } from "@/lib/business-date";
@@ -187,7 +188,8 @@ async function aggregateRange(kode: string, start: Date, end: Date): Promise<Agg
 }
 
 const nominalOf = (a: Agg) => a.nominalKecil + a.nominalBesar;
-const qtyOf = (a: Agg) => a.qtyKecil + a.qtyBesar;
+// Balok setara (besar = 2) — lihat balok-setara.ts.
+const qtyOf = (a: Agg) => balokSetara(a.qtyKecil, a.qtyBesar);
 const hargaKecilOf = (a: Agg) => (a.qtyKecil ? a.nominalKecil / a.qtyKecil : 0);
 const hargaBesarOf = (a: Agg) => (a.qtyBesar ? a.nominalBesar / a.qtyBesar : 0);
 

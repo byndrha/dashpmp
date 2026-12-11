@@ -5,6 +5,7 @@
 // jenis balok, dan tabel VS Tanggal (kemarin, bulan lalu, tahun lalu, dua
 // tahun lalu). Navigasi hari lewat `loadDay`
 // (server action milik halaman PT masing-masing).
+import { balokSetara } from "@/lib/balok-setara";
 import { Fragment, useState, useTransition } from "react";
 import { ChevronLeft, ChevronRight, ClipboardList, Users, Box, Coins, TrendingUp, TrendingDown, Minus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -94,7 +95,7 @@ export function PenjualanBalokHariPanel({
 
   const isToday = dateISO === todayISO;
   const canGoNext = dateISO < todayISO;
-  const totalBalok = data.qtyKecil + data.qtyBesar;
+  const totalBalok = balokSetara(data.qtyKecil, data.qtyBesar);
 
   function navigate(next: string) {
     setDateISO(next);
@@ -186,7 +187,7 @@ export function PenjualanBalokHariPanel({
               </span>
               <DocChip icon={Users} label="Mitra" value={data.agen} />
               <span className="justify-self-end">
-                <BalokChip label="Balok Besar" value={data.qtyBesar} />
+                <BalokChip label="Balok Besar (×2)" value={data.qtyBesar} />
               </span>
             </div>
           </div>
