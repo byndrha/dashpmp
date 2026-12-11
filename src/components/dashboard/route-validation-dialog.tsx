@@ -2344,7 +2344,11 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
           )}
         >
         <DialogHeader className="p-4 pb-0">
-          <div className={cn("flex gap-2 pr-8", capturing ? "flex-col items-start" : "items-center justify-between")}>
+          {/* Ekspor: tanpa pr-8 (ruang tombol tutup, tidak ikut ke gambar) dan
+              judul selebar baris, supaya chip detail tetap di samping "Validasi
+              Rute" bila muat — lebar menurut isi membuat chip turun baris
+              karena selisih kecil ukuran huruf saat dirender ke gambar. */}
+          <div className={cn("flex gap-2", capturing ? "flex-col items-stretch" : "items-center justify-between pr-8")}>
             {/* "Validasi Rute" tidak boleh patah; chip detail turun utuh ke
                 baris berikut bila tidak muat (dialog sempit / ekspor potret). */}
             <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2 text-xl font-semibold">
@@ -2394,7 +2398,10 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                 </p>
               )}
             </DialogTitle>
-            <div className="flex shrink-0 items-center gap-2">
+            {/* Ekspor: isi wadah ini (Bagikan, Berangkat) dibuang dari gambar,
+                tetapi tingginya tetap terhitung — tanpa linimasa (Draft) wadah
+                disembunyikan supaya tidak menyisakan celah di bawah judul. */}
+            <div className={cn("flex shrink-0 items-center gap-2", capturing && linimasaEkspor.length === 0 && "hidden")}>
               {capturing && linimasaEkspor.length > 0 && renderLinimasaStatus()}
               {!capturing && statusHistory.length > 0 && (
                 <Popover>
