@@ -1,4 +1,5 @@
 """Impor Overture Places (usaha sekitar rute) ke Postgres direktori.
+Butuh kolom telepon (jalankan scripts/create-kesimpulan-tables.ts lebih dulu).
 
 Pemakaian:
   python -I scripts/impor-overture.py --rilis 2026-11-18.0 [--bbox minLng,minLat,maxLng,maxLat] [--tulis]
@@ -80,6 +81,7 @@ def main():
            bbox.ymin AS lat,
            bbox.xmin AS lng,
            addresses[1].freeform AS alamat,
+           phones[1] AS telepon,
            '{a.rilis}' AS rilis
     FROM {sumber}
     WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
@@ -130,20 +132,20 @@ def main():
     )
     con.execute(
         "INSERT INTO pg.public.tempat_overture_stage "
-        "(id, nama, kategori, confidence, lat, lng, alamat, rilis) "
-        "SELECT id, nama, kategori, confidence, lat, lng, alamat, rilis FROM hasil"
+        "(id, nama, kategori, confidence, lat, lng, alamat, telepon, rilis) "
+        "SELECT id, nama, kategori, confidence, lat, lng, alamat, telepon, rilis FROM hasil"
     )
     # Upsert + hapus rilis lain + hapus staging dalam satu transaksi (atomik; satu blok DO = satu pernyataan, satu transaksi).
     # Baris di kotak ini yang tak ada di rilis baru (termasuk kategori yang dicabut) ikut terhapus.
     con.execute(
         "CALL postgres_execute('pg', 'DO $$ BEGIN "
         "INSERT INTO tempat_overture "
-        "(id, nama, kategori, confidence, lat, lng, alamat, rilis) "
-        "SELECT id, nama, kategori, confidence, lat, lng, alamat, rilis "
+        "(id, nama, kategori, confidence, lat, lng, alamat, telepon, rilis) "
+        "SELECT id, nama, kategori, confidence, lat, lng, alamat, telepon, rilis "
         "FROM tempat_overture_stage "
         "ON CONFLICT (id) DO UPDATE SET nama=EXCLUDED.nama, kategori=EXCLUDED.kategori, "
         "confidence=EXCLUDED.confidence, lat=EXCLUDED.lat, lng=EXCLUDED.lng, "
-        "alamat=EXCLUDED.alamat, rilis=EXCLUDED.rilis, diimpor_pada=now(); "
+        "alamat=EXCLUDED.alamat, telepon=EXCLUDED.telepon, rilis=EXCLUDED.rilis, diimpor_pada=now(); "
         f"DELETE FROM tempat_overture WHERE rilis <> ''{a.rilis}'' "
         f"AND lng BETWEEN {min_lng} AND {max_lng} AND lat BETWEEN {min_lat} AND {max_lat}; "
         "DROP TABLE tempat_overture_stage; END $$')"

@@ -4,6 +4,7 @@ import { canView } from "@/lib/permissions";
 import { canAccessAllPT } from "@/lib/require-access";
 import { currentEskristalKode } from "@/lib/tenant-request";
 import { getDataKesimpulan } from "@/lib/queries/kesimpulan-pengiriman";
+import { getMitraPiutangSummary } from "@/lib/queries/mitra-piutang";
 import { simpanAmbangKesimpulan } from "@/lib/queries/kesimpulan-pengaturan";
 import { gabungAmbang } from "@/lib/kesimpulan/ambang";
 
@@ -11,6 +12,8 @@ import { gabungAmbang } from "@/lib/kesimpulan/ambang";
 // BUKAN server action (lihat /api/mkesindo/pengiriman-tiba).
 //
 // GET ?jadwalId&tanggal=YYYY-MM-DD → DataKesimpulan (404 bila jadwal tidak ada)
+// GET ?piutang=<BusinessPartnerID>  → ringkasan piutang satu mitra (tooltip pin
+//                                     Penjualan; dimuat saat pin dibuka saja)
 // PUT AmbangKesimpulan             → ambang tersimpan (hanya izin ubah Pengiriman)
 
 export async function GET(req: NextRequest) {
@@ -18,6 +21,18 @@ export async function GET(req: NextRequest) {
   if (!session?.user) return NextResponse.json({ error: "Belum masuk" }, { status: 401 });
   if (!canAccessAllPT(session.user) && !canView(session.user.permissions, "delivery")) {
     return NextResponse.json({ error: "Tidak diizinkan" }, { status: 403 });
+  }
+  const bpPiutang = req.nextUrl.searchParams.get("piutang");
+  if (bpPiutang != null) {
+    if (!/^[A-Za-z0-9._-]{1,16}$/.test(bpPiutang)) {
+      return NextResponse.json({ error: "Parameter tidak valid" }, { status: 400 });
+    }
+    try {
+      return NextResponse.json(await getMitraPiutangSummary(bpPiutang));
+    } catch (err) {
+      console.error("[kesimpulan-pengiriman] gagal memuat piutang:", err instanceof Error ? err.message : err);
+      return NextResponse.json({ error: "Gagal memuat piutang" }, { status: 500 });
+    }
   }
   const jadwalId = Number(req.nextUrl.searchParams.get("jadwalId"));
   const tanggal = req.nextUrl.searchParams.get("tanggal") ?? "";

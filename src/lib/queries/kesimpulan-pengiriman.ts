@@ -7,6 +7,12 @@ import { getAmbangKesimpulan } from "@/lib/queries/kesimpulan-pengaturan";
 import type { AmbangKesimpulan } from "@/lib/kesimpulan/ambang";
 import type { CatatanDriver } from "@/lib/kesimpulan/tipe";
 import type { MitraKandidat, TempatOverture } from "@/lib/kesimpulan/penjualan";
+import { jarakM } from "@/lib/klasifikasi-berhenti";
+import {
+  getMarketingWilayahAssignments,
+  resolveMitraOverrides,
+  resolveResponsibleMarketing,
+} from "@/lib/queries/marketing-wilayah";
 
 // Data mentah untuk Kesimpulan Pengiriman: catatan driver, mitra di sekitar
 // rute (kandidat "belum dijadwalkan"), pin semua mitra, dan tempat Overture.
@@ -52,6 +58,10 @@ const SQL_DIKECUALIKAN = `
 
 // CTE "m": mitra berpin di dalam kotak + tanda Lolos (tidak dikecualikan).
 // Ditulis ulang di tiap pernyataan karena cakupan CTE hanya satu pernyataan.
+// JANGAN mengubah batch ini (menambah kolom ke CTE atau pernyataan baru):
+// SQL Server lalu memilih rencana lain dan batch melambat dari ±2 dtk jadi
+// ±90 dtk (terukur 2026-12-11). Data tambahan lewat kueri terpisah yang
+// berjalan paralel (lihat wilayahRes).
 // LEFT HASH JOIN disengaja: tanpa petunjuk ini optimizer memakai nested loop
 // yang menghitung ulang himpunan pengecualian per mitra (±9 dtk vs ±0,5 dtk).
 // Parameter: @latMin, @latMax, @lngMin, @lngMax, @tgl, @jid.
@@ -145,7 +155,18 @@ export async function getDataKesimpulan(
   // Himpunan pengecualian disisipkan sebagai subkueri (tanpa parameter JSON /
   // OPENJSON / STRING_AGG — aman di compat level lama, tanpa batas panjang);
   // riwayat dikembalikan per SO lalu diagregasi di JS.
-  const [mitraRes, overtureRes] = await Promise.all([
+  const reqW = pool.request();
+  reqW.input("latMin", sql.Float, latMin);
+  reqW.input("latMax", sql.Float, latMax);
+  reqW.input("lngMin", sql.Float, lngMin);
+  reqW.input("lngMax", sql.Float, lngMax);
+  const wilayahRes = reqW.query<{ BusinessPartnerID: string; Wilayah: string | null; Kecamatan: string | null }>(`
+    SELECT ml.BusinessPartnerID, bp.NPWPName AS Wilayah, bp.NPWPAddress AS Kecamatan
+    FROM DashboardMitraLocation ml
+    JOIN BusinessPartner bp ON bp.BusinessPartnerID = ml.BusinessPartnerID
+    WHERE ml.Latitude BETWEEN @latMin AND @latMax AND ml.Longitude BETWEEN @lngMin AND @lngMax
+  `);
+  const [mitraRes, overtureRes, penugasan] = await Promise.all([
     pool
       .request()
       .input("latMin", sql.Float, latMin)
@@ -170,22 +191,34 @@ export async function getDataKesimpulan(
           AND so.TransDate < DATEADD(DAY, 1, CAST(@tgl AS DATETIME))
         GROUP BY so.BusinessPartnerID, so.SalesOrderID, CAST(so.TransDate AS DATE);
       `),
+    // telepon / jam_buka lewat to_jsonb: tetap jalan (null) sebelum kolomnya
+    // ditambahkan ke tempat_overture.
     getPgPool().query<TempatOverture>(
-      `SELECT id, nama, kategori, confidence, lat, lng, alamat
-       FROM tempat_overture
+      `SELECT id, nama, kategori, confidence, lat, lng, alamat,
+              to_jsonb(t) ->> 'telepon' AS telepon, to_jsonb(t) ->> 'jam_buka' AS "jamBuka"
+       FROM tempat_overture t
        WHERE lat BETWEEN $1 AND $2 AND lng BETWEEN $3 AND $4 AND confidence >= $5`,
       [latMin, latMax, lngMin, lngMax, ambang.calonConfidenceMin],
     ),
+    // Marketing penanggung jawab: aturan yang sama dengan halaman Mitra
+    // (prioritas/pengusul lintas wilayah, lalu Wilayah+Kecamatan, lalu Wilayah).
+    getMarketingWilayahAssignments().then(async (a) => ({ a, override: await resolveMitraOverrides(a) })),
   ]);
 
   const semuaMitra = (mitraRes.recordsets as unknown as unknown[][])[0] as {
     BusinessPartnerID: string;
     Name: string;
-    Marketing: string | null;
     Latitude: number;
     Longitude: number;
     Lolos: boolean | number;
   }[];
+  const wilayahMitra = new Map<string, { Wilayah: string | null; Kecamatan: string | null }>();
+  for (const r of (await wilayahRes).recordset) {
+    wilayahMitra.set(r.BusinessPartnerID, { Wilayah: r.Wilayah, Kecamatan: r.Kecamatan });
+  }
+  const wil = (id: string) => wilayahMitra.get(id) ?? { Wilayah: null, Kecamatan: null };
+  const marketingUntuk = (bpId: string | null, wilayah: string | null, kecamatan: string | null) =>
+    resolveResponsibleMarketing(bpId, wilayah, kecamatan, penugasan.a, penugasan.override);
   // Agregasi riwayat: satu tanggal per SO (urut terbaru dulu) dan rata-rata
   // kantong per SO (SO tanpa detail = NULL, tidak ikut dirata-rata seperti AVG).
   const kumpul = new Map<string, { tgl: string[]; jumlah: number; n: number }>();
@@ -209,7 +242,9 @@ export async function getDataKesimpulan(
     return {
       bpId: r.BusinessPartnerID,
       nama: r.Name,
-      marketing: r.Marketing,
+      marketing: marketingUntuk(r.BusinessPartnerID, wil(r.BusinessPartnerID).Wilayah, wil(r.BusinessPartnerID).Kecamatan),
+      wilayah: wil(r.BusinessPartnerID).Wilayah,
+      kecamatan: wil(r.BusinessPartnerID).Kecamatan,
       lat: Number(r.Latitude),
       lng: Number(r.Longitude),
       tanggalPesanan: h?.tgl ?? [],
@@ -217,12 +252,34 @@ export async function getDataKesimpulan(
     };
   });
 
-  const overture = overtureRes.rows.map((o) => ({
-    ...o,
-    confidence: Number(o.confidence),
-    lat: Number(o.lat),
-    lng: Number(o.lng),
-  }));
+  // Calon mitra belum punya alamat terstruktur: Wilayah | Kecamatan (dan
+  // marketing wilayah itu) diperkirakan dari mitra berwilayah terdekat.
+  const acuan = semuaMitra
+    .map((r) => ({ ...r, ...wil(r.BusinessPartnerID) }))
+    .filter((r) => r.Wilayah);
+  const overture = overtureRes.rows.map((o) => {
+    const t = { lat: Number(o.lat), lng: Number(o.lng) };
+    let dekat: (typeof acuan)[number] | null = null;
+    let min = Infinity;
+    for (const r of acuan) {
+      const d = jarakM(t, { lat: Number(r.Latitude), lng: Number(r.Longitude) });
+      if (d < min) {
+        min = d;
+        dekat = r;
+      }
+    }
+    return {
+      ...o,
+      confidence: Number(o.confidence),
+      ...t,
+      telepon: o.telepon ?? null,
+      jamBuka: o.jamBuka ?? null,
+      wilayah: dekat?.Wilayah ?? null,
+      kecamatan: dekat?.Kecamatan ?? null,
+      marketing: dekat ? marketingUntuk(null, dekat.Wilayah, dekat.Kecamatan) : null,
+      acuanJarakM: dekat ? Math.round(min) : null,
+    };
+  });
 
   return { ambang, catatan, mitra, pinMitra, overture, tanggal };
 }

@@ -33,6 +33,21 @@ export interface PenandaPenjualan {
   kelompok?: KelompokMitra;
   /** Jenis usaha calon mitra (label siap tampil). */
   jenisUsaha?: string;
+  /** Rincian untuk tooltip pin (lihat popup-penanda-penjualan.tsx). */
+  marketing?: string | null;
+  wilayah?: string | null;
+  kecamatan?: string | null;
+  // Mitra belum pesan
+  terakhirPesan?: string | null; // YYYY-MM-DD
+  hariSejakPesan?: number | null;
+  intervalHari?: number | null;
+  rataKantong?: number | null;
+  // Calon mitra
+  alamat?: string | null;
+  telepon?: string | null;
+  jamBuka?: string | null;
+  /** Jarak ke mitra terdekat yang dipakai memperkirakan wilayah (m). */
+  acuanJarakM?: number | null;
 }
 
 type Titik = { lat: number; lng: number };
@@ -181,12 +196,17 @@ export function PenjualanPengiriman({
     () => [
       ...mitraTersaring.slice(0, batasMitra).map((m) => ({
         jenis: "mitra" as const, id: m.bpId, nama: m.nama, lat: m.lat, lng: m.lng, kelompok: m.kelompok,
+        marketing: m.marketing, wilayah: m.wilayah ?? null, kecamatan: m.kecamatan ?? null,
+        terakhirPesan: data ? (m.tanggalPesanan.find((d) => d < data.tanggal) ?? null) : null,
+        hariSejakPesan: m.hariSejakPesan, intervalHari: m.intervalHari, rataKantong: m.rataKantong,
       })),
       ...calonTersaring.slice(0, batasCalon).map((c) => ({
         jenis: "calon" as const, id: c.id, nama: c.nama, lat: c.lat, lng: c.lng, jenisUsaha: labelJenisUsaha(c.kategori),
+        marketing: c.marketing ?? null, wilayah: c.wilayah ?? null, kecamatan: c.kecamatan ?? null,
+        alamat: c.alamat, telepon: c.telepon ?? null, jamBuka: c.jamBuka ?? null, acuanJarakM: c.acuanJarakM ?? null,
       })),
     ],
-    [mitraTersaring, calonTersaring, batasMitra, batasCalon]
+    [data, mitraTersaring, calonTersaring, batasMitra, batasCalon]
   );
   useEffect(() => {
     onPenanda(penanda);

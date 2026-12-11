@@ -15,6 +15,9 @@ export interface MitraKandidat {
   lng: number;
   tanggalPesanan: string[]; // YYYY-MM-DD, terbaru dulu, 180 hari
   rataKantong: number | null;
+  /** Wilayah | Kecamatan alamat utama mitra (BusinessPartner). */
+  wilayah?: string | null;
+  kecamatan?: string | null;
 }
 
 export type KelompokMitra = "telat_pesan" | "tidur" | "belum_pernah" | "belum_jadwal";
@@ -102,6 +105,14 @@ export interface TempatOverture {
   lat: number;
   lng: number;
   alamat: string | null;
+  /** Telepon & jam buka dari data Overture (null bila tidak tersedia). */
+  telepon?: string | null;
+  jamBuka?: string | null;
+  /** Wilayah/Kecamatan/marketing perkiraan: diambil dari mitra terdekat. */
+  wilayah?: string | null;
+  kecamatan?: string | null;
+  marketing?: string | null;
+  acuanJarakM?: number | null;
 }
 
 const KATEGORI = new Set<string>(kategoriOverture);

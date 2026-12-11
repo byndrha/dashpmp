@@ -1,6 +1,6 @@
 // Migrasi skema (aditif, idempoten) untuk fitur Kesimpulan Pengiriman.
 // Postgres direktori; satu baris per perusahaan_kode.
-// Hanya CREATE ... IF NOT EXISTS. Tidak pernah DROP atau DELETE.
+// Hanya CREATE ... IF NOT EXISTS / ADD COLUMN IF NOT EXISTS. Tidak pernah DROP atau DELETE.
 //
 // Usage: npx tsx scripts/create-kesimpulan-tables.ts
 import "dotenv/config";
@@ -32,6 +32,7 @@ async function main() {
       lat DOUBLE PRECISION NOT NULL,
       lng DOUBLE PRECISION NOT NULL,
       alamat TEXT,
+      telepon TEXT,
       rilis TEXT NOT NULL,
       diimpor_pada TIMESTAMPTZ NOT NULL DEFAULT now()
     )
@@ -39,6 +40,9 @@ async function main() {
   await pg.query(
     `CREATE INDEX IF NOT EXISTS tempat_overture_lat_lng_idx ON tempat_overture (lat, lng)`,
   );
+  // Telepon (Overture phones[1]) untuk tooltip calon mitra — ditambahkan
+  // 2026-12-11; tabel lama mendapat kolomnya di sini, isinya lewat impor ulang.
+  await pg.query(`ALTER TABLE tempat_overture ADD COLUMN IF NOT EXISTS telepon TEXT`);
   console.log("tempat_overture siap.");
 }
 
