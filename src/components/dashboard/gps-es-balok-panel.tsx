@@ -192,8 +192,9 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
           Perbarui
         </Button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 lg:flex-row">
-        <div ref={wadahPetaRef} className="relative z-0 min-h-96 flex-1">
+      {/* Halaman ini hanya peta: isi tinggi layar yang tersisa (desktop). */}
+      <CardContent className="flex flex-col gap-4 lg:h-[calc(100dvh-var(--gps-atas,15.5rem))] lg:min-h-[520px] lg:flex-row">
+        <div ref={wadahPetaRef} className="relative z-0 h-[65vh] min-h-[420px] flex-1 lg:h-auto">
           <MapContainer
             ref={petaRef}
             center={posisi[0] ? [posisi[0].latitude, posisi[0].longitude] : PUSAT_BAWAAN}
@@ -201,7 +202,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
             scrollWheelZoom
             zoomControl={false}
             attributionControl={false}
-            style={{ height: "100%", minHeight: 384, width: "100%", borderRadius: "var(--radius-lg)" }}
+            style={{ height: "100%", width: "100%", borderRadius: "var(--radius-lg)" }}
           >
             <PetaTile mapStyle={gaya} />
             <MapZoomControl className="top-2 left-2" />
@@ -244,7 +245,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
           )}
         </div>
 
-        <div className="flex w-full flex-col gap-3 lg:w-80 lg:shrink-0">
+        <div className="flex w-full flex-col gap-3 lg:min-h-0 lg:w-80 lg:shrink-0">
           <div className="flex items-center gap-1">
             <span className="text-xs text-muted-foreground">Jejak:</span>
             {PILIHAN_JAM.map((j) => (
@@ -267,7 +268,7 @@ export function GpsEsBalokPanel({ awal, actions }: { awal: GpsEsBalok; actions: 
           {terpilih && jejakSiap && jejak.length < 2 && (
             <p className="text-xs text-muted-foreground">Belum ada jejak {terpilih.plateRaw} dalam {jam} jam terakhir.</p>
           )}
-          <div className="flex flex-col gap-2 overflow-y-auto lg:max-h-[28rem]">
+          <div className="flex max-h-80 flex-col gap-2 overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1">
             {posisi.length === 0 && (
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
                 {memuat ? "Mengambil posisi dari SoloFleet…" : "Belum ada data posisi kendaraan."}

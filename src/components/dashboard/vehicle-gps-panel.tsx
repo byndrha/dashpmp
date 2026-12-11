@@ -272,8 +272,9 @@ export function VehicleGpsPanel({
           </div>
         )}
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 lg:flex-row">
-        <div className="relative z-0 min-h-[440px] flex-1">
+      {/* Halaman ini hanya peta: isi tinggi layar yang tersisa (desktop). */}
+      <CardContent className="flex flex-col gap-4 lg:h-[calc(100dvh-var(--gps-atas,13.5rem))] lg:min-h-[520px] lg:flex-row">
+        <div className="relative z-0 h-[65vh] min-h-[420px] flex-1 lg:h-auto">
           <MapContainer
             ref={mapRef}
             center={positions.length > 0 ? [positions[0].latitude, positions[0].longitude] : [-7.867, 111.463]}
@@ -281,7 +282,7 @@ export function VehicleGpsPanel({
             scrollWheelZoom
             zoomControl={false}
             attributionControl={false}
-            style={{ height: "100%", minHeight: 440, width: "100%", borderRadius: "var(--radius-lg)" }}
+            style={{ height: "100%", width: "100%", borderRadius: "var(--radius-lg)" }}
           >
             <PetaTile mapStyle={mapStyle} />
             <MapZoomControl className="top-2 left-2" />
@@ -327,7 +328,7 @@ export function VehicleGpsPanel({
           )}
         </div>
 
-        <div className="flex w-full flex-col gap-3 lg:w-80 lg:shrink-0">
+        <div className="flex w-full flex-col gap-3 lg:min-h-0 lg:w-80 lg:shrink-0">
           <div className="flex items-center gap-1">
             <span className="text-xs text-muted-foreground">Riwayat:</span>
             {HOURS_OPTIONS.map((opt) => (
@@ -345,7 +346,7 @@ export function VehicleGpsPanel({
             ))}
           </div>
 
-          <div className="flex flex-col gap-2 overflow-y-auto lg:max-h-[400px]">
+          <div className="flex max-h-80 flex-col gap-2 overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1">
             {positions.length === 0 && (
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
                 Belum ada data posisi kendaraan.
