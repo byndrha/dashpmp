@@ -51,6 +51,42 @@ export function tanggalPapanBawaan(): string {
   return getBusinessDateWithRollover(JAM_GANTI_HARI_PAPAN).toISOString().slice(0, 10);
 }
 
+// Jejak satu kendaraan 00.00–24.00 WIB `tanggal` (dipotong di "sekarang"),
+// dengan cache: hari berjalan 2 menit, hari lewat 6 jam.
+async function jejakHari(perusahaanId: number, v: VehiclePositionRow, tanggal: string): Promise<TitikJejak[]> {
+  const awalHari = new Date(`${tanggal}T00:00:00+07:00`);
+  const akhirHari = new Date(awalHari.getTime() + 24 * 3600_000);
+  const sampai = new Date(Math.min(Date.now(), akhirHari.getTime()));
+  if (sampai <= awalHari) return [];
+  const kunci = `${perusahaanId}:${v.externalVehicleId}:${tanggal}`;
+  const ada = cacheJejak.get(kunci);
+  if (ada && ada.kedaluwarsa > Date.now()) return ada.jejak;
+  const titik = (await ambilJejakRentang(perusahaanId, v, awalHari, sampai)).map((t) => ({
+    lat: t.latitude,
+    lng: t.longitude,
+    t: Date.parse(t.recordedAt),
+    spd: t.speedKmh,
+  }));
+  cacheJejak.set(kunci, { kedaluwarsa: Date.now() + (sampai < akhirHari ? CACHE_MS : 6 * 3600_000), jejak: titik });
+  return titik;
+}
+
+export interface JejakRitEsBalok {
+  jejak: TitikJejak[];
+  posisi: VehiclePositionRow | null;
+}
+
+/** Jejak GPS satu kendaraan ERP (DaftarKendaraanID) pada tanggal kirim — untuk dialog detail rit. */
+export async function muatJejakKendaraanEsBalok(kode: KodeEsBalok, tanggal: string, kendaraanId: string, nama: string): Promise<JejakRitEsBalok> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || Number.isNaN(Date.parse(tanggal))) throw new AppError("Tanggal tidak valid");
+  if (!kendaraanId || !nama) throw new AppError("Kendaraan tidak valid");
+  const perusahaanId = await perusahaanIdDari(kode);
+  const posisi = await getLatestVehiclePositions(perusahaanId);
+  const v = posisi.find((p) => intiPlat(p.plateRaw) === intiPlat(nama));
+  if (!v) return { jejak: [], posisi: null };
+  return { jejak: await jejakHari(perusahaanId, v, tanggal), posisi: v };
+}
+
 export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denganJejak = true): Promise<PapanEsBalok> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || Number.isNaN(Date.parse(tanggal))) throw new AppError("Tanggal tidak valid");
   const [papan, perusahaanId] = await Promise.all([getPapanBalok(kode, tanggal), perusahaanIdDari(kode)]);
@@ -76,23 +112,11 @@ export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denga
         const v = gps[k.id];
         if (!v || k.rit.length === 0) return;
         try {
-          const kunci = `${perusahaanId}:${v.externalVehicleId}:${tanggal}`;
-          let jejak = cacheJejak.get(kunci);
-          if (!jejak || jejak.kedaluwarsa <= Date.now()) {
-            const titik = (await ambilJejakRentang(perusahaanId, v, awalHari, sampai)).map((t) => ({
-              lat: t.latitude,
-              lng: t.longitude,
-              t: Date.parse(t.recordedAt),
-              spd: t.speedKmh,
-            }));
-            // Hari yang sudah lewat tidak berubah lagi — simpan lebih lama.
-            jejak = { kedaluwarsa: Date.now() + (sampai < akhirHari ? CACHE_MS : 6 * 3600_000), jejak: titik };
-            cacheJejak.set(kunci, jejak);
-          }
-          if (pabrik) perjalanan[k.id] = deteksiPerjalanan(jejak.jejak, pabrik);
+          const jejak = await jejakHari(perusahaanId, v, tanggal);
+          if (pabrik) perjalanan[k.id] = deteksiPerjalanan(jejak, pabrik);
           for (const p of k.rit.flatMap((r) => r.pesanan)) {
             const pin = p.agenId ? papan.pin[p.agenId] : undefined;
-            const kj = pin ? deteksiKunjungan(jejak.jejak, pin) : null;
+            const kj = pin ? deteksiKunjungan(jejak, pin) : null;
             if (kj) kunjungan[p.id] = kj;
           }
         } catch (err) {

@@ -1,8 +1,8 @@
 "use client";
 
 // Modul Pengiriman PT Es Balok (PMPutra/PMPersada/PMPakis): tab Papan
-// Pengiriman (jadwal/DO dari ERP + progres GPS) dan GPS Kendaraan (posisi
-// armada dari akun SoloFleet milik PT itu sendiri).
+// Pengiriman (jadwal/DO dari ERP + progres GPS), Pengiriman Terbuka (pesanan
+// belum masuk DO) dan GPS Kendaraan (posisi armada dari akun SoloFleet PT).
 
 import dynamic from "next/dynamic";
 import { useState } from "react";
@@ -11,8 +11,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ActionResult } from "@/lib/action-result";
 import type { GpsEsBalok } from "@/lib/gps-es-balok-handlers";
 import type { VehicleTrailPoint } from "@/lib/queries/armada-gps";
-import type { PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
+import type { JejakRitEsBalok, PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
 import { PapanPengirimanEsBalok } from "@/components/dashboard/papan-pengiriman-es-balok";
+import { PengirimanTerbukaEsBalok } from "@/components/dashboard/pengiriman-terbuka-es-balok";
 
 // Leaflet menyentuh `window` saat impor — hanya boleh dimuat di klien.
 const GpsEsBalokPanel = dynamic(() => import("@/components/dashboard/gps-es-balok-panel").then((m) => m.GpsEsBalokPanel), {
@@ -24,6 +25,7 @@ export interface PengirimanEsBalokActions {
   muatGps: () => Promise<ActionResult<GpsEsBalok>>;
   muatJejak: (externalVehicleId: string, jam: number) => Promise<ActionResult<VehicleTrailPoint[]>>;
   muatPapan: (tanggal: string) => Promise<ActionResult<PapanEsBalok>>;
+  muatJejakKendaraan: (tanggal: string, kendaraanId: string, nama: string) => Promise<ActionResult<JejakRitEsBalok>>;
 }
 
 export function PengirimanEsBalokView({
@@ -36,6 +38,7 @@ export function PengirimanEsBalokView({
   actions: PengirimanEsBalokActions;
 }) {
   const [tab, setTab] = useState("papan");
+  const [papanTerkini, setPapanTerkini] = useState(papan);
   return (
     <div className="flex flex-col gap-4">
       <div className="min-w-0">
@@ -47,12 +50,29 @@ export function PengirimanEsBalokView({
           <TabsTrigger value="papan" className="shrink-0">
             Papan Pengiriman
           </TabsTrigger>
+          <TabsTrigger value="terbuka" className="shrink-0">
+            Pengiriman Terbuka
+            {papanTerkini.belumTerjadwal.length > 0 && (
+              <span className="ml-1 rounded-full bg-amber-500/20 px-1.5 text-[10px] font-semibold text-amber-700 tabular-nums dark:text-amber-400">
+                {papanTerkini.belumTerjadwal.length}
+              </span>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="gps" className="shrink-0">
             GPS Kendaraan
           </TabsTrigger>
         </TabsList>
         <TabsContent value="papan">
-          <PapanPengirimanEsBalok awal={papan} muatPapan={actions.muatPapan} />
+          <PapanPengirimanEsBalok
+            awal={papanTerkini}
+            muatPapan={actions.muatPapan}
+            muatJejakKendaraan={actions.muatJejakKendaraan}
+            onData={setPapanTerkini}
+            onBukaTerbuka={() => setTab("terbuka")}
+          />
+        </TabsContent>
+        <TabsContent value="terbuka">
+          <PengirimanTerbukaEsBalok data={papanTerkini} />
         </TabsContent>
         <TabsContent value="gps">
           <GpsEsBalokPanel awal={awal} actions={actions} />
