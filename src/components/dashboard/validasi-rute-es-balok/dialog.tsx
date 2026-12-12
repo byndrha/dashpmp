@@ -6,8 +6,9 @@
 // Semua data lewat `actions` milik PT (server action, sudah dijaga aksesnya).
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { CheckCircle2, RotateCw, Truck, UserRound } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { AlertTriangle, Loader2, RotateCw, Truck, UserRound } from "lucide-react";
+import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,12 +22,19 @@ import type {
   DataValidasiEsBalok,
   usulanUrutanEsBalok,
 } from "@/lib/validasi-rute-es-balok-handlers";
-import type { UrutanSimpan } from "@/lib/validasi-rute-es-balok/aturan";
+import { bolehUbahIsi, type UrutanSimpan } from "@/lib/validasi-rute-es-balok/aturan";
 import { masukanAnalisis } from "@/lib/validasi-rute-es-balok/susun";
 import type { TujuanPeta } from "./peta";
 import { RingkasanRit } from "./ringkasan";
 import { DaftarTujuanEsBalok } from "./daftar-tujuan";
 import { LogPergerakanEsBalok, type FokusPeta } from "./log-pergerakan";
+import { MenuAksiPesanan, TambahPesanan } from "./aksi-isi";
+import { CatatanRit } from "./catatan";
+import { KruRit } from "./kru";
+import { TombolSamakanQty } from "./samakan-qty";
+import { SelesaiMuatKontrol } from "./selesai-muat";
+import type { Tulis } from "./tulis";
+import { keadaanDariPesanan, susunSimpan, TombolOptimalkan, type KeadaanUrutan } from "./urutan";
 
 // Leaflet membuat ikon di tingkat modul → hanya dimuat di klien.
 const PetaValidasiEsBalok = dynamic(() => import("./peta").then((m) => m.PetaValidasiEsBalok), {
@@ -97,16 +105,6 @@ function keadaanDariGps(p: Perjalanan | null): { label: string; kelas: string } 
   return { label: "Kembali", kelas: "bg-emerald-600 text-white" };
 }
 
-// `pada` tabel dashboard = waktu lokal server (WIB) berlabel "Z" → format UTC.
-const jamPada = (isoStr: string) =>
-  new Date(isoStr).toLocaleString("id-ID", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
-
 const tanggalPendek = (ymd: string) =>
   new Date(`${ymd}T00:00:00Z`).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -114,7 +112,7 @@ function Judul({ children }: { children: string }) {
   return <h3 className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{children}</h3>;
 }
 
-export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, actions, keadaan }: DialogValidasiEsBalokProps) {
+export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, actions, onBerubah, keadaan }: DialogValidasiEsBalokProps) {
   const muat = actions.muatValidasiEsBalokAction;
   const [percobaan, setPercobaan] = useState(0);
   const [hasil, setHasil] = useState<{
@@ -125,6 +123,23 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   } | null>(null);
   const [fokus, setFokus] = useState<{ lat: number; lng: number; n: number } | null>(null);
   const layarLebar = useLayarLebar();
+  const [sibuk, setSibuk] = useState(false);
+  const sibukRef = useRef(false);
+  // Peringatan menetap setelah isi rit berubah (per rit; hilang saat dialog dibuka ulang).
+  const [uangJalanRit, setUangJalanRit] = useState<string | null>(null);
+  // Urutan/gembok hasil sunting lokal, berlaku sampai data dimuat ulang.
+  const [sunting, setSunting] = useState<{ dasar: unknown; k: KeadaanUrutan } | null>(null);
+
+  // Dibuka ulang: muat ulang agar galat/data lama tidak tampil tanpa dimuat.
+  const [bukaSebelum, setBukaSebelum] = useState(buka);
+  if (buka !== bukaSebelum) {
+    setBukaSebelum(buka);
+    if (buka) {
+      setPercobaan((n) => n + 1);
+      setUangJalanRit(null);
+      setSunting(null);
+    }
+  }
 
   useEffect(() => {
     if (!buka) return;
@@ -146,6 +161,32 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   const galat = !memuat && milikRit && !milikRit.r.success ? milikRit.r.error : null;
   const muatUlang = useCallback(() => setPercobaan((n) => n + 1), []);
 
+  const tulis = useCallback<Tulis>(
+    async (jalankan, opsi) => {
+      if (sibukRef.current) return false;
+      sibukRef.current = true;
+      setSibuk(true);
+      try {
+        const r = await jalankan().catch(
+          (): ActionResult<never> => ({ success: false, error: "Gagal menyimpan — periksa koneksi lalu coba lagi." })
+        );
+        if (!r.success) {
+          toast.error(r.error);
+          return false;
+        }
+        if (opsi?.sukses) toast.success(opsi.sukses);
+        if (opsi?.uangJalan) setUangJalanRit(ritId);
+        muatUlang();
+        onBerubah();
+        return true;
+      } finally {
+        sibukRef.current = false;
+        setSibuk(false);
+      }
+    },
+    [ritId, muatUlang, onBerubah]
+  );
+
   const analisis = useMemo(() => {
     if (!data) return null;
     const m = masukanAnalisis({
@@ -159,15 +200,27 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
     return m ? analisisJejak(m) : null;
   }, [data]);
 
+  // Urutan tampil: sunting lokal bila masih berlaku, kalau tidak dari data.
+  const keadaanUrutan = useMemo<KeadaanUrutan | null>(() => {
+    if (!data) return null;
+    return sunting?.dasar === milikRit ? sunting.k : keadaanDariPesanan(data.rit.pesanan);
+  }, [data, milikRit, sunting]);
+  const pesananTampil = useMemo(() => {
+    if (!data || !keadaanUrutan) return [];
+    const peta = new Map(data.rit.pesanan.map((p) => [p.id, p]));
+    const urut = keadaanUrutan.ids.flatMap((id) => (peta.has(id) ? [peta.get(id)!] : []));
+    return urut.length === peta.size ? urut : data.rit.pesanan;
+  }, [data, keadaanUrutan]);
+
   const tujuanPeta = useMemo<TujuanPeta[]>(() => {
     if (!data) return [];
-    return data.rit.pesanan.flatMap((p, i) => {
+    return pesananTampil.flatMap((p, i) => {
       const t = p.agenId ? data.pin[p.agenId] : undefined;
       return t
         ? [{ id: p.id, nomor: i + 1, nama: p.agen, lat: t.lat, lng: t.lng, tiba: !!analisis?.kunjungan.has(Number(p.id)) }]
         : [];
     });
-  }, [data, analisis]);
+  }, [data, pesananTampil, analisis]);
 
   const onFokus = useCallback((f: FokusPeta) => setFokus((s) => ({ lat: f.lat, lng: f.lng, n: (s?.n ?? 0) + 1 })), []);
 
@@ -178,6 +231,15 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
     data?.posisi && data.perjalanan && data.perjalanan.kembali == null
       ? { lat: data.posisi.latitude, lng: data.posisi.longitude, heading: data.posisi.heading }
       : null;
+  const bolehIsi = rit ? bolehUbahIsi(rit.selesaiMuat != null) : false;
+  const jumlahBerpin = rit && data ? rit.pesanan.length - rit.pesanan.filter((p) => !p.agenId || !data.pin[p.agenId]).length : 0;
+  const memuatUlang = memuat && !!data;
+  const simpanUrutan = (k: KeadaanUrutan) => {
+    setSunting({ dasar: milikRit, k });
+    void tulis(() => actions.simpanUrutanEsBalokAction(ritId, susunSimpan(k))).then((ok) => {
+      if (!ok) setSunting(null);
+    });
+  };
   const tanpaPin = rit ? rit.pesanan.filter((p) => !p.agenId || !data?.pin[p.agenId]).length : 0;
 
   return (
@@ -208,17 +270,29 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 {rit.kernet && <span className="text-muted-foreground">· {rit.kernet}</span>}
               </span>
               <span className="font-mono text-xs text-muted-foreground">{rit.noDokumen}</span>
-              {rit.selesaiMuat && (
-                <span
-                  className="flex items-center gap-1 rounded-full bg-emerald-600/15 px-2 py-px text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
-                  title={`Ditandai ${rit.selesaiMuat.olehNama ?? "-"} · ${jamPada(rit.selesaiMuat.pada)}`}
-                >
-                  <CheckCircle2 className="size-3" />
-                  Selesai Muat
+              <SelesaiMuatKontrol
+                rit={rit}
+                sudahKeluarPabrik={data!.sudahKeluarPabrik}
+                sibuk={sibuk}
+                tulis={tulis}
+                tandai={() => actions.tandaiSelesaiMuatEsBalokAction(ritId)}
+                batal={() => actions.batalSelesaiMuatEsBalokAction(ritId)}
+              />
+              {memuatUlang && (
+                <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <Loader2 className="size-3 animate-spin" />
+                  memuat ulang…
                 </span>
               )}
               {/* Slot aksi header: tombol Bagikan (Task 10) dan laci Kesimpulan/Penjualan (Task 9). */}
               <div data-slot="aksi-header" className="ml-auto flex items-center gap-1" />
+              <CatatanRit
+                key={`${rit.id}:${rit.catatan?.pada ?? ""}`}
+                awal={rit.catatan?.teks ?? ""}
+                sibuk={sibuk}
+                tulis={tulis}
+                simpan={(teks) => actions.simpanCatatanRitEsBalokAction(ritId, teks)}
+              />
             </>
           ) : (
             <>
@@ -257,8 +331,49 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 <RingkasanRit rit={rit} perjalanan={data.perjalanan} rencanaKm={data.rencana?.jarakKm ?? null} sekarang={milikRit!.pada} />
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-3 p-2 lg:overflow-y-auto">
+                {uangJalanRit === ritId && (
+                  <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-px size-3.5 shrink-0" />
+                    Periksa uang jalan rit ini di ERP desktop.
+                  </p>
+                )}
+                <section className="flex flex-col gap-1.5">
+                  <Judul>Kru</Judul>
+                  <KruRit
+                    key={`${rit.id}:${rit.versi}`}
+                    rit={rit}
+                    sopirPilihan={data.sopirPilihan}
+                    sibuk={sibuk}
+                    tulis={tulis}
+                    simpan={(d) => actions.ubahKruRitEsBalokAction(ritId, rit.versi, d)}
+                  />
+                </section>
                 <section className="flex flex-col gap-1.5">
                   <Judul>{`Tujuan · ${rit.pesanan.length}`}</Judul>
+                  <div className="flex flex-wrap items-center gap-1.5 px-1">
+                    {bolehIsi && (
+                      <TambahPesanan
+                        rit={rit}
+                        sibuk={sibuk}
+                        tulis={tulis}
+                        muat={actions.muatPesananBelumTerjadwalEsBalokAction}
+                        tambah={actions.tambahPesananEsBalokAction}
+                      />
+                    )}
+                    <TombolOptimalkan
+                      keadaan={keadaanUrutan!}
+                      jumlahBerpin={jumlahBerpin}
+                      terkunciOlehMuat={!bolehIsi}
+                      sibuk={sibuk}
+                      tulis={tulis}
+                      usulan={(kunciIds) => actions.usulanUrutanEsBalokAction(ritId, kunciIds)}
+                      simpan={(u) => actions.simpanUrutanEsBalokAction(ritId, u)}
+                      terapkan={(k) => setSunting(k ? { dasar: milikRit, k } : null)}
+                    />
+                  </div>
+                  {!bolehIsi && (
+                    <p className="px-1 text-[11px] text-muted-foreground">Selesai Muat: isi dan urutan rit terkunci.</p>
+                  )}
                   {tanpaPin > 0 && rit.pesanan.length > 0 && (
                     <p className="px-1 text-[11px] text-muted-foreground">
                       {tanpaPin === rit.pesanan.length
@@ -266,7 +381,37 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                         : `${tanpaPin} tujuan tanpa pin lokasi — tidak dinilai.`}
                     </p>
                   )}
-                  <DaftarTujuanEsBalok pesanan={rit.pesanan} pin={data.pin} analisis={analisis} onFokus={onFokus} />
+                  <DaftarTujuanEsBalok
+                    pesanan={pesananTampil}
+                    pin={data.pin}
+                    analisis={analisis}
+                    onFokus={onFokus}
+                    urutan={{
+                      keadaan: keadaanUrutan!,
+                      aktif: bolehIsi && !sibuk,
+                      onGeser: (ids) => simpanUrutan({ ...keadaanUrutan!, ids, sebelum: new Map() }),
+                      onKunci: (id) => {
+                        const kunci = new Set(keadaanUrutan!.kunci);
+                        if (!kunci.delete(id)) kunci.add(id);
+                        simpanUrutan({ ...keadaanUrutan!, kunci });
+                      },
+                    }}
+                    aksi={(p) => (
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        {bolehIsi && (
+                          <MenuAksiPesanan
+                            p={p}
+                            rit={rit}
+                            sibuk={sibuk}
+                            tulis={tulis}
+                            keluarkan={actions.keluarkanPesananEsBalokAction}
+                            pindah={actions.pindahPesananEsBalokAction}
+                          />
+                        )}
+                        <TombolSamakanQty p={p} sibuk={sibuk} tulis={tulis} samakan={(id, versi, alasan) => actions.samakanQtyPesananEsBalokAction(id, versi, alasan)} />
+                      </div>
+                    )}
+                  />
                 </section>
                 <section className="flex flex-col gap-1.5">
                   <Judul>Log pergerakan</Judul>

@@ -1,0 +1,172 @@
+"use client";
+
+// Urutan tujuan rit: keadaan (urutan, gembok, urutan sebelum optimasi),
+// nomor berpegang gembok, dan tombol "Optimalkan rute".
+
+import { useState } from "react";
+import { Lock, LockOpen, Route as RouteIcon } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { ActionResult } from "@/lib/action-result";
+import type { PesananValidasi } from "@/lib/queries/validasi-rute-es-balok";
+import type { UrutanSimpan } from "@/lib/validasi-rute-es-balok/aturan";
+import type { Tulis } from "./tulis";
+
+export interface KeadaanUrutan {
+  ids: string[];
+  kunci: Set<string>;
+  // pemesananId → nomor urut (1-based) sebelum "Optimalkan rute".
+  sebelum: Map<string, number>;
+}
+
+/** Keadaan awal dari pesanan rit (sudah terurut menurut urutan tersimpan). */
+export function keadaanDariPesanan(pesanan: PesananValidasi[]): KeadaanUrutan {
+  return {
+    ids: pesanan.map((p) => p.id),
+    kunci: new Set(pesanan.filter((p) => p.urutan?.terkunci).map((p) => p.id)),
+    sebelum: new Map(pesanan.flatMap((p) => (p.urutan?.urutanSebelum != null ? [[p.id, p.urutan.urutanSebelum] as const] : []))),
+  };
+}
+
+/** Isi simpanUrutan: semua pesanan rit menurut urutan sekarang. */
+export function susunSimpan(k: KeadaanUrutan): UrutanSimpan[] {
+  return k.ids.map((id, i) => ({
+    pemesananId: id,
+    urutan: i,
+    terkunci: k.kunci.has(id),
+    urutanSebelum: k.sebelum.get(id) ?? null,
+  }));
+}
+
+export function NomorUrutan({
+  nomor,
+  sebelum,
+  terkunci,
+  tanpaUbah,
+  onKunci,
+  tiba,
+  fokus,
+  disabledFokus,
+}: {
+  nomor: number;
+  sebelum: number | null;
+  terkunci: boolean;
+  // true = nomor biasa (urutan terkunci oleh Selesai Muat).
+  tanpaUbah: boolean;
+  onKunci: () => void;
+  tiba: boolean;
+  fokus: () => void;
+  disabledFokus: boolean;
+}) {
+  return (
+    <span className="flex shrink-0 flex-col items-center gap-0.5">
+      {tanpaUbah ? (
+        <button
+          type="button"
+          disabled={disabledFokus}
+          onClick={fokus}
+          title={disabledFokus ? undefined : "Tampilkan di peta"}
+          className={cn(
+            "flex size-5 items-center justify-center rounded-full text-[10px] font-bold text-white",
+            tiba ? "bg-emerald-600" : "bg-slate-500"
+          )}
+        >
+          {nomor}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onKunci}
+          aria-label={terkunci ? `Lepas kunci posisi #${nomor}` : `Kunci di posisi #${nomor}`}
+          title={terkunci ? "Terkunci di posisi ini saat Optimalkan rute — klik untuk melepas" : "Kunci di posisi ini saat Optimalkan rute"}
+          className={cn(
+            "group/nomor flex size-5 items-center justify-center rounded-full text-[10px] font-bold text-white transition-colors",
+            terkunci ? "bg-amber-600" : tiba ? "bg-emerald-600" : "bg-slate-500"
+          )}
+        >
+          <span className={cn(terkunci ? "hidden" : "group-hover/nomor:hidden")}>{nomor}</span>
+          {terkunci ? <Lock className="size-3" /> : <LockOpen className="hidden size-3 group-hover/nomor:block" />}
+        </button>
+      )}
+      {sebelum != null && sebelum !== nomor && (
+        <span
+          title={`Sebelum dioptimalkan: urutan #${sebelum}`}
+          className="rounded bg-muted px-1 text-[9px] leading-tight font-medium text-muted-foreground tabular-nums"
+        >
+          #{sebelum}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function TombolOptimalkan({
+  keadaan,
+  jumlahBerpin,
+  terkunciOlehMuat,
+  sibuk,
+  tulis,
+  usulan,
+  simpan,
+  terapkan,
+}: {
+  keadaan: KeadaanUrutan;
+  jumlahBerpin: number;
+  terkunciOlehMuat: boolean;
+  sibuk: boolean;
+  tulis: Tulis;
+  usulan: (kunciIds: string[]) => Promise<ActionResult<{ urutan: string[]; sekarang: { menit: number; km: number }; usulan: { menit: number; km: number } }>>;
+  simpan: (urutan: UrutanSimpan[]) => Promise<ActionResult<unknown>>;
+  // Tampilkan urutan baru langsung (sebelum data dimuat ulang); null = batalkan (simpan gagal).
+  terapkan: (k: KeadaanUrutan | null) => void;
+}) {
+  const [menghitung, setMenghitung] = useState(false);
+  const alasan = terkunciOlehMuat ? "Selesai Muat mengunci urutan" : jumlahBerpin < 2 ? "Butuh ≥ 2 tujuan berpin" : null;
+
+  async function jalankan() {
+    setMenghitung(true);
+    try {
+      const r = await usulan([...keadaan.kunci]).catch(
+        (): ActionResult<never> => ({ success: false, error: "Gagal menghitung rute optimal — periksa koneksi." })
+      );
+      if (!r.success) {
+        toast.error(r.error);
+        return;
+      }
+      const { urutan, sekarang, usulan: baru } = r.data;
+      // Pengaman: id usulan harus tepat himpunan id rit sekarang.
+      const sama = urutan.length === keadaan.ids.length && urutan.every((id) => keadaan.ids.includes(id));
+      if (!sama) {
+        toast.error("Rit berubah — muat ulang lalu coba lagi");
+        return;
+      }
+      const hemat = { menit: sekarang.menit - baru.menit, km: Math.round((sekarang.km - baru.km) * 10) / 10 };
+      if (urutan.every((id, i) => id === keadaan.ids[i])) {
+        toast.info("Urutan sekarang sudah yang tercepat");
+        return;
+      }
+      const posisiLama = new Map(keadaan.ids.map((id, i) => [id, i + 1] as const));
+      const k: KeadaanUrutan = { ids: urutan, kunci: keadaan.kunci, sebelum: new Map(urutan.map((id) => [id, posisiLama.get(id) as number] as const)) };
+      terapkan(k);
+      const ok = await tulis(() => simpan(susunSimpan(k)));
+      if (!ok) terapkan(null);
+      else {
+        toast.success(
+          hemat.menit > 0 || hemat.km > 0 ? `Hemat ${Math.max(0, hemat.menit)} mnt / ${Math.max(0, hemat.km)} km` : "Urutan dioptimalkan"
+        );
+      }
+    } finally {
+      setMenghitung(false);
+    }
+  }
+
+  return (
+    <span title={alasan ?? undefined}>
+      <Button variant="outline" size="xs" disabled={sibuk || menghitung || alasan != null} onClick={() => void jalankan()}>
+        <RouteIcon />
+        {menghitung ? "Menghitung…" : "Optimalkan rute"}
+      </Button>
+    </span>
+  );
+}
