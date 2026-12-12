@@ -15,6 +15,60 @@ import {
   versiRit,
 } from "@/lib/validasi-rute-es-balok/aturan";
 import { KATEGORI_ALASAN, KODE_ERP_ALASAN } from "@/lib/validasi-rute-es-balok/alasan";
+import { masukanAnalisis, teksBagikan } from "@/lib/validasi-rute-es-balok/susun";
+import type { PesananValidasi, RitValidasi } from "@/lib/queries/validasi-rute-es-balok";
+
+// Fixture bersama: rit "AE 9374 US" kapasitas 250, n pesanan Kecil 10 / Besar 5
+// (pesanan = realisasi), tanpa Selesai Muat / catatan.
+function ritContoh(n = 2): RitValidasi {
+  const pesanan: PesananValidasi[] = Array.from({ length: n }, (_, i) => ({
+    id: `01${100 + i}`,
+    noDokumen: `PSN/${100 + i}`,
+    agenId: `AG${i + 1}`,
+    agen: `Agen ${i + 1}`,
+    wilayah: i === 0 ? "Ponorogo" : null,
+    catatan: null,
+    kecilPesanan: 10,
+    besarPesanan: 5,
+    kecilRealisasi: 10,
+    besarRealisasi: 5,
+    kecilHarga: 7700,
+    besarHarga: 15400,
+    jumlahTotal: 154000,
+    jumlahPesanan: 15,
+    kecilTotal: 77000,
+    besarTotal: 77000,
+    kecilRetur: 0,
+    besarRetur: 0,
+    pembayaran: 0,
+    alasanErp: null,
+    setara: 20,
+    versi: `v${i}`,
+    urutan: null,
+    salinan: null,
+    alasan: null,
+  }));
+  return {
+    id: "01RIT1",
+    noDokumen: "PJD/2026/12/0001",
+    nomor: "DO/0001",
+    tanggal: "2026-12-13",
+    kendaraanId: "K1",
+    kendaraanNama: "AE 9374 US",
+    kapasitas: 250,
+    sopirId: "S1",
+    sopir: "Budi",
+    kernetId: null,
+    kernet: null,
+    catatanErp: null,
+    pesanan,
+    versi: "versi-rit",
+    selesaiMuat: null,
+    catatan: null,
+    urutanRit: ["01RIT1"],
+    ritLainHariIni: [],
+  };
+}
 
 test("samakan qty menghitung total dari realisasi × harga", () => {
   const h = hitungSamakanQty({ kecilPesanan: 0, besarPesanan: 0, kecilRealisasi: 0, besarRealisasi: 120, kecilHarga: 7700, besarHarga: 15400, jumlahTotal: 0 });
@@ -103,4 +157,60 @@ test("samakan qty: JumlahPesanan beda / total terisi tapi salah → berubah", ()
   assert.equal(hitungSamakanQty({ ...dasar, jumlahPesanan: 2, jumlahTotal: 20000 }).berubah, true);
   assert.equal(hitungSamakanQty({ ...dasar, jumlahPesanan: 2, jumlahTotal: 15980, kecilTotal: 15980, besarTotal: 0 }).berubah, false);
   assert.equal(hitungSamakanQty({ ...dasar, jumlahPesanan: 2, jumlahTotal: 15980, kecilTotal: 0, besarTotal: 15980 }).berubah, true);
+});
+
+test("masukanAnalisis null tanpa perjalanan; hanya tujuan ber-pin", () => {
+  assert.equal(masukanAnalisis({ pesanan: [], pin: {}, jejak: [], perjalanan: null, pabrik: null, rencana: null }), null);
+  const m = masukanAnalisis({ pesanan: [{ id: "0101", agen: "A", agenId: "x" }, { id: "0102", agen: "B", agenId: "y" }], pin: { x: { lat: -7.8, lng: 111.4 } }, jejak: [{ lat: -7.8, lng: 111.4, t: 1000, spd: 0 }], perjalanan: { keluar: 0, kembali: 5000, keluarSebelumAwal: false, berhenti: [], jarakKm: 1 }, pabrik: { lat: -7.9, lng: 111.5 }, rencana: null })!;
+  assert.deepEqual(m.tujuan.map((t) => t.id), [101]); assert.equal(m.final, true);
+});
+
+test("masukanAnalisis: jendela jejak, berhenti dibulatkan, rencana [lng,lat] → {lat,lng}, nomor = nomor kartu", () => {
+  const m = masukanAnalisis({
+    pesanan: [{ id: "0101", agen: "A", agenId: null }, { id: "0102", agen: "B", agenId: "y" }],
+    pin: { y: { lat: -7.8, lng: 111.4 } },
+    jejak: [
+      { lat: 1, lng: 1, t: 600_000 - 5 * 60_000 - 1, spd: 0 },
+      { lat: 2, lng: 2, t: 600_000 - 5 * 60_000, spd: 10 },
+      { lat: 3, lng: 3, t: 700_000, spd: null },
+    ],
+    perjalanan: { keluar: 600_000, kembali: null, keluarSebelumAwal: false, berhenti: [{ mulai: 0, selesai: 150_000, lat: 5, lng: 6 }], jarakKm: 1 },
+    pabrik: null,
+    rencana: [[111.5, -7.9], [111.4, -7.8]],
+  })!;
+  assert.deepEqual(m.titik, [[2, 2], [3, 3]]);
+  assert.deepEqual(m.waktu, [300_000, 700_000]);
+  assert.deepEqual(m.kecepatan, [10, null]);
+  assert.equal(m.berhenti[0].menit, 3);
+  assert.equal(m.berhenti[0].mulai, new Date(0).toISOString());
+  assert.deepEqual(m.rencana, [{ lat: -7.9, lng: 111.5 }, { lat: -7.8, lng: 111.4 }]);
+  assert.deepEqual(m.tujuan.map((t) => [t.id, t.nomor]), [[102, 2]]);
+  assert.equal(m.final, false);
+});
+
+test("teksBagikan memuat baris tujuan bernomor", () => {
+  const t = teksBagikan({ rit: ritContoh(2), perjalanan: null, rencanaKm: null });
+  assert.match(t, /^1\. /m); assert.match(t, /^2\. /m); assert.match(t, /^Muatan: /m);
+});
+
+test("teksBagikan: baris persis", () => {
+  const keluar = Date.parse("2026-12-13T08:05:00+07:00");
+  const t = teksBagikan({
+    rit: { ...ritContoh(2), kernet: "Andi" },
+    perjalanan: { keluar, kembali: null, keluarSebelumAwal: false, berhenti: [], jarakKm: 0 },
+    rencanaKm: 12.5,
+  });
+  assert.deepEqual(t.split("\n"), [
+    "Validasi Rute — AE 9374 US · Rit DO DO/0001 · 13 Des 2026",
+    "Sopir: Budi · Andi",
+    "Muatan: 40 / 250 balok setara",
+    "1. Agen 1 — Kecil 10 · Besar 5 (Ponorogo)",
+    "2. Agen 2 — Kecil 10 · Besar 5",
+    "Jarak rencana: 12,5 km",
+    "Keluar 08.05 · Kembali -",
+  ]);
+  const tanpa = teksBagikan({ rit: { ...ritContoh(1), sopir: null, kapasitas: null }, perjalanan: null, rencanaKm: null }).split("\n");
+  assert.equal(tanpa[1], "Sopir: -");
+  assert.equal(tanpa[2], "Muatan: 20 / - balok setara");
+  assert.equal(tanpa.length, 4);
 });
