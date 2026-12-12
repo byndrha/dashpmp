@@ -11,6 +11,7 @@ import { deteksiPerjalanan, diLuarPabrik, pisahPerjalananHari, type Perjalanan }
 import { getLatestVehiclePositions, getTitikKumpulKendaraan, type VehiclePositionRow } from "@/lib/queries/armada-gps";
 import { getPapanBalok, type PapanBalok, type RitBalok } from "@/lib/queries/papan-pengiriman-es-balok";
 import type { KodeEsBalok } from "@/lib/queries/pemesanan-es-balok";
+import { simpanSalinanPesanan } from "@/lib/queries/validasi-rute-es-balok";
 
 // Jadwal hari berikutnya diinput ±21.30 — sejak 21.00 WIB papan bawaan
 // menampilkan tanggal besok.
@@ -86,7 +87,7 @@ async function jejakHari(perusahaanId: number, v: VehiclePositionRow, tanggal: s
 // menyeberang tengah malam — selalu dimuat, karena jeda ping bisa membuat
 // titik pertama hari ini sudah di dalam pabrik) dan ke hari berikutnya bila
 // belum kembali saat 24.00 — supaya keluar/kembali lintas hari utuh.
-async function jejakDiperluas(
+export async function jejakDiperluas(
   perusahaanId: number,
   v: VehiclePositionRow,
   tanggal: string,
@@ -131,6 +132,14 @@ export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denga
     // Rit kemarin — untuk mengenali perjalanan yang menyeberang tengah malam.
     denganJejak ? getPapanBalok(kode, tanggalKemarin) : Promise.resolve(null),
   ]);
+  // Salinan qty pesanan asli (best-effort, berjalan bersamaan dengan GPS):
+  // gagal hanya diberi peringatan, papan tetap tampil.
+  const salinan = simpanSalinanPesanan(kode, [
+    ...papan.kendaraan.flatMap((k) => k.rit.flatMap((r) => r.pesanan.map((p) => p.id))),
+    ...papan.belumTerjadwal.map((p) => p.id),
+  ]).catch((err) => {
+    console.warn("[papan-es-balok] salinan pesanan gagal:", err instanceof Error ? err.message : err);
+  });
   const [posisi, pabrik] = await Promise.all([getLatestVehiclePositions(perusahaanId), titikPabrik(perusahaanId)]);
   const perPlat = new Map(posisi.map((v) => [intiPlat(v.plateRaw), v]));
 
@@ -178,5 +187,6 @@ export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denga
       })
     );
   }
+  await salinan;
   return { ...papan, pin, gps, kunjungan, denganJejak, pabrik, perjalanan, lanjutan };
 }
