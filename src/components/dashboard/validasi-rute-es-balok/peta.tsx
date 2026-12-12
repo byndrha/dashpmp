@@ -162,7 +162,7 @@ export function PetaValidasiEsBalok({
         <PetaTile mapStyle={gaya} />
         <Bingkai titik={titikBingkai} ruangKiri={ruangKiri} refit={refit} />
         <TerbangKe fokus={fokus} ruangKiri={ruangKiri} />
-        <MapZoomControl className="top-2 right-2" />
+        <MapZoomControl className="top-14 right-2" />
 
         {tampilRencana && garisRencana.length >= 2 && (
           <Polyline
@@ -229,7 +229,7 @@ export function PetaValidasiEsBalok({
         )}
       </MapContainer>
 
-      <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-12 right-2" />
+      <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-2 right-2" />
       <MapAttribution className="right-2 bottom-2" />
 
       {/* Sakelar legenda: tampilkan/sembunyikan garis rencana & aktual */}
