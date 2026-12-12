@@ -6,7 +6,7 @@ import { DndContext, useDraggable, useDroppable, useSensor, useSensors, PointerS
 import { CSS } from "@dnd-kit/utilities";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
-import { ChevronLeft, ChevronRight, Plus, User, Combine, Share2, ChevronDown, Loader2, Image as ImageIcon, List, ShoppingBag, Truck, Package, Settings, ArrowUpRight, ArrowDownLeft, Check, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsLeft, Plus, User, Combine, Share2, ChevronDown, Loader2, Image as ImageIcon, List, ShoppingBag, Truck, Package, Settings, ArrowUpRight, ArrowDownLeft, Check, X } from "lucide-react";
 import { Petunjuk } from "@/components/ui/petunjuk";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -134,6 +134,13 @@ function hourFractionNaiveWib(value: string | Date): number {
   const d = new Date(value);
   const hour = d.getUTCHours() + d.getUTCMinutes() / 60;
   return (hour - ROLLOVER_HOUR + 24) % 24;
+}
+
+// Posisi awal kartu jadwal di sumbu periode papan (jam). Kartu lanjutan
+// (keberangkatan periode sebelumnya yang masih berjalan saat periode ini
+// dimulai) bernilai negatif — kartunya terpotong di tepi kiri sumbu.
+function mulaiJamJadwal(j: Pick<JadwalCardData, "JamJadwal" | "Lanjutan">): number {
+  return hourFraction(j.JamJadwal) - (j.Lanjutan ? 24 : 0);
 }
 
 interface TimelineBlock {
@@ -727,6 +734,7 @@ function DraggableJadwalCard({
       ? `Lama di jalan ${formatMenit(Math.round((waktu.kembali.getTime() - waktu.berangkat.getTime()) / 60_000))}`
       : null,
     lokasiTerjauh ? `Lokasi terjauh: ${lokasiTerjauh}` : null,
+    j.Lanjutan ? "Lanjutan dari periode sebelumnya" : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -745,7 +753,7 @@ function DraggableJadwalCard({
         isDragging && "z-20 opacity-70 shadow-lg"
       )}
       style={{
-        left: hourFraction(j.JamJadwal) * hourWidth,
+        left: mulaiJamJadwal(j) * hourWidth,
         top,
         width: cardWidth,
         height: CARD_HEIGHT,
@@ -774,7 +782,12 @@ function DraggableJadwalCard({
           ))}
         </div>
       )}
-      <div className="relative flex h-full flex-col justify-between gap-0.5 px-1.5 py-1.5">
+      {/* Kartu lanjutan: bagian kiri terpotong di tepi sumbu — isi kartu
+          digeser supaya mulai dari tepi yang terlihat. */}
+      <div
+        className="relative flex h-full flex-col justify-between gap-0.5 px-1.5 py-1.5"
+        style={j.Lanjutan ? { paddingLeft: Math.max(6, -mulaiJamJadwal(j) * hourWidth + 6) } : undefined}
+      >
       {j.AdaReturTersedia && (
         <span
           title="Ada retur berkondisi Baik yang masih bisa dijual ulang"
@@ -784,7 +797,11 @@ function DraggableJadwalCard({
         </span>
       )}
       <div className="flex items-center justify-between gap-1 leading-none">
-        <span className={cn(CHIP_KARTU, "shrink-0 text-[10px] leading-3 font-bold tabular-nums")}>{formatTime(j.JamJadwal)}</span>
+        <span className={cn(CHIP_KARTU, "shrink-0 gap-0.5 text-[10px] leading-3 font-bold tabular-nums")}>
+          {j.Lanjutan && <ChevronsLeft className="size-3" aria-label="Lanjutan dari periode sebelumnya" />}
+          {j.Lanjutan ? `${new Date(j.JamJadwal).toLocaleDateString("id-ID", { day: "numeric", month: "short" })} ` : ""}
+          {formatTime(j.JamJadwal)}
+        </span>
         <span
           className={cn(
             "min-w-0 truncate whitespace-nowrap rounded-[4px] px-1 py-px text-[8px] leading-3 font-extrabold tracking-wide uppercase shadow-sm",
@@ -1302,10 +1319,13 @@ function ArmadaRowBoard({
   // missing-dep warnings from redefining it every render.
   const cardWidthFor = useCallback(
     (j: JadwalCardData) => {
+      // Kartu lanjutan: bagian yang tampak (setelah tepi kiri sumbu) minimal
+      // selebar kartu biasa supaya isinya terbaca.
+      const minimal = j.Lanjutan ? -mulaiJamJadwal(j) * hourWidth + MIN_CARD_WIDTH : MIN_CARD_WIDTH;
       if (j.JamKembaliAktual) {
-        return Math.max(MIN_CARD_WIDTH, durationHours(j.JamJadwal, j.JamKembaliAktual) * hourWidth);
+        return Math.max(minimal, durationHours(j.JamJadwal, j.JamKembaliAktual) * hourWidth);
       }
-      return Math.max(MIN_CARD_WIDTH, (j.EstimasiDurasiMenit / 60) * hourWidth);
+      return Math.max(minimal, (j.EstimasiDurasiMenit / 60) * hourWidth);
     },
     [hourWidth]
   );
@@ -1317,7 +1337,7 @@ function ArmadaRowBoard({
   // Jadwal card itself, ArmadaActivity boxes, and external DOs.
   const { laneOf, laneCount } = useMemo(() => {
     const blocks: TimelineBlock[] = [
-      ...jadwal.map((j) => ({ key: `j-${j.JadwalID}`, left: hourFraction(j.JamJadwal) * hourWidth, width: cardWidthFor(j) })),
+      ...jadwal.map((j) => ({ key: `j-${j.JadwalID}`, left: mulaiJamJadwal(j) * hourWidth, width: cardWidthFor(j) })),
       ...activities.map((a) => ({
         key: `a-${a.ActivityID}`,
         left: hourFraction(a.StartTime) * hourWidth,
@@ -1397,14 +1417,16 @@ function ArmadaRowBoard({
 
   const laneCountSafe = Math.max(1, laneCount);
   const rowHeight = 2 * ROW_TOP_PADDING + laneCountSafe * CARD_HEIGHT + Math.max(0, laneCountSafe - 1) * CARD_GAP;
+  // Kartu lanjutan milik periode sebelumnya — tidak ikut total periode ini.
+  const jadwalPeriode = jadwal.filter((j) => !j.Lanjutan);
   const totalKantongHariIni =
-    jadwal.reduce((sum, j) => sum + j.TotalKantong, 0) + externalDeliveries.reduce((sum, d) => sum + d.TotalKantong, 0);
+    jadwalPeriode.reduce((sum, j) => sum + j.TotalKantong, 0) + externalDeliveries.reduce((sum, d) => sum + d.TotalKantong, 0);
   // "telah ditempuh" (already traveled) — only Jadwal that actually
   // departed (JamAktualBerangkat set) contribute; a Draft hasn't gone
   // anywhere yet, so it contributes 0 regardless of its JarakKM (which is
   // always null for a Draft anyway — JarakKM is only ever set at
   // startBerangkat).
-  const totalJarakHariIni = jadwal
+  const totalJarakHariIni = jadwalPeriode
     .filter((j) => j.JamAktualBerangkat != null)
     .reduce((sum, j) => sum + (j.JarakKM ?? 0), 0);
 
@@ -1585,7 +1607,7 @@ function ArmadaRowBoard({
       <div
         ref={timelineRef}
         onMouseDown={handleTimelineMouseDown}
-        className="relative shrink-0 border-l"
+        className="relative shrink-0 overflow-x-clip border-l"
         style={{ width: dayWidth, height: rowHeight }}
       >
         <GridJam hourWidth={hourWidth} dayWidth={dayWidth} />
@@ -1647,7 +1669,7 @@ function ArmadaRowBoard({
       <div className="sticky left-0 shadow-(--bayangan-kolom-armada) z-[9] flex w-56 shrink-0 items-center gap-1 bg-card pr-3 text-[10px] text-muted-foreground">
         <User className="size-3" /> Driver
       </div>
-      <div className="relative shrink-0 border-l" style={{ width: dayWidth, height: DRIVER_LANE_HEIGHT }}>
+      <div className="relative shrink-0 overflow-x-clip border-l" style={{ width: dayWidth, height: DRIVER_LANE_HEIGHT }}>
         <GridJam hourWidth={hourWidth} dayWidth={dayWidth} />
         {jadwal
           .filter((j) => j.DriverName)
@@ -1656,7 +1678,7 @@ function ArmadaRowBoard({
               key={j.JadwalID}
               name={j.DriverName as string}
               healthCheck={j.HealthCheck}
-              left={hourFraction(j.JamJadwal) * hourWidth}
+              left={mulaiJamJadwal(j) * hourWidth}
               width={cardWidthFor(j)}
               top={(DRIVER_LANE_HEIGHT - DRIVER_BLOCK_HEIGHT) / 2}
             />
@@ -1773,7 +1795,7 @@ export function PengirimanBoard({
     };
     for (const j of jadwal) {
       const durasi = j.JamKembaliAktual ? durationHours(j.JamJadwal, j.JamKembaliAktual) : j.EstimasiDurasiMenit / 60;
-      catat(hourFraction(j.JamJadwal), MIN_CARD_WIDTH, durasi);
+      catat(mulaiJamJadwal(j), MIN_CARD_WIDTH, durasi);
     }
     for (const a of activities) catat(hourFraction(a.StartTime), MIN_AUTO_WIDTH, durationHours(a.StartTime, a.EndTime));
     for (const d of externalDeliveries) catat(hourFractionNaiveWib(d.TransDate), EXTERNAL_DO_WIDTH);
@@ -1845,10 +1867,12 @@ export function PengirimanBoard({
   // sekali) yang sengaja dipisah sebagai bucket sendiri, bukan ikut dipecah
   // 10KG/5KG. Total akhir tetap kantong-ekivalen (10KG + 5KG/2), sama
   // seperti TotalKantong di seluruh app ini.
+  // Kartu lanjutan (periode sebelumnya) tidak ikut ringkasan & Bagikan.
+  const jadwalPeriode = jadwal.filter((j) => !j.Lanjutan);
   const totalQty10KGTerjadwal =
-    jadwal.reduce((sum, j) => sum + j.Qty10KG, 0) + externalDeliveries.reduce((sum, d) => sum + d.Qty10KG, 0);
+    jadwalPeriode.reduce((sum, j) => sum + j.Qty10KG, 0) + externalDeliveries.reduce((sum, d) => sum + d.Qty10KG, 0);
   const totalQty5KGTerjadwal =
-    jadwal.reduce((sum, j) => sum + j.Qty5KG, 0) + externalDeliveries.reduce((sum, d) => sum + d.Qty5KG, 0);
+    jadwalPeriode.reduce((sum, j) => sum + j.Qty5KG, 0) + externalDeliveries.reduce((sum, d) => sum + d.Qty5KG, 0);
   const totalKantongTakeaway = takeawayOrders.reduce((sum, o) => sum + o.TotalKantong, 0);
   const totalKantongSemua = totalQty10KGTerjadwal + totalQty5KGTerjadwal / 2 + totalKantongTakeaway;
 
@@ -1878,8 +1902,8 @@ export function PengirimanBoard({
     // Mode lain tetap hanya rute Terbit.
     const targets =
       mode === "data"
-        ? [...jadwal].sort((a, b) => tahapJadwal(a) - tahapJadwal(b) || menurutJam(a, b))
-        : [...jadwal].filter((j) => j.Status === "Terbit").sort(menurutJam);
+        ? [...jadwalPeriode].sort((a, b) => tahapJadwal(a) - tahapJadwal(b) || menurutJam(a, b))
+        : [...jadwalPeriode].filter((j) => j.Status === "Terbit").sort(menurutJam);
     if (targets.length === 0) {
       toast.error(
         mode === "data"
@@ -2076,7 +2100,7 @@ export function PengirimanBoard({
           </div>
           <div className="flex w-full flex-row flex-wrap items-center justify-between gap-2">
             <CardDescription>
-              {jadwal.length} keberangkatan terjadwal &middot; 10KG: {totalQty10KGTerjadwal} &middot; 5KG: {totalQty5KGTerjadwal}{" "}
+              {jadwalPeriode.length} keberangkatan terjadwal &middot; 10KG: {totalQty10KGTerjadwal} &middot; 5KG: {totalQty5KGTerjadwal}{" "}
               &middot; Takeaway: {totalKantongTakeaway} kantong ={" "}
               {totalKantongSemua.toLocaleString("id-ID", { maximumFractionDigits: 1 })} kantong
             </CardDescription>

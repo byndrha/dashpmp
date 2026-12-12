@@ -8,7 +8,7 @@
 // perkiraan; perjalanan lebih yang tidak punya DO digambar abu-abu.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Check, Package, Truck, User, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronsLeft, Package, Truck, User, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/format";
 import type { PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
@@ -29,6 +29,9 @@ const BATAS_GPS_AKTIF_MS = 24 * JAM_MS;
 // Perkiraan untuk rit yang belum berangkat / tanpa GPS.
 const DURASI_PERKIRAAN_MS = 4 * JAM_MS;
 const BERANGKAT_BAWAAN_JAM = 4;
+// Sumbu diperpanjang melewati 24.00 bila ada kartu yang ujungnya lewat
+// tengah malam, paling jauh sampai 24.00 hari berikutnya.
+const BATAS_JAM_SUMBU = 48;
 
 type JenisBlok = "selesai" | "berjalan" | "perkiraan" | "lain";
 
@@ -40,6 +43,8 @@ export interface Blok {
   rit?: RitBalok;
   urutan?: number;
   perjalanan?: Perjalanan;
+  // Tanggal kirim asal bila kartu ini perpanjangan rit hari sebelumnya.
+  lanjutanDari?: string;
 }
 
 const jamWib = (ms: number) =>
@@ -63,15 +68,28 @@ function useLebar<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 /** Susun blok satu kendaraan: pasangkan rit ↔ perjalanan berurutan. */
 export function susunBlok(k: KendaraanPapan, data: PapanEsBalok, awal: number, sekarang: number): Blok[] {
   const akhirHari = awal + 24 * JAM_MS;
+  // Ujung kartu perjalanan yang belum kembali: "sekarang" selama masih
+  // dalam sehari setelah tanggal ini, selebihnya dipotong di 24.00.
+  const ujungTerbuka = sekarang < akhirHari + 24 * JAM_MS ? Math.max(awal, sekarang) : akhirHari;
   const perjalanan = (data.perjalanan[k.id] ?? []).filter((p) => p.keluar >= awal && p.keluar < akhirHari);
-  const blok: Blok[] = [];
+  const blok: Blok[] = (data.lanjutan?.[k.id] ?? []).map((l, i) => ({
+    kunci: `lanjut-${l.rit?.id ?? i}`,
+    mulai: l.perjalanan.keluar,
+    akhir: l.perjalanan.kembali ?? ujungTerbuka,
+    jenis: !l.rit ? "lain" : l.perjalanan.kembali == null ? "berjalan" : "selesai",
+    rit: l.rit ?? undefined,
+    urutan: l.urutan ?? undefined,
+    perjalanan: l.perjalanan,
+    lanjutanDari: l.tanggal,
+  }));
+  const jumlahLanjutan = blok.length;
   k.rit.forEach((rit, i) => {
     const p = perjalanan[i];
     if (p) {
       blok.push({
         kunci: rit.id,
         mulai: p.keluar,
-        akhir: p.kembali ?? Math.min(sekarang, akhirHari),
+        akhir: p.kembali ?? ujungTerbuka,
         jenis: p.kembali == null ? "berjalan" : "selesai",
         rit,
         urutan: i + 1,
@@ -79,7 +97,7 @@ export function susunBlok(k: KendaraanPapan, data: PapanEsBalok, awal: number, s
       });
       return;
     }
-    const sebelum = blok[blok.length - 1];
+    const sebelum = blok.length > jumlahLanjutan ? blok[blok.length - 1] : undefined;
     const dasar = sebelum ? sebelum.akhir + 30 * 60_000 : awal + BERANGKAT_BAWAAN_JAM * JAM_MS;
     // Hari berjalan: rit yang belum berangkat paling cepat "sekarang".
     const hariIni = sekarang >= awal && sekarang < akhirHari;
@@ -90,13 +108,25 @@ export function susunBlok(k: KendaraanPapan, data: PapanEsBalok, awal: number, s
     blok.push({
       kunci: `lain-${i}`,
       mulai: p.keluar,
-      akhir: p.kembali ?? Math.min(sekarang, akhirHari),
+      akhir: p.kembali ?? ujungTerbuka,
       jenis: "lain",
       perjalanan: p,
     })
   );
   return blok;
 }
+
+/** Panjang sumbu (jam): 24, diperpanjang bila ada kartu yang lewat 24.00. */
+export function jamSumbu(kendaraan: KendaraanPapan[], data: PapanEsBalok, awal: number, sekarang: number, lebarJam: number): number {
+  let ujung = 24;
+  for (const k of kendaraan)
+    for (const b of susunBlok(k, data, awal, sekarang))
+      ujung = Math.max(ujung, (b.akhir - awal) / JAM_MS, (b.mulai - awal) / JAM_MS + MIN_LEBAR_BLOK / Math.max(1, lebarJam));
+  return Math.min(BATAS_JAM_SUMBU, Math.ceil(ujung - 1e-6));
+}
+
+const tanggalPendek = (iso: string) =>
+  new Date(`${iso}T00:00:00+07:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" });
 
 function aturLajur(blok: { kunci: string; kiri: number; lebar: number }[]) {
   const ujung: number[] = [];
@@ -143,20 +173,28 @@ function KartuRit({
   k,
   keadaan,
   gaya,
+  terpotong,
   onBuka,
 }: {
   b: Blok;
   k: KendaraanPapan;
   keadaan: KeadaanRit;
   gaya: React.CSSProperties;
+  /** px kartu yang terpotong di tepi kiri sumbu (kartu lanjutan). */
+  terpotong?: number;
   onBuka?: () => void;
 }) {
   const p = b.perjalanan;
   const wilayah = [...new Set(b.rit?.pesanan.map((x) => x.wilayah).filter(Boolean))];
   const isi = (
-    <div className="relative flex h-full flex-col justify-between gap-0.5 px-1.5 py-1.5">
+    <div
+      className="relative flex h-full flex-col justify-between gap-0.5 px-1.5 py-1.5"
+      style={terpotong ? { paddingLeft: terpotong + 6 } : undefined}
+    >
       <div className="flex items-center justify-between gap-1 leading-none">
-        <span className={cn(CHIP_KARTU, "shrink-0 text-[10px] leading-3 font-bold tabular-nums")}>
+        <span className={cn(CHIP_KARTU, "shrink-0 gap-0.5 text-[10px] leading-3 font-bold tabular-nums")}>
+          {b.lanjutanDari && <ChevronsLeft className="size-3" aria-label="Lanjutan dari hari sebelumnya" />}
+          {b.lanjutanDari ? `${tanggalPendek(b.lanjutanDari)} ` : ""}
           {p ? jamWib(p.keluar) : b.rit ? `Rit ${b.urutan}` : "—"}
         </span>
         <span
@@ -220,12 +258,18 @@ function KartuRit({
   const kelas = cn("absolute z-10 overflow-hidden rounded-md border text-left shadow-sm transition-colors", GAYA[b.jenis]);
   if (!b.rit || !onBuka)
     return (
-      <div className={kelas} style={gaya} title="Perjalanan keluar pabrik tanpa DO di ERP">
+      <div
+        className={kelas}
+        style={gaya}
+        title={b.lanjutanDari ? `Lanjutan perjalanan ${tanggalPendek(b.lanjutanDari)} (tanpa DO dikenali)` : "Perjalanan keluar pabrik tanpa DO di ERP"}
+      >
         {isi}
       </div>
     );
   return (
-    <button type="button" className={kelas} style={gaya} onClick={onBuka} title={`Rit ${b.urutan} · DO ${b.rit.noDokumen}`}>
+    <button type="button" className={kelas} style={gaya} onClick={onBuka}
+      title={`Rit ${b.urutan} · DO ${b.rit.noDokumen}${b.lanjutanDari ? ` · lanjutan ${tanggalPendek(b.lanjutanDari)}` : ""}`}
+    >
       {isi}
     </button>
   );
@@ -251,11 +295,11 @@ function ChipGps({ ada, terakhir, sekarang }: { ada: boolean; terakhir: string |
   );
 }
 
-function GridJam({ lebarJam }: { lebarJam: number }) {
+function GridJam({ lebarJam, jam }: { lebarJam: number; jam: number }) {
   return (
     <>
-      {Array.from({ length: 24 }, (_, h) => (
-        <div key={h} className="absolute top-0 h-full border-r" style={{ left: h * lebarJam, width: lebarJam }} />
+      {Array.from({ length: jam }, (_, h) => (
+        <div key={h} className={cn("absolute top-0 h-full border-r", h >= 24 && "bg-muted/40")} style={{ left: h * lebarJam, width: lebarJam }} />
       ))}
     </>
   );
@@ -267,6 +311,7 @@ function BarisKendaraan({
   awal,
   sekarang,
   lebarJam,
+  jam,
   onBukaRit,
 }: {
   k: KendaraanPapan;
@@ -274,16 +319,22 @@ function BarisKendaraan({
   awal: number;
   sekarang: number;
   lebarJam: number;
+  jam: number;
   onBukaRit: (k: KendaraanPapan, b: Blok) => void;
 }) {
   const keX = (ms: number) => ((ms - awal) / JAM_MS) * lebarJam;
   const blok = susunBlok(k, data, awal, sekarang);
-  const posisi = blok.map((b) => ({ kunci: b.kunci, kiri: keX(b.mulai), lebar: Math.max(MIN_LEBAR_BLOK, keX(b.akhir) - keX(b.mulai)) }));
+  // Kartu lanjutan (kiri < 0): bagian yang tampak minimal selebar kartu biasa.
+  const posisi = blok.map((b) => {
+    const kiri = keX(b.mulai);
+    return { kunci: b.kunci, kiri, lebar: Math.max(MIN_LEBAR_BLOK + Math.max(0, -kiri), keX(b.akhir) - kiri) };
+  });
   const { lajur, jumlah } = aturLajur(posisi);
   const tinggi = jumlah * (TINGGI_BLOK + JARAK_LAJUR) - JARAK_LAJUR + PADDING_BARIS * 2;
   const v = data.gps[k.id];
-  const km = blok.reduce((n, b) => n + (b.perjalanan?.jarakKm ?? 0), 0);
-  const lebarHari = 24 * lebarJam;
+  // Km hari ini saja — kartu lanjutan milik tanggal sebelumnya.
+  const km = blok.reduce((n, b) => n + (b.lanjutanDari ? 0 : (b.perjalanan?.jarakKm ?? 0)), 0);
+  const lebarHari = jam * lebarJam;
 
   return (
     <div className="flex flex-col">
@@ -328,8 +379,8 @@ function BarisKendaraan({
             </p>
           </div>
         </div>
-        <div className="relative shrink-0 border-l" style={{ width: lebarHari, height: tinggi }}>
-          <GridJam lebarJam={lebarJam} />
+        <div className="relative shrink-0 overflow-x-clip border-l" style={{ width: lebarHari, height: tinggi }}>
+          <GridJam lebarJam={lebarJam} jam={jam} />
           {blok.map((b, i) => {
             const p = posisi[i];
             const atas = PADDING_BARIS + (lajur.get(b.kunci) ?? 0) * (TINGGI_BLOK + JARAK_LAJUR);
@@ -340,6 +391,7 @@ function BarisKendaraan({
                 k={k}
                 keadaan={keadaanRit(b, data, !!v, awal, sekarang)}
                 gaya={{ left: p.kiri, width: p.lebar, top: atas, height: TINGGI_BLOK }}
+                terpotong={p.kiri < 0 ? -p.kiri : undefined}
                 onBuka={b.rit ? () => onBukaRit(k, b) : undefined}
               />
             );
@@ -354,8 +406,8 @@ function BarisKendaraan({
         >
           <User className="size-3" /> Sopir
         </div>
-        <div className="relative shrink-0 border-l" style={{ width: lebarHari, height: TINGGI_LAJUR_SOPIR }}>
-          <GridJam lebarJam={lebarJam} />
+        <div className="relative shrink-0 overflow-x-clip border-l" style={{ width: lebarHari, height: TINGGI_LAJUR_SOPIR }}>
+          <GridJam lebarJam={lebarJam} jam={jam} />
           {blok.map((b, i) => {
             const nama = b.rit ? [b.rit.sopir ?? k.sopirTetap, b.rit.kernet].filter(Boolean).join(" · ") : null;
             if (!nama) return null;
@@ -365,7 +417,13 @@ function BarisKendaraan({
                 key={b.kunci}
                 title={nama}
                 className="absolute flex items-center gap-1 overflow-hidden rounded-full border border-primary/20 bg-primary/5 pr-2 pl-1 text-[10px] text-primary"
-                style={{ left: p.kiri, width: p.lebar, top: (TINGGI_LAJUR_SOPIR - TINGGI_CHIP_SOPIR) / 2, height: TINGGI_CHIP_SOPIR }}
+                style={{
+                  left: p.kiri,
+                  width: p.lebar,
+                  top: (TINGGI_LAJUR_SOPIR - TINGGI_CHIP_SOPIR) / 2,
+                  height: TINGGI_CHIP_SOPIR,
+                  paddingLeft: p.kiri < 0 ? -p.kiri + 4 : undefined,
+                }}
               >
                 <User className="size-3 shrink-0" />
                 <span className="truncate font-medium">{nama}</span>
@@ -393,25 +451,31 @@ export function TimelinePapanEsBalok({
   const [ref, lebar] = useLebar<HTMLDivElement>();
   const awal = useMemo(() => Date.parse(`${data.tanggal}T00:00:00+07:00`), [data.tanggal]);
   const lebarJam = Math.max(MIN_LEBAR_JAM, (lebar - KOLOM_INFO) / 24);
-  const xSekarang = sekarang >= awal && sekarang < awal + 24 * JAM_MS ? KOLOM_INFO + ((sekarang - awal) / JAM_MS) * lebarJam : null;
+  const jam = jamSumbu(kendaraan, data, awal, sekarang, lebarJam);
+  const xSekarang = sekarang >= awal && sekarang < awal + jam * JAM_MS ? KOLOM_INFO + ((sekarang - awal) / JAM_MS) * lebarJam : null;
 
   return (
     <div
       ref={ref}
       className="overflow-x-auto [--bayangan-kolom-armada:8px_0_10px_-6px_rgb(15_23_42/0.18)] dark:[--bayangan-kolom-armada:8px_0_12px_-6px_rgb(0_0_0/0.7)]"
     >
-      <div className="relative" style={{ width: KOLOM_INFO + 24 * lebarJam }}>
+      <div className="relative" style={{ width: KOLOM_INFO + jam * lebarJam }}>
         {/* Penggaris jam */}
         <div className="flex border-b">
           <div className="sticky left-0 z-30 shrink-0 bg-card shadow-(--bayangan-kolom-armada)" style={{ width: KOLOM_INFO }} />
-          <div className="relative h-6 shrink-0 border-l" style={{ width: 24 * lebarJam }}>
-            {Array.from({ length: 24 }, (_, h) => (
+          <div className="relative h-6 shrink-0 border-l" style={{ width: jam * lebarJam }}>
+            {Array.from({ length: jam }, (_, h) => (
               <span
                 key={h}
-                className="absolute top-0 flex h-full items-center border-r pl-1 text-[9px] tabular-nums text-muted-foreground"
+                title={h === 24 ? "Hari berikutnya" : undefined}
+                className={cn(
+                  "absolute top-0 flex h-full items-center border-r pl-1 text-[9px] tabular-nums text-muted-foreground",
+                  h >= 24 && "bg-muted/40",
+                  h === 24 && "border-l-2 border-l-muted-foreground/40 font-semibold"
+                )}
                 style={{ left: h * lebarJam, width: lebarJam }}
               >
-                {String(h).padStart(2, "0")}
+                {String(h % 24).padStart(2, "0")}
               </span>
             ))}
           </div>
@@ -424,7 +488,7 @@ export function TimelinePapanEsBalok({
             </div>
           )}
           {kendaraan.map((k) => (
-            <BarisKendaraan key={k.id} k={k} data={data} awal={awal} sekarang={sekarang} lebarJam={lebarJam} onBukaRit={onBukaRit} />
+            <BarisKendaraan key={k.id} k={k} data={data} awal={awal} sekarang={sekarang} lebarJam={lebarJam} jam={jam} onBukaRit={onBukaRit} />
           ))}
         </div>
       </div>

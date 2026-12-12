@@ -187,6 +187,12 @@ export function DetailRitEsBalok({
           </span>
           <DialogTitle className="font-display text-lg">
             Rit {b.urutan} <span className="font-normal text-muted-foreground">· DO {rit.nomor}</span>
+            {b.lanjutanDari && (
+              <span className="ml-2 rounded-[4px] bg-muted px-1.5 py-px align-middle text-xs font-medium text-muted-foreground">
+                Lanjutan{" "}
+                {new Date(`${b.lanjutanDari}T00:00:00+07:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" })}
+              </span>
+            )}
           </DialogTitle>
           <span className="flex items-center gap-1 text-sm">
             <Truck className="size-3.5 text-muted-foreground" />

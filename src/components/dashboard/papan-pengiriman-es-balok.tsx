@@ -7,7 +7,7 @@
 // sudah dipasang. Tahap 1: baca-saja dari ERP.
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, MapPinOff, RefreshCw, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/lib/action-result";
 import type { JejakRitEsBalok, PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
+import type { KendaraanPapan } from "@/lib/queries/papan-pengiriman-es-balok";
 import { keadaanRit, LegendaTimeline, susunBlok, TimelinePapanEsBalok } from "@/components/dashboard/timeline-papan-es-balok";
 
 // Leaflet menyentuh `window` saat impor — dialog berpeta hanya di klien.
@@ -94,8 +95,14 @@ export function PapanPengirimanEsBalok({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- muat stabil cukup per tanggal
   }, [tanggal]);
 
-  const aktif = useMemo(() => data.kendaraan.filter((k) => k.rit.length > 0), [data]);
-  const kosong = useMemo(() => data.kendaraan.filter((k) => k.rit.length === 0), [data]);
+  // Kendaraan tanpa rit hari ini tetap tampil di timeline bila punya kartu
+  // lanjutan rit ber-DO (perjalanan kemarin yang belum kembali saat 00.00).
+  const adaKartu = useCallback(
+    (k: KendaraanPapan) => k.rit.length > 0 || (data.lanjutan?.[k.id]?.some((l) => l.rit) ?? false),
+    [data]
+  );
+  const aktif = useMemo(() => data.kendaraan.filter(adaKartu), [data, adaKartu]);
+  const kosong = useMemo(() => data.kendaraan.filter((k) => !adaKartu(k)), [data, adaKartu]);
   const semuaPesanan = useMemo(() => [...aktif.flatMap((k) => k.rit.flatMap((r) => r.pesanan)), ...data.belumTerjadwal], [aktif, data]);
   const totalSetara = aktif.reduce((n, k) => n + k.setara, 0);
   const jumlahRit = aktif.reduce((n, k) => n + k.rit.length, 0);

@@ -17,6 +17,8 @@ import {
   getBusinessDateISO,
   getNaiveWibTransDate,
   naiveWibTransDateToUtcInstant,
+  ROLLOVER_HOUR,
+  shiftDateISO,
   utcInstantToWibDisplay,
 } from "@/lib/business-date";
 import { AppError } from "@/lib/action-result";
@@ -107,6 +109,10 @@ export interface JadwalCard {
   // arrival check yet, in which case the board falls back to the
   // JamAktualBerangkat + DurasiMenit estimate (unchanged legacy behavior).
   JamKembaliAktual: string | null;
+  // true = keberangkatan periode SEBELUMNYA yang masih berjalan saat periode
+  // papan ini dimulai (14.00) — ditampilkan sebagai perpanjangan, tidak ikut
+  // total/Bagikan periode ini. Hanya diisi getPengirimanBoard.
+  Lanjutan?: boolean;
   // Estimated total busy duration: each stop's own bongkar/unloading time
   // (estimateDeliveryMinutes, delivery-duration.ts) plus pabrik->stop1->...
   // ->pabrik travel time — the real OSRM-derived DurasiMenit when already
@@ -254,7 +260,10 @@ export async function getPengirimanBoard(
           -- window here shifts by ROLLOVER_HOUR (14) instead of a plain
           -- midnight-to-midnight day. Kept as WIB->UTC (-7h) on top of that,
           -- same convention as the rest of this file's businessDate filters.
-          AND j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@businessDate AS DATETIME))) AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@businessDate AS DATETIME))
+          -- Jendela dimulai SATU periode lebih awal: keberangkatan periode
+          -- sebelumnya yang masih berjalan melewati 14.00 ikut ditampilkan
+          -- sebagai kartu lanjutan (disaring di TS setelah query).
+          AND j.JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -2, CAST(@businessDate AS DATETIME))) AND j.JamJadwal < DATEADD(HOUR, 7, CAST(@businessDate AS DATETIME))
         GROUP BY j.JadwalID, j.ArmadaID, j.SalesmanID, sm.Name, j.JamJadwal, j.CreatedDate, j.JamMulaiMuat, j.JamAktualBerangkat, j.JamSelesaiMuat, j.Status, j.JarakKM, j.DurasiMenit, sdur.EstimasiDurasiMenit
         ORDER BY j.JamJadwal
       `),
@@ -369,20 +378,48 @@ export async function getPengirimanBoard(
     getPabrikLocation(),
   ]);
 
-  const jadwalRows = jadwalResult.recordset as Omit<JadwalCard, "JamKembaliAktual" | "LokasiTerjauh" | "HealthCheck">[];
+  type BarisJadwal = Omit<JadwalCard, "JamKembaliAktual" | "LokasiTerjauh" | "HealthCheck">;
+  const semuaBaris = jadwalResult.recordset as BarisJadwal[];
+  // Awal periode papan = 14.00 WIB sehari sebelum label businessDate.
+  const awalPeriode = new Date(`${shiftDateISO(businessDate, -1)}T${String(ROLLOVER_HOUR).padStart(2, "0")}:00:00+07:00`).getTime();
+  const barisIni = semuaBaris.filter((jr) => new Date(jr.JamJadwal).getTime() >= awalPeriode);
+  // Calon lanjutan: periode sebelumnya, sudah berangkat, dan belum kembali
+  // sebelum periode ini dimulai.
+  const calonLanjut = semuaBaris.filter(
+    (jr) => new Date(jr.JamJadwal).getTime() < awalPeriode && jr.Status === "Terbit" && jr.JamAktualBerangkat != null
+  );
+  const kembaliCalon = await getJamKembaliAktualMap(calonLanjut.map((jr) => jr.JadwalID));
+  const barisLanjut = calonLanjut.filter((jr) => {
+    const k = kembaliCalon.get(jr.JadwalID);
+    // Kembali kurang dari 5 menit setelah 14.00 tidak dianggap lanjutan
+    // (kartunya hanya akan jadi garis tipis di tepi kiri).
+    return k == null || Date.parse(k) > awalPeriode + 5 * 60_000;
+  });
+  const jadwalRows = [...barisLanjut, ...barisIni];
   const [{ travelByJadwalId, farthestByJadwalId }, jamKembaliMap, healthCheckMap] = await Promise.all([
     estimateTravelMinutesForJadwal(pool, pabrik, jadwalRows),
     getJamKembaliAktualMap(jadwalRows.map((jr) => jr.JadwalID)),
     getHealthCheckRingkasPerJadwal(jadwalRows),
   ]);
-  const jadwal: JadwalCard[] = jadwalRows.map((jr) => ({
-    ...jr,
-    EstimasiDurasiMenit: jr.EstimasiDurasiMenit + (travelByJadwalId.get(jr.JadwalID) ?? 0),
-    JamKembaliAktual: jamKembaliMap.get(jr.JadwalID) ?? null,
-    LokasiTerjauh: farthestByJadwalId.get(jr.JadwalID) ?? null,
-    AdaReturTersedia: Boolean(jr.AdaReturTersedia),
-    HealthCheck: healthCheckMap.get(jr.JadwalID) ?? null,
-  }));
+  const idLanjut = new Set(barisLanjut.map((jr) => jr.JadwalID));
+  const jadwal: JadwalCard[] = jadwalRows
+    .map((jr) => ({
+      ...jr,
+      EstimasiDurasiMenit: jr.EstimasiDurasiMenit + (travelByJadwalId.get(jr.JadwalID) ?? 0),
+      JamKembaliAktual: jamKembaliMap.get(jr.JadwalID) ?? null,
+      LokasiTerjauh: farthestByJadwalId.get(jr.JadwalID) ?? null,
+      AdaReturTersedia: Boolean(jr.AdaReturTersedia),
+      HealthCheck: healthCheckMap.get(jr.JadwalID) ?? null,
+      Lanjutan: idLanjut.has(jr.JadwalID),
+    }))
+    // Lanjutan yang belum kembali tetap dipertahankan hanya bila ujung
+    // perkiraannya (jadwal + estimasi durasi) memang melewati 14.00.
+    .filter(
+      (j) =>
+        !j.Lanjutan ||
+        j.JamKembaliAktual != null ||
+        new Date(j.JamJadwal).getTime() + j.EstimasiDurasiMenit * 60_000 > awalPeriode
+    );
 
   return { armada, jadwal, externalDeliveries: externalResult.recordset, takeawayOrders: takeawayResult.recordset };
 }

@@ -72,3 +72,41 @@ export function deteksiPerjalanan(jejak: TitikJejak[], pabrik: { lat: number; ln
   if (mulai != null) tutup(titik.length, null);
   return hasil;
 }
+
+export const diLuarPabrik = (t: { lat: number; lng: number }, pabrik: { lat: number; lng: number }) =>
+  jarakM(t, pabrik) > RADIUS_PABRIK_M;
+
+const HARI_MS = 24 * 3600_000;
+// Kembali kurang dari 5 menit setelah 00.00 tidak dianggap lanjutan.
+const AMBANG_LANJUTAN_MS = 5 * 60_000;
+
+export interface PerjalananLanjutan {
+  perjalanan: Perjalanan;
+  // Urutan perjalanan itu di antara perjalanan hari sebelumnya (= rit ke-n
+  // kemarin); null bila asalnya tidak diketahui (jejak kemarin kosong, atau
+  // perjalanan dimulai lebih awal lagi).
+  indeksKemarin: number | null;
+}
+
+/**
+ * Pisahkan perjalanan dari jejak yang diperluas (kemarin + hari ini + besok)
+ * menjadi milik hari `awal` (keluar 00.00–24.00) dan LANJUTAN — perjalanan
+ * yang keluar sebelum 00.00 dan masih di jalan saat hari ini dimulai.
+ */
+export function pisahPerjalananHari(
+  semua: Perjalanan[],
+  awal: number
+): { hariIni: Perjalanan[]; lanjutan: PerjalananLanjutan[] } {
+  const akhir = awal + HARI_MS;
+  const kemarin = semua.filter((p) => !p.keluarSebelumAwal && p.keluar >= awal - HARI_MS && p.keluar < awal);
+  const hariIni = semua.filter((p) => !p.keluarSebelumAwal && p.keluar >= awal && p.keluar < akhir);
+  const lanjutan = semua
+    .filter(
+      (p) => (p.keluar < awal || (p.keluarSebelumAwal && p.keluar < akhir)) && (p.kembali == null || p.kembali > awal + AMBANG_LANJUTAN_MS)
+    )
+    .map((p) => {
+      const i = kemarin.indexOf(p);
+      return { perjalanan: p, indeksKemarin: i === -1 ? null : i };
+    });
+  return { hariIni, lanjutan };
+}
