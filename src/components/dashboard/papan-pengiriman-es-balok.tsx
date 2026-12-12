@@ -7,12 +7,20 @@
 // sudah dipasang. Tahap 1: baca-saja dari ERP.
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, MapPinOff, RefreshCw, Truck } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { mergeImagesGrid, shareImageBlob, shareTextBlock } from "@/lib/share-image";
+import { MenuBagikan, tungguSampai, type ModeBagikan } from "@/components/dashboard/validasi-rute-es-balok/bagikan";
+import {
+  DialogValidasiEsBalok,
+  type ActionsValidasiEsBalok,
+  type HandleDialogValidasiEsBalok,
+} from "@/components/dashboard/validasi-rute-es-balok/dialog";
 import type { ActionResult } from "@/lib/action-result";
 import type { JejakRitEsBalok, PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
 import type { KendaraanPapan } from "@/lib/queries/papan-pengiriman-es-balok";
@@ -49,6 +57,7 @@ export function PapanPengirimanEsBalok({
   muatJejakKendaraan,
   onData,
   onBukaTerbuka,
+  actionsValidasi,
 }: {
   awal: PapanEsBalok;
   muatPapan: (tanggal: string) => Promise<ActionResult<PapanEsBalok>>;
@@ -56,6 +65,8 @@ export function PapanPengirimanEsBalok({
   /** Data terbaru (tanggal dipilih) — dipakai tab Pengiriman Terbuka. */
   onData?: (data: PapanEsBalok) => void;
   onBukaTerbuka?: () => void;
+  /** Action Validasi Rute PT ini; tanpa ini tombol "Bagikan Semua Rute" tidak tampil. */
+  actionsValidasi?: ActionsValidasiEsBalok;
 }) {
   const [data, setData] = useState(awal);
   const [tanggal, setTanggal] = useState(awal.tanggal);
@@ -64,6 +75,11 @@ export function PapanPengirimanEsBalok({
   const [sekarang, setSekarang] = useState(() => Date.now());
   const [tampilKosong, setTampilKosong] = useState(false);
   const [dibuka, setDibuka] = useState<{ kendaraanId: string; ritId: string } | null>(null);
+
+  // Bagikan Semua Rute: satu dialog potret digilir per rit (urut kendaraan, lalu rit).
+  const [batch, setBatch] = useState<{ n: number; total: number; ritId: string } | null>(null);
+  const batalRef = useRef(false);
+  const dialogBatchRef = useRef<HandleDialogValidasiEsBalok>(null);
 
   async function muat(t: string) {
     setMemuat(true);
@@ -111,6 +127,53 @@ export function PapanPengirimanEsBalok({
   const awalHari = Date.parse(`${data.tanggal}T00:00:00+07:00`);
   const hariIni = sekarang >= awalHari && sekarang < awalHari + 24 * 3600_000;
 
+  async function bagikanSemua(mode: ModeBagikan) {
+    if (batch || !actionsValidasi) return;
+    const sasaran = aktif.flatMap((k) => k.rit.map((r, i) => ({ ritId: r.id, label: `${k.nama} · Rit ${i + 1}` })));
+    if (sasaran.length === 0) {
+      toast.error("Tidak ada rit untuk dibagikan pada tanggal ini.");
+      return;
+    }
+    batalRef.current = false;
+    const gambar: { label: string; blob: Blob }[] = [];
+    const teks: string[] = [];
+    try {
+      for (let i = 0; i < sasaran.length; i++) {
+        if (batalRef.current) break;
+        const s = sasaran[i];
+        setBatch({ n: i + 1, total: sasaran.length, ritId: s.ritId });
+        // Dialog dipasang oleh setBatch di atas; tunggu handle-nya tersedia.
+        if (!(await tungguSampai(() => dialogBatchRef.current != null))) continue;
+        const h = dialogBatchRef.current!;
+        if (mode === "detail") {
+          const t = await h.teksUntukBatch(s.ritId);
+          if (t) teks.push(t);
+        } else {
+          const blob = await h.tangkapUntukBatch(s.ritId, mode);
+          if (blob) gambar.push({ label: s.label, blob });
+        }
+      }
+    } finally {
+      setBatch(null);
+    }
+    if (batalRef.current) {
+      toast.info("Dibatalkan.");
+      return;
+    }
+    const judul = `Validasi Rute — ${labelTanggal(data.tanggal)}`;
+    try {
+      if (mode === "detail") {
+        if (teks.length === 0) return void toast.error("Tidak ada rit yang berhasil diproses.");
+        await shareTextBlock(teks.join("\n\n"), judul);
+        return;
+      }
+      if (gambar.length === 0) return void toast.error("Tidak ada rit yang berhasil diproses.");
+      await shareImageBlob(await mergeImagesGrid(gambar), `validasi-rute-${data.tanggal}.png`, judul);
+    } catch {
+      toast.error("Gagal membagikan.");
+    }
+  }
+
   // Rit yang dibuka dicari ulang dari data terbaru (muat ulang berkala).
   const kendaraanDibuka = dibuka ? aktif.find((k) => k.id === dibuka.kendaraanId) : undefined;
   const blokDibuka = kendaraanDibuka
@@ -138,6 +201,21 @@ export function PapanPengirimanEsBalok({
                   <ChevronRight className="size-4" />
                 </Button>
               </div>
+              {actionsValidasi && (
+                <>
+                  <MenuBagikan
+                    ukuran="sm"
+                    label={batch ? `${batch.n} / ${batch.total}` : "Bagikan Semua Rute"}
+                    sibuk={batch != null}
+                    onPilih={(m) => void bagikanSemua(m)}
+                  />
+                  {batch && (
+                    <Button type="button" variant="ghost" size="sm" onClick={() => (batalRef.current = true)}>
+                      Batal
+                    </Button>
+                  )}
+                </>
+              )}
               <Button type="button" variant="outline" size="sm" onClick={() => void muat(tanggal)} disabled={memuat}>
                 <RefreshCw className={cn("size-3.5", memuat && "animate-spin")} />
                 Perbarui
@@ -229,6 +307,19 @@ export function PapanPengirimanEsBalok({
           data={data}
           sekarang={sekarang}
           muatJejak={muatJejakKendaraan}
+        />
+      )}
+      {actionsValidasi && batch && (
+        <DialogValidasiEsBalok
+          ref={dialogBatchRef}
+          buka
+          paksaTumpuk
+          ritId={batch.ritId}
+          actions={actionsValidasi}
+          onTutup={() => {
+            batalRef.current = true;
+          }}
+          onBerubah={() => {}}
         />
       )}
     </Card>

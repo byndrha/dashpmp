@@ -6,7 +6,7 @@
 // Semua data lewat `actions` milik PT (server action, sudah dijaga aksesnya).
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { AlertTriangle, ClipboardCheck, Loader2, RotateCw, TrendingUp, Truck, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -25,12 +25,14 @@ import type {
 import { bolehUbahIsi, type UrutanSimpan } from "@/lib/validasi-rute-es-balok/aturan";
 import type { AmbangKesimpulan } from "@/lib/kesimpulan/ambang";
 import { jalurPenjualanEsBalok, masukanKesimpulanEsBalok } from "@/lib/validasi-rute-es-balok/kesimpulan";
-import { masukanAnalisis } from "@/lib/validasi-rute-es-balok/susun";
+import { masukanAnalisis, teksBagikan } from "@/lib/validasi-rute-es-balok/susun";
+import { shareImageBlob, shareTextBlock } from "@/lib/share-image";
 import type { PenandaPenjualanEsBalok, TujuanPeta } from "./peta";
 import { RingkasanRit } from "./ringkasan";
 import { DaftarTujuanEsBalok } from "./daftar-tujuan";
 import { LogPergerakanEsBalok, type FokusPeta } from "./log-pergerakan";
 import { MenuAksiPesanan, TambahPesanan } from "./aksi-isi";
+import { duaBingkai, MenuBagikan, siapkanPetaTangkap, tangkapAkar, tungguSampai, type ModeBagikan } from "./bagikan";
 import { CatatanRit } from "./catatan";
 import { KesimpulanEsBalok } from "./kesimpulan";
 import { PenjualanEsBalok } from "./penjualan";
@@ -74,6 +76,14 @@ export interface ActionsValidasiEsBalok {
   simpanAmbangEsBalokAction: (ambang: unknown) => Hasil<void>;
 }
 
+/** Dipakai "Bagikan Semua Rute" (Papan): satu dialog potret digilir per rit. */
+export interface HandleDialogValidasiEsBalok {
+  /** Tunggu data `ritId` termuat, lalu tangkap gambar ("seluruhnya" | "data"); null bila gagal/habis waktu. */
+  tangkapUntukBatch(ritId: string, mode: "seluruhnya" | "data"): Promise<Blob | null>;
+  /** Tunggu data `ritId` termuat, lalu kembalikan teks Detail Rute. */
+  teksUntukBatch(ritId: string): Promise<string | null>;
+}
+
 export interface DialogValidasiEsBalokProps {
   buka: boolean;
   onTutup: () => void;
@@ -85,6 +95,9 @@ export interface DialogValidasiEsBalokProps {
   onBerubah: () => void;
   // Pill status dari Papan (keadaanRit); tanpa ini diturunkan dari GPS.
   keadaan?: { label: string; kelas: string };
+  // Paksa tata letak bertumpuk (potret) walau layar lebar — untuk tangkapan gambar massal.
+  paksaTumpuk?: boolean;
+  ref?: Ref<HandleDialogValidasiEsBalok>;
 }
 
 // Lebar panel melayang (layar ≥ lg); peta memberi ruang sebesar ini di kiri.
@@ -116,7 +129,7 @@ function Judul({ children }: { children: string }) {
   return <h3 className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{children}</h3>;
 }
 
-export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, actions, onBerubah, keadaan }: DialogValidasiEsBalokProps) {
+export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, actions, onBerubah, keadaan, paksaTumpuk = false, ref }: DialogValidasiEsBalokProps) {
   const muat = actions.muatValidasiEsBalokAction;
   const [percobaan, setPercobaan] = useState(0);
   const [hasil, setHasil] = useState<{
@@ -127,6 +140,12 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   } | null>(null);
   const [fokus, setFokus] = useState<{ lat: number; lng: number; n: number } | null>(null);
   const layarLebar = useLayarLebar();
+  // Sedang ditangkap jadi gambar: tata letak bertumpuk, kontrol/laci/tombol tulis disembunyikan.
+  const [menangkap, setMenangkap] = useState<"seluruhnya" | "data" | null>(null);
+  const [refit, setRefit] = useState(0);
+  const akarRef = useRef<HTMLDivElement>(null);
+  const tumpuk = paksaTumpuk || menangkap != null;
+  const melayang = layarLebar && !tumpuk;
   const [sibuk, setSibuk] = useState(false);
   const sibukRef = useRef(false);
   // Peringatan menetap setelah isi rit berubah (per rit; hilang saat dialog dibuka ulang).
@@ -164,6 +183,8 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   const data = milikRit?.r.success ? milikRit.r.data : null;
   const galat = !memuat && milikRit && !milikRit.r.success ? milikRit.r.error : null;
   const muatUlang = useCallback(() => setPercobaan((n) => n + 1), []);
+  // Kesiapan data untuk tangkapan massal dibaca lewat ref (selalu terbaru walau closure usang).
+  const siapRef = useRef<{ ritId: string; siap: boolean; teks: string | null }>({ ritId: "", siap: false, teks: null });
 
   const tulis = useCallback<Tulis>(
     async (jalankan, opsi) => {
@@ -283,11 +304,77 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   };
   const tanpaPin = rit ? rit.pesanan.filter((p) => !p.agenId || !data?.pin[p.agenId]).length : 0;
 
+  const teksRit = useMemo(
+    () => (data ? teksBagikan({ rit: data.rit, perjalanan: data.perjalanan, rencanaKm: data.rencana?.jarakKm ?? null }) : null),
+    [data]
+  );
+  useEffect(() => {
+    siapRef.current = { ritId, siap: !!data && !memuat, teks: teksRit };
+  });
+
+  // Tangkap dialog jadi PNG: pasang mode tangkap (tumpuk + sembunyikan kontrol), tunggu
+  // tata letak, bingkai ulang peta di ukuran akhir, tunggu tile, baru render.
+  async function tangkap(mode: "seluruhnya" | "data"): Promise<Blob | null> {
+    const akar = akarRef.current;
+    if (!akar) return null;
+    setMenangkap(mode);
+    try {
+      await duaBingkai();
+      await new Promise((r) => setTimeout(r, 150));
+      if (mode === "seluruhnya") {
+        setRefit((n) => n + 1);
+        await siapkanPetaTangkap(akar, () => setRefit((n) => n + 1));
+      }
+      return await tangkapAkar(akar);
+    } finally {
+      setMenangkap(null);
+    }
+  }
+
+  async function bagikan(mode: ModeBagikan) {
+    if (!rit) return;
+    try {
+      if (mode === "detail") {
+        if (teksRit) await shareTextBlock(teksRit, "Detail Rute");
+        return;
+      }
+      const blob = await tangkap(mode);
+      if (!blob) {
+        toast.error("Gagal membuat gambar.");
+        return;
+      }
+      await shareImageBlob(blob, `validasi-rute-${rit.nomor}.png`, mode === "data" ? "Data Rute" : "Validasi Rute");
+    } catch {
+      toast.error("Gagal membagikan.");
+    }
+  }
+
+  // No deps (sengaja): metode harus memakai closure render terbaru; kesiapan data lewat siapRef.
+  useImperativeHandle(ref, () => ({
+    async tangkapUntukBatch(id, mode) {
+      if (!(await tungguSampai(() => siapRef.current.ritId === id && siapRef.current.siap))) return null;
+      return tangkap(mode);
+    },
+    async teksUntukBatch(id) {
+      if (!(await tungguSampai(() => siapRef.current.ritId === id && siapRef.current.siap))) return null;
+      return siapRef.current.teks;
+    },
+  }));
+
   return (
     <Dialog open={buka} onOpenChange={(o) => !o && onTutup()}>
-      <DialogContent className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
+      <DialogContent
+        className={cn(
+          "flex max-w-none flex-col gap-0 p-0 sm:max-w-none",
+          // Tangkapan/massal: potret selebar kartu dan setinggi isinya (tanpa gulir).
+          tumpuk
+            ? cn("h-auto max-h-none overflow-visible", menangkap === "data" ? "w-[600px] max-w-full sm:max-w-full" : "w-[480px] max-w-full sm:max-w-[480px]")
+            : "h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-hidden"
+        )}
+      >
+        <div ref={akarRef} className="flex min-h-0 flex-1 flex-col bg-popover">
         {/* Header */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5 pr-12">
+        <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5", tumpuk ? "pr-4" : "pr-12")}>
           {rit ? (
             <>
               <span className={cn("rounded-[4px] px-1.5 py-px text-[10px] font-extrabold tracking-wide uppercase", pill.kelas)}>
@@ -325,8 +412,9 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                   memuat ulang…
                 </span>
               )}
-              {/* Slot aksi header: tombol Bagikan (Task 10) dan laci Kesimpulan/Penjualan (Task 9). */}
-              <div data-slot="aksi-header" className="ml-auto flex items-center gap-1">
+              {/* Slot aksi header: Bagikan dan laci Kesimpulan/Penjualan (dibuang dari gambar). */}
+              <div data-slot="aksi-header" data-capture-hide="true" className="ml-auto flex items-center gap-1">
+                <MenuBagikan onPilih={(m) => void bagikan(m)} sibuk={menangkap != null} />
                 <Button size="xs" variant={laci === "kesimpulan" ? "secondary" : "outline"} aria-pressed={laci === "kesimpulan"} onClick={() => bukaLaci("kesimpulan")}>
                   <ClipboardCheck /> Kesimpulan
                 </Button>
@@ -334,13 +422,16 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                   <TrendingUp /> Penjualan
                 </Button>
               </div>
-              <CatatanRit
-                key={`${rit.id}:${rit.catatan?.pada ?? ""}`}
-                awal={rit.catatan?.teks ?? ""}
-                sibuk={terkunciTulis}
-                tulis={tulis}
-                simpan={(teks) => actions.simpanCatatanRitEsBalokAction(ritId, teks)}
-              />
+              {/* Tanpa catatan, kolom isian tidak ikut gambar. */}
+              <div className="contents" data-capture-hide={rit.catatan?.teks ? undefined : "true"}>
+                <CatatanRit
+                  key={`${rit.id}:${rit.catatan?.pada ?? ""}`}
+                  awal={rit.catatan?.teks ?? ""}
+                  sibuk={terkunciTulis}
+                  tulis={tulis}
+                  simpan={(teks) => actions.simpanCatatanRitEsBalokAction(ritId, teks)}
+                />
+              </div>
             </>
           ) : (
             <>
@@ -355,8 +446,9 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
 
         {/* Isi */}
         {data && rit ? (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
-            <div className="h-[45dvh] shrink-0 lg:absolute lg:inset-0 lg:h-auto">
+          <div className={cn("relative flex min-h-0 flex-1 flex-col", melayang ? "overflow-hidden" : tumpuk ? "overflow-visible" : "overflow-y-auto")}>
+            {menangkap !== "data" && (
+            <div className={cn("shrink-0", melayang ? "absolute inset-0" : tumpuk ? "h-[300px]" : "h-[45dvh]")}>
               <PetaValidasiEsBalok
                 pabrik={data.pabrik}
                 tujuan={tujuanPeta}
@@ -366,26 +458,30 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 posisiTruk={posisiTruk}
                 fokus={fokus}
                 penanda={laci === "penjualan" ? penandaJual : []}
-                ruangKiri={layarLebar ? LEBAR_PANEL + 12 : 0}
-                refit={0}
+                ruangKiri={melayang ? LEBAR_PANEL + 12 : 0}
+                refit={refit}
               />
             </div>
+            )}
             {/* Panel: bertumpuk di bawah peta; ≥ lg melayang di kiri (kaca buram). */}
             <div
-              className="flex flex-col lg:absolute lg:top-3 lg:bottom-3 lg:left-3 lg:z-10 lg:overflow-hidden lg:rounded-xl lg:border lg:bg-card/85 lg:shadow-2xl lg:backdrop-blur"
-              style={layarLebar ? { width: LEBAR_PANEL } : undefined}
+              className={cn(
+                "flex flex-col",
+                melayang && "absolute top-3 bottom-3 left-3 z-10 overflow-hidden rounded-xl border bg-card/85 shadow-2xl backdrop-blur"
+              )}
+              style={melayang ? { width: LEBAR_PANEL } : undefined}
             >
               <div className="border-b p-3">
                 <RingkasanRit rit={rit} perjalanan={data.perjalanan} rencanaKm={data.rencana?.jarakKm ?? null} sekarang={milikRit!.pada} />
               </div>
-              <div className="flex min-h-0 flex-1 flex-col gap-3 p-2 lg:overflow-y-auto">
+              <div className={cn("flex min-h-0 flex-1 flex-col gap-3 p-2", melayang && "overflow-y-auto")}>
                 {uangJalanRit === ritId && (
                   <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-800 dark:text-amber-300">
                     <AlertTriangle className="mt-px size-3.5 shrink-0" />
                     Periksa uang jalan rit ini di ERP desktop.
                   </p>
                 )}
-                <section className="flex flex-col gap-1.5">
+                <section className="flex flex-col gap-1.5" data-capture-hide="true">
                   <Judul>Kru</Judul>
                   <KruRit
                     key={`${rit.id}:${rit.versi}`}
@@ -398,7 +494,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 </section>
                 <section className="flex flex-col gap-1.5">
                   <Judul>{`Tujuan · ${rit.pesanan.length}`}</Judul>
-                  <div className="flex flex-wrap items-center gap-1.5 px-1">
+                  <div className="flex flex-wrap items-center gap-1.5 px-1" data-capture-hide="true">
                     {bolehIsi && (
                       <TambahPesanan
                         rit={rit}
@@ -445,7 +541,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                       },
                     }}
                     aksi={(p) => (
-                      <div className="flex shrink-0 flex-col items-end gap-1">
+                      <div className="flex shrink-0 flex-col items-end gap-1" data-capture-hide="true">
                         {bolehIsi && (
                           <MenuAksiPesanan
                             p={p}
@@ -470,6 +566,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
             {/* Laci kanan: meluncur di atas peta; yang tidak aktif disembunyikan (tetap terpasang). */}
             <div
               inert={laci === null}
+              data-capture-hide="true"
               className={cn(
                 "absolute inset-y-2 right-2 z-20 flex w-[min(380px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border bg-card/95 shadow-2xl backdrop-blur transition-transform duration-200",
                 laci === null && "pointer-events-none translate-x-[calc(100%+1rem)]"
@@ -534,6 +631,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
             </div>
           </div>
         )}
+        </div>
       </DialogContent>
     </Dialog>
   );

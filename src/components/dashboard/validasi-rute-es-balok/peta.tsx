@@ -162,7 +162,9 @@ export function PetaValidasiEsBalok({
         <PetaTile mapStyle={gaya} />
         <Bingkai titik={titikBingkai} ruangKiri={ruangKiri} refit={refit} />
         <TerbangKe fokus={fokus} ruangKiri={ruangKiri} />
-        <MapZoomControl className="top-14 right-2" />
+        <div className="contents" data-capture-hide="true">
+          <MapZoomControl className="top-14 right-2" />
+        </div>
 
         {tampilRencana && garisRencana.length >= 2 && (
           <Polyline
@@ -229,11 +231,13 @@ export function PetaValidasiEsBalok({
         )}
       </MapContainer>
 
-      <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-2 right-2" />
+      <div className="contents" data-capture-hide="true">
+        <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-2 right-2" />
+      </div>
       <MapAttribution className="right-2 bottom-2" />
 
       {/* Sakelar legenda: tampilkan/sembunyikan garis rencana & aktual */}
-      <div className="absolute right-2 bottom-8 z-[500] flex flex-col gap-1 rounded-lg bg-popover/95 p-1.5 text-[11px] shadow">
+      <div data-capture-hide="true" className="absolute right-2 bottom-8 z-[500] flex flex-col gap-1 rounded-lg bg-popover/95 p-1.5 text-[11px] shadow">
         <button
           type="button"
           onClick={() => setTampilRencana((v) => !v)}
