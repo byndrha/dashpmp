@@ -6,6 +6,7 @@ import {
   bolehUbahIsi,
   denganUlangBentrok,
   hitungSamakanQty,
+  perluHitungTotal,
   idDetailBerikut,
   perjalananRit,
   terapkanUrutan,
@@ -79,4 +80,12 @@ test("kategori alasan", () => {
   assert.deepEqual(KATEGORI_ALASAN.map((k) => k.kode), ["mitra_minta_kurang", "mitra_minta_tambah", "stok_kurang", "rusak", "salah_input", "lainnya"]);
   assert.deepEqual(KATEGORI_ALASAN.filter((k) => k.wajibTeks).map((k) => k.kode), ["lainnya"]);
   assert.ok(Object.values(KODE_ERP_ALASAN).every((v) => v === null));
+});
+
+test("perluHitungTotal hanya bila JumlahTotal lama terisi bukan nol", () => {
+  assert.equal(perluHitungTotal(null), false);
+  assert.equal(perluHitungTotal(0), false);
+  assert.equal(perluHitungTotal(Number.NaN), false);
+  assert.equal(perluHitungTotal(15980), true);
+  assert.equal(perluHitungTotal(-100), true);
 });

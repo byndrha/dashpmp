@@ -122,15 +122,19 @@ export interface DetailRit {
   stempel: string;
 }
 
-/** Semua baris PMP_PenjadwalanDetail rit (termasuk terhapus). `kunci` = WITH (UPDLOCK) untuk jalur tulis. */
-export async function bacaDetailRit(p: Penjalan, ritId: string, kunci = false): Promise<DetailRit[]> {
+/**
+ * Semua baris PMP_PenjadwalanDetail rit (termasuk terhapus). Tanpa petunjuk
+ * kunci, juga di jalur tulis: tabel ini tidak berindeks PenjadwalanID, kunci
+ * di sini akan memindai + mengunci seluruh tabel milik ERP desktop.
+ */
+export async function bacaDetailRit(p: Penjalan, ritId: string): Promise<DetailRit[]> {
   const r = await p
     .request()
     .input("id", sql.VarChar(16), ritId)
     .query(`
       SELECT PenjadwalanDetailID, PenjadwalanID, PemesananID, ISNULL(IsDeleted, 0) AS Terhapus,
              ${SQL_STEMPEL} AS Stempel
-      FROM PMP_PenjadwalanDetail${kunci ? " WITH (UPDLOCK)" : ""} WHERE PenjadwalanID = @id
+      FROM PMP_PenjadwalanDetail WHERE PenjadwalanID = @id
     `);
   return (r.recordset as Record<string, unknown>[]).map((d) => ({
     id: String(d.PenjadwalanDetailID),
@@ -149,7 +153,7 @@ export function hitungVersiRit(modified: unknown, detail: DetailRit[]): string {
 
 /**
  * Baris mentah PMP_Pemesanan per ID (qty/harga yang bisa NULL, total,
- * Pembayaran, Modified untuk versi, status). `kunci` = WITH (UPDLOCK).
+ * Pembayaran, Modified untuk versi, status). `kunci` = WITH (UPDLOCK, ROWLOCK) per PK.
  */
 export async function bacaPesananMentah(p: Penjalan, ids: string[], kunci = false): Promise<Record<string, unknown>[]> {
   return queryPerId(
@@ -159,7 +163,7 @@ export async function bacaPesananMentah(p: Penjalan, ids: string[], kunci = fals
             BalokKecilHarga, BalokBesarHarga, BalokKecilTotal, BalokBesarTotal, JumlahTotal, Pembayaran,
             AlasanBedaRealisasi, ISNULL(IsVoid, 0) AS Void, ISNULL(IsDeleted, 0) AS Terhapus,
             CONVERT(varchar(10), Tanggal, 23) AS Tgl, ${sqlModified("ModifiedDate")} AS Modified
-     FROM PMP_Pemesanan${kunci ? " WITH (UPDLOCK)" : ""} WHERE PemesananID IN ({IN})`
+     FROM PMP_Pemesanan${kunci ? " WITH (UPDLOCK, ROWLOCK)" : ""} WHERE PemesananID IN ({IN})`
   );
 }
 

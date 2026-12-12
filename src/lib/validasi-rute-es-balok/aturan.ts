@@ -50,6 +50,15 @@ export function hitungSamakanQty(q: QtyPesanan): HasilSamakan {
   return { kecil, besar, jumlah: kecil + besar, kecilTotal, besarTotal, jumlahTotal, totalLama, berubah };
 }
 
+/**
+ * Kolom *Total pesanan ikut dihitung ulang saat samakan qty hanya bila
+ * JumlahTotal lama sudah terisi (bukan NULL/0). ERP mengisi total di tahap
+ * belakangan; total 0 dibiarkan apa adanya.
+ */
+export function perluHitungTotal(jumlahTotalLama: number | null): boolean {
+  return jumlahTotalLama != null && !Number.isNaN(jumlahTotalLama) && jumlahTotalLama !== 0;
+}
+
 /** Qty pesanan berbeda dari realisasi (NULL dihitung 0). */
 export function bedaRealisasi(q: QtyPesanan): boolean {
   return n0(q.kecilPesanan) !== n0(q.kecilRealisasi) || n0(q.besarPesanan) !== n0(q.besarRealisasi);

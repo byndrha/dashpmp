@@ -26,7 +26,7 @@ import {
   tambahPesanan,
   tandaiSelesaiMuat,
 } from "../src/lib/queries/validasi-rute-es-balok-tulis";
-import { hitungSamakanQty, idDetailBerikut } from "../src/lib/validasi-rute-es-balok/aturan";
+import { hitungSamakanQty, idDetailBerikut, perluHitungTotal } from "../src/lib/validasi-rute-es-balok/aturan";
 
 const KODE = "pmputra" as const;
 const OLEH = { id: "uji-validasi-rute-es-balok", nama: "Uji otomatis (rollback)" };
@@ -74,6 +74,10 @@ async function detailPesanan(p: Penjalan, pemesananId: string) {
       FROM PMP_PenjadwalanDetail WHERE PemesananID = @p ORDER BY PenjadwalanDetailID
     `);
   return r.recordset as { id: string; rit: string | null; hapus: boolean; stempel: string }[];
+}
+
+async function detailRitPool(p: Penjalan, ritId: string): Promise<string[]> {
+  return (await bacaDetailRit(p, ritId)).map((d) => d.id).sort();
 }
 
 async function maksDetail(p: Penjalan): Promise<string | null> {
@@ -182,7 +186,18 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
       console.log(`Langkah 8 memakai tanggal ${t8}`);
     }
   }
-  console.log(`Rit A ${A} (${ritA.noDokumen}), rit B ${B}; p1 ${p1}, p2 ${p2}; p8 ${p8 ?? "-"} → rit ${rit8 ?? "-"}`);
+  // Langkah 6 cabang kedua: pesanan dengan JumlahTotal ≠ 0 (total ikut dihitung ulang), 30 hari terakhir.
+  const pnRes = await pool
+    .request()
+    .input("tgl", sql.Date, tanggal)
+    .query(`
+      SELECT TOP 1 PemesananID FROM PMP_Pemesanan
+      WHERE ISNULL(IsVoid, 0) = 0 AND ISNULL(IsDeleted, 0) = 0 AND ISNULL(JumlahTotal, 0) <> 0
+        AND Tanggal >= DATEADD(day, -30, @tgl) AND Tanggal < DATEADD(day, 1, @tgl)
+      ORDER BY Tanggal DESC, PemesananID DESC
+    `);
+  const pN: string | null = (pnRes.recordset as { PemesananID: string }[])[0]?.PemesananID ?? null;
+  console.log(`Rit A ${A} (${ritA.noDokumen}), rit B ${B}; p1 ${p1}, p2 ${p2}; p8 ${p8 ?? "-"} → rit ${rit8 ?? "-"}; pN (total≠0) ${pN ?? "-"}`);
 
   // Jalur baca dan jalur tulis harus menghasilkan versi identik.
   pastikan(ritA.versi === (await versiRitSekarang(pool, A)), "versi rit jalur baca ≠ bahan versi bersama");
@@ -194,7 +209,7 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
   );
   console.log("Versi jalur baca = jalur tulis: OK");
 
-  const pesananUji = [p1, p2, ...(p8 ? [p8] : [])];
+  const pesananUji = [p1, p2, ...(p8 ? [p8] : []), ...(pN && pN !== p2 ? [pN] : [])];
   const ritUji = [A, B, ...(rit8 && rit8 !== B ? [rit8] : [])];
   const sebelum = await potret(pool, ritUji, pesananUji);
 
@@ -214,35 +229,72 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
     console.log(`  [${h.status}] ${n}. ${nama} (${Date.now() - mulai} ms)${h.ket ? " — " + h.ket : ""}`);
   };
 
+  // Lama tiap panggilan fungsi tulis = lama kunci yang akan ditahan transaksinya di produksi.
+  const lamaTulis: { nama: string; ms: number }[] = [];
+  const ukur = async <T>(nama: string, fn: () => Promise<T>): Promise<T> => {
+    const mulai = Date.now();
+    try {
+      return await fn();
+    } finally {
+      lamaTulis.push({ nama, ms: Date.now() - mulai });
+    }
+  };
+  // Bukti tak ada kunci tingkat tabel di PMP_PenjadwalanDetail: dari koneksi LAIN
+  // (autocommit, hanya SELECT) minta kunci U satu baris detail lain yang tak
+  // disentuh uji — seperti ERP desktop yang mau menulis. Kunci tabel S/U/X dari
+  // transaksi uji akan membuatnya menunggu → LOCK_TIMEOUT 1000 → galat 1222.
+  const barisLain = (await detailRitPool(pool, B))[0];
+  const cobaKunciLain = async (): Promise<string> => {
+    const mulai = Date.now();
+    try {
+      await pool
+        .request()
+        .input("id", sql.VarChar(16), barisLain)
+        .query(`SET LOCK_TIMEOUT 1000; SELECT PenjadwalanDetailID FROM PMP_PenjadwalanDetail WITH (UPDLOCK, ROWLOCK) WHERE PenjadwalanDetailID = @id; SET LOCK_TIMEOUT -1;`);
+      return `koneksi lain dapat kunci U baris ${barisLain} dalam ${Date.now() - mulai} ms (tak ada kunci tabel)`;
+    } catch (e) {
+      throw new Error(`koneksi lain TERHALANG pada ${barisLain}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   const t0 = Date.now();
   let rollbackOk = false;
   try {
     await tx.request().query("SET LOCK_TIMEOUT 5000");
     const versiA0 = ritA.versi;
 
-    await langkah(1, "keluarkanPesanan → IsDeleted = 1, audit +1", async () => {
+    await langkah(1, "keluarkanPesanan → baris detail DELETE, audit +1 (Sebelum = baris utuh)", async () => {
       const a0 = await jumlahAudit(tx);
-      await keluarkanPesanan(KODE, A, versiA0, p1, OLEH, tx);
+      await ukur("keluarkan", () => keluarkanPesanan(KODE, A, versiA0, p1, OLEH, tx));
       const d = await detailPesanan(tx, p1);
-      pastikan(d.length === 1 && d[0].hapus && d[0].rit === A, `detail p1 ${JSON.stringify(d)}`);
+      pastikan(d.length === 0, `detail p1 masih ada ${JSON.stringify(d)}`);
       pastikan((await jumlahAudit(tx)) === a0 + 1, "audit tidak bertambah 1");
+      const au = await tx.request().query(`SELECT TOP 1 Aksi, Sebelum, Sesudah FROM DashboardErpAuditBalok ORDER BY AuditID DESC`);
+      const baris = JSON.parse(au.recordset[0].Sebelum)[0];
+      pastikan(au.recordset[0].Aksi === "keluarkan" && baris.PemesananID === p1 && baris.PenjadwalanID === A && !("Timestamp" in baris) && "ModifiedDate" in baris, `audit ${au.recordset[0].Sebelum}`);
+      return await cobaKunciLain();
     });
 
     await langkah(4, "versi basi → ditolak 'sudah berubah'", async () =>
       harusDitolak(() => keluarkanPesanan(KODE, A, versiA0, p2, OLEH, tx), "sudah berubah")
     );
 
-    const idP1 = (await detailPesanan(tx, p1))[0]?.id;
-    await langkah(2, "tambahPesanan pesanan sama → baris lama hidup lagi (tanpa INSERT)", async () => {
+    let idP1 = "";
+    await langkah(2, "tambahPesanan pesanan yang dikeluarkan → INSERT baris baru ID idDetailBerikut(max)", async () => {
       const a0 = await jumlahAudit(tx);
-      await tambahPesanan(KODE, A, await versiRitSekarang(tx, A), p1, OLEH, tx);
+      const harap = idDetailBerikut(BigInt((await maksDetail(tx)) ?? "0"));
+      const v = await versiRitSekarang(tx, A);
+      await ukur("tambah (INSERT)", () => tambahPesanan(KODE, A, v, p1, OLEH, tx));
       const d = await detailPesanan(tx, p1);
-      pastikan(d.length === 1 && d[0].id === idP1 && !d[0].hapus && d[0].rit === A, `detail p1 ${JSON.stringify(d)}`);
+      pastikan(d.length === 1 && d[0].id === harap && !d[0].hapus && d[0].rit === A, `detail p1 ${JSON.stringify(d)}, harap ${harap}`);
       pastikan((await jumlahAudit(tx)) === a0 + 1, "audit tidak bertambah 1");
+      idP1 = harap;
+      return `ID baru ${harap}; ${await cobaKunciLain()}`;
     });
 
     await langkah(3, "pindahPesanan → PenjadwalanID pindah ke rit tujuan", async () => {
-      await pindahPesanan(KODE, A, await versiRitSekarang(tx, A), B, p1, OLEH, tx);
+      const v = await versiRitSekarang(tx, A);
+      await ukur("pindah", () => pindahPesanan(KODE, A, v, B, p1, OLEH, tx));
       const d = await detailPesanan(tx, p1);
       pastikan(d.length === 1 && d[0].id === idP1 && !d[0].hapus && d[0].rit === B, `detail p1 ${JSON.stringify(d)}`);
     });
@@ -252,7 +304,7 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
     );
 
     await langkah(5, "tandaiSelesaiMuat lalu keluarkanPesanan → ditolak 'Selesai Muat'", async () => {
-      await tandaiSelesaiMuat(KODE, A, OLEH, tx);
+      await ukur("tandaiSelesaiMuat", () => tandaiSelesaiMuat(KODE, A, OLEH, tx));
       const d0 = await detailPesanan(tx, p2);
       const pesan = await harusDitolak(
         () => versiRitSekarang(tx, A).then((v) => keluarkanPesanan(KODE, A, v, p2, OLEH, tx)),
@@ -262,38 +314,52 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
       return pesan;
     });
 
-    await langkah(6, "samakanQtyPesanan → kolom sesuai hitungSamakanQty; salinan & alasan tersimpan", async () => {
-      const [m0] = await bacaPesananMentah(tx, [p2]);
-      const h = hitungSamakanQty(qtyDariBaris(m0));
-      await samakanQtyPesanan(KODE, p2, hitungVersiPesanan(m0), { kategori: "lainnya", teks: "uji rollback" }, OLEH, tx);
-      const [m1] = await bacaPesananMentah(tx, [p2]);
-      const cek: [string, unknown, number][] = [
+    const ujiSamakan = async (pid: string, harapTotal: boolean) => {
+      const [m0] = await bacaPesananMentah(tx, [pid]);
+      const q0 = qtyDariBaris(m0);
+      pastikan(perluHitungTotal(q0.jumlahTotal) === harapTotal, `JumlahTotal ${q0.jumlahTotal} tidak cocok dengan cabang uji`);
+      const h = hitungSamakanQty(q0);
+      await ukur("samakanQty", () =>
+        samakanQtyPesanan(KODE, pid, hitungVersiPesanan(m0), { kategori: "lainnya", teks: "uji rollback" }, OLEH, tx)
+      );
+      const [m1] = await bacaPesananMentah(tx, [pid]);
+      const cek: [string, unknown, unknown][] = [
         ["BalokKecilPesanan", m1.BalokKecilPesanan, h.kecil],
         ["BalokBesarPesanan", m1.BalokBesarPesanan, h.besar],
         ["JumlahPesanan", m1.JumlahPesanan, h.jumlah],
-        ["BalokKecilTotal", m1.BalokKecilTotal, h.kecilTotal],
-        ["BalokBesarTotal", m1.BalokBesarTotal, h.besarTotal],
-        ["JumlahTotal", m1.JumlahTotal, h.jumlahTotal],
+        // Total dihitung ulang hanya bila JumlahTotal lama ≠ 0; selain itu tak tersentuh.
+        ["BalokKecilTotal", m1.BalokKecilTotal, harapTotal ? h.kecilTotal : m0.BalokKecilTotal],
+        ["BalokBesarTotal", m1.BalokBesarTotal, harapTotal ? h.besarTotal : m0.BalokBesarTotal],
+        ["JumlahTotal", m1.JumlahTotal, harapTotal ? h.jumlahTotal : m0.JumlahTotal],
       ];
-      for (const [kol, nyata, harap] of cek) pastikan(Number(nyata) === harap, `${kol}=${nyata}, diharapkan ${harap}`);
+      for (const [kol, nyata, harap] of cek) {
+        pastikan(nyata === harap || Number(nyata) === Number(harap), `${kol}=${nyata}, diharapkan ${harap}`);
+      }
       pastikan(String(m1.AlasanBedaRealisasi ?? "") === String(m0.AlasanBedaRealisasi ?? ""), "AlasanBedaRealisasi berubah padahal kode ERP null");
-      const s = await tx.request().input("p", sql.VarChar(16), p2).query(`SELECT Sumber FROM DashboardPemesananSalinanBalok WHERE PemesananID = @p`);
+      const s = await tx.request().input("p", sql.VarChar(16), pid).query(`SELECT Sumber FROM DashboardPemesananSalinanBalok WHERE PemesananID = @p`);
       pastikan(s.recordset.length === 1, "salinan tidak ada");
-      const a = await tx.request().input("p", sql.VarChar(16), p2).query(`SELECT Kategori, Teks FROM DashboardPemesananAlasanBedaBalok WHERE PemesananID = @p`);
+      const a = await tx.request().input("p", sql.VarChar(16), pid).query(`SELECT Kategori, Teks FROM DashboardPemesananAlasanBedaBalok WHERE PemesananID = @p`);
       pastikan(a.recordset[0]?.Kategori === "lainnya" && a.recordset[0]?.Teks === "uji rollback", "alasan tidak tersimpan");
       // Versi lama dipakai lagi → ditolak.
       await harusDitolak(
-        () => samakanQtyPesanan(KODE, p2, hitungVersiPesanan(m0) + "x", { kategori: "rusak", teks: null }, OLEH, tx),
+        () => samakanQtyPesanan(KODE, pid, hitungVersiPesanan(m0), { kategori: "rusak", teks: null }, OLEH, tx),
         "sudah berubah"
       );
-      return `salinan Sumber=${s.recordset[0].Sumber}; ${h.kecil}/${h.besar} → total ${h.jumlahTotal}`;
+      return `${pid}: salinan ${s.recordset[0].Sumber}, qty ${h.kecil}/${h.besar}, JumlahTotal ${m0.JumlahTotal} → ${m1.JumlahTotal}`;
+    };
+    await langkah(6, "samakanQtyPesanan → qty disamakan; total hanya bila JumlahTotal lama ≠ 0; salinan & alasan tersimpan", async () => {
+      const ket = [`total=0: ${await ujiSamakan(p2, false)}`];
+      if (pN && pN !== p2) ket.push(`total≠0: ${await ujiSamakan(pN, true)}`);
+      else ket.push("cabang total≠0 dilewati (tak ada data)");
+      return ket.join(" | ");
     });
 
-    // Terakhir: jalur INSERT mengunci MAX ID (HOLDLOCK) — dibuat sesingkat mungkin sebelum rollback.
+    // Pesanan yang belum pernah terjadwal (tanpa baris detail sama sekali).
     await langkah(8, "tambahPesanan pesanan belum terjadwal → INSERT ID idDetailBerikut(max)", async () => {
       if (!p8 || !rit8) return "DILEWATI";
       const harap = idDetailBerikut(BigInt((await maksDetail(tx)) ?? "0"));
-      await tambahPesanan(KODE, rit8, await versiRitSekarang(tx, rit8), p8, OLEH, tx);
+      const v = await versiRitSekarang(tx, rit8);
+      await ukur("tambah (INSERT)", () => tambahPesanan(KODE, rit8, v, p8, OLEH, tx));
       const d = await detailPesanan(tx, p8);
       pastikan(d.length === 1 && d[0].id === harap && d[0].rit === rit8 && !d[0].hapus, `detail p8 ${JSON.stringify(d)}, harap ${harap}`);
       return `ID baru ${harap}`;
@@ -312,6 +378,10 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
     }
   }
   console.log(`Transaksi uji berlangsung ${Date.now() - t0} ms; ROLLBACK ${rollbackOk ? "dijalankan" : "GAGAL"}`);
+  console.log(
+    `Lama tiap panggilan tulis (= lama kunci per transaksi di produksi): ${lamaTulis.map((x) => `${x.nama} ${x.ms} ms`).join(", ")}; ` +
+      `maks ${Math.max(...lamaTulis.map((x) => x.ms))} ms`
+  );
 
   // --- Verifikasi rollback -------------------------------------------------
   const sesudah = await potret(pool, ritUji, pesananUji);

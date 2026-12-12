@@ -14,8 +14,20 @@
 //
 // Versi rit/pesanan dihitung ulang di dalam transaksi dengan bahan yang sama
 // persis dengan jalur baca (bacaDetailRit/hitungVersiRit/bacaPesananMentah/
-// hitungVersiPesanan dari validasi-rute-es-balok.ts) sambil mengunci baris
-// (UPDLOCK) — beda versi = data diubah di ERP desktop sejak dialog dibuka.
+// hitungVersiPesanan dari validasi-rute-es-balok.ts) — beda versi = data
+// diubah di ERP desktop sejak dialog dibuka.
+//
+// Disiplin kunci (PMP_PenjadwalanDetail tidak berindeks PenjadwalanID/
+// PemesananID, jadi petunjuk kunci di sana akan memindai + mengunci seluruh
+// tabel milik ERP desktop):
+// - sesama penulis dashboard diserialkan dengan sp_getapplock per PT;
+// - hanya kepala PMP_Penjadwalan dan baris PMP_Pemesanan yang dikunci
+//   (UPDLOCK, ROWLOCK, lewat PK);
+// - baris detail dibaca tanpa petunjuk kunci (READ COMMITTED);
+// - ID detail baru: MAX biasa lalu INSERT; bentrok dengan ERP desktop
+//   (2627) ditangani denganUlangBentrok.
+// ERP desktop menghapus keras + menyisipkan ulang baris detail saat simpan,
+// maka keluarkan = DELETE.
 import sql from "mssql";
 import { getCompanyPool } from "@/lib/db-company";
 import { AppError } from "@/lib/action-result";
@@ -36,6 +48,7 @@ import {
   denganUlangBentrok,
   hitungSamakanQty,
   idDetailBerikut,
+  perluHitungTotal,
   type UrutanSimpan,
 } from "@/lib/validasi-rute-es-balok/aturan";
 import { KATEGORI_ALASAN, KODE_ERP_ALASAN } from "@/lib/validasi-rute-es-balok/alasan";
@@ -70,31 +83,51 @@ const teksAtauNull = (v: string | null | undefined): string | null => {
 // ---------------------------------------------------------------------------
 
 /**
+ * Kunci aplikasi per PT (milik transaksi): menyerialkan semua tulis dialog ini
+ * tanpa mengunci tabel ERP. Dapat diambil ulang oleh transaksi yang sama.
+ */
+async function kunciAplikasi(t: sql.Transaction, kode: KodeEsBalok): Promise<void> {
+  const r = await t
+    .request()
+    .input("res", sql.NVarChar(255), `validasi-rute-es-balok:${kode}`)
+    .query(`
+      DECLARE @hasil int;
+      EXEC @hasil = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 5000;
+      SELECT @hasil AS Hasil;
+    `);
+  const hasil = Number((r.recordset as { Hasil: number }[])[0]?.Hasil);
+  if (!(hasil >= 0)) throw new AppError("Sedang ada penyimpanan lain — coba lagi");
+}
+
+/**
  * Jalankan `kerja` dalam `tx` bila diberikan (tanpa commit), atau dalam
- * transaksi baru yang di-commit bila berhasil. Transaksi sendiri memasang
- * LOCK_TIMEOUT 5 detik agar tidak menggantung di belakang kunci ERP desktop;
- * setelan sesi (lock timeout, isolasi) dipulihkan sebelum koneksi kembali ke
- * pool karena koneksi pool dipakai ulang tanpa reset.
+ * transaksi baru (READ COMMITTED) yang di-commit bila berhasil. Keduanya
+ * diawali kunci aplikasi PT. Transaksi sendiri memasang LOCK_TIMEOUT 5 detik
+ * agar tidak menggantung di belakang kunci ERP desktop; setelan itu
+ * dipulihkan sebelum koneksi kembali ke pool (koneksi dipakai ulang tanpa reset).
  */
 async function dalamTransaksi<T>(
   kode: KodeEsBalok,
   tx: sql.Transaction | undefined,
-  kerja: (t: sql.Transaction) => Promise<T>,
-  isolasi: sql.IIsolationLevel = sql.ISOLATION_LEVEL.READ_COMMITTED
+  kerja: (t: sql.Transaction) => Promise<T>
 ): Promise<T> {
-  if (tx) return kerja(tx);
+  if (tx) {
+    await kunciAplikasi(tx, kode);
+    return kerja(tx);
+  }
   const pool = await getCompanyPool(kode, "utama");
   const t = new sql.Transaction(pool);
-  await t.begin(isolasi);
+  await t.begin(sql.ISOLATION_LEVEL.READ_COMMITTED);
   const pulihkanSesi = async () => {
     try {
-      await t.request().query("SET LOCK_TIMEOUT -1; SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await t.request().query("SET LOCK_TIMEOUT -1");
     } catch {
       // Transaksi sudah dibatalkan server — koneksi tetap dikembalikan lewat rollback.
     }
   };
   try {
     await t.request().query("SET LOCK_TIMEOUT 5000");
+    await kunciAplikasi(t, kode);
     const hasil = await kerja(t);
     await pulihkanSesi();
     await t.commit();
@@ -177,7 +210,7 @@ async function bacaKepalaRit(t: sql.Transaction, ritId: string): Promise<KepalaR
   };
 }
 
-/** Kunci rit + detailnya, hitung ulang versi, tolak bila beda. */
+/** Kunci kepala rit (detail dibaca tanpa kunci), hitung ulang versi, tolak bila beda. */
 async function kunciRitBerversi(
   t: sql.Transaction,
   ritId: string,
@@ -185,18 +218,18 @@ async function kunciRitBerversi(
 ): Promise<{ kepala: KepalaRit; detail: DetailRit[] }> {
   const kepala = await bacaKepalaRit(t, ritId);
   if (!kepala) throw new AppError("Rit tidak ditemukan");
-  const detail = await bacaDetailRit(t, ritId, true);
+  const detail = await bacaDetailRit(t, ritId);
   if (hitungVersiRit(kepala.modified, detail) !== versi) throw new AppError(PESAN_VERSI);
   return { kepala, detail };
 }
 
-/** Selesai Muat aktif? Dikunci (UPDLOCK, HOLDLOCK) supaya tandai bersamaan menunggu. */
+/** Selesai Muat aktif? (Tulis tandai/batal sudah diserialkan kunci aplikasi.) */
 async function selesaiMuatAktif(t: sql.Transaction, ritId: string): Promise<boolean> {
   const r = await t
     .request()
     .input("id", sql.VarChar(16), ritId)
     .query(`
-      SELECT 1 AS Ada FROM DashboardPengirimanSelesaiMuatBalok WITH (UPDLOCK, HOLDLOCK)
+      SELECT 1 AS Ada FROM DashboardPengirimanSelesaiMuatBalok
       WHERE PenjadwalanID = @id AND DibatalkanPada IS NULL
     `);
   return r.recordset.length > 0;
@@ -295,20 +328,21 @@ export async function keluarkanPesanan(
     const baris = detail.filter((d) => d.pemesananId === pemesananId && !d.terhapus);
     if (baris.length === 0) throw new AppError("Pesanan tidak ada di rit ini");
 
-    const req = t.request();
-    await req.query(`
-      UPDATE PMP_PenjadwalanDetail SET IsDeleted = 1, ModifiedDate = GETDATE()
-      WHERE PenjadwalanDetailID IN (${inputDaftar(req, baris.map((d) => d.id))})
-    `);
-    await catatAudit(
-      t,
-      "keluarkan",
-      "PMP_PenjadwalanDetail",
-      ritId,
-      baris.map(ringkasDetail),
-      baris.map((d) => ({ ...ringkasDetail(d), IsDeleted: true })),
-      oleh
+    // Sebelum = baris utuh (semua kolom kecuali rowversion Timestamp).
+    const reqBaca = t.request();
+    const lama = await reqBaca.query(
+      `SELECT * FROM PMP_PenjadwalanDetail WHERE PenjadwalanDetailID IN (${inputDaftar(reqBaca, baris.map((d) => d.id))})`
     );
+    const sebelum = (lama.recordset as Record<string, unknown>[]).map((r) => {
+      const sisa = { ...r };
+      delete sisa.Timestamp;
+      return sisa;
+    });
+    const req = t.request();
+    await req.query(
+      `DELETE FROM PMP_PenjadwalanDetail WHERE PenjadwalanDetailID IN (${inputDaftar(req, baris.map((d) => d.id))})`
+    );
+    await catatAudit(t, "keluarkan", "PMP_PenjadwalanDetail", ritId, sebelum, null, oleh);
   });
 }
 
@@ -362,94 +396,90 @@ export async function tambahPesanan(
 ): Promise<void> {
   cekOleh(oleh);
   if (!pemesananId) throw new AppError("Pesanan tidak ditemukan");
-  await dalamTransaksi(
-    kode,
-    tx,
-    async (t) => {
-      const { kepala } = await kunciRitBerversi(t, ritId, versi);
-      await tolakBilaSelesaiMuat(t, ritId);
+  await dalamTransaksi(kode, tx, async (t) => {
+    const { kepala } = await kunciRitBerversi(t, ritId, versi);
+    await tolakBilaSelesaiMuat(t, ritId);
 
-      const [p] = await bacaPesananMentah(t, [pemesananId], true);
-      if (!p || p.Void || p.Terhapus) throw new AppError("Pesanan tidak ditemukan");
-      if (String(p.Tgl) !== kepala.tanggal) throw new AppError("Pesanan harus bertanggal sama dengan rit");
+    const [p] = await bacaPesananMentah(t, [pemesananId], true);
+    if (!p || p.Void || p.Terhapus) throw new AppError("Pesanan tidak ditemukan");
+    if (String(p.Tgl) !== kepala.tanggal) throw new AppError("Pesanan harus bertanggal sama dengan rit");
 
-      // Semua baris detail pesanan ini di rit mana pun; HOLDLOCK agar tidak ada
-      // baris baru yang menyelinap sebelum transaksi selesai.
-      const dRes = await t
+    // Semua baris detail pesanan ini di rit mana pun (tanpa kunci; lihat atas).
+    const dRes = await t
+      .request()
+      .input("p", sql.VarChar(16), pemesananId)
+      .query(`
+        SELECT PenjadwalanDetailID, PenjadwalanID, PemesananID, ISNULL(IsDeleted, 0) AS Terhapus
+        FROM PMP_PenjadwalanDetail
+        WHERE PemesananID = @p
+        ORDER BY PenjadwalanDetailID DESC
+      `);
+    const semua: DetailRit[] = (dRes.recordset as Record<string, unknown>[]).map((d) => ({
+      id: String(d.PenjadwalanDetailID),
+      ritId: d.PenjadwalanID == null ? null : String(d.PenjadwalanID),
+      pemesananId: String(d.PemesananID),
+      terhapus: !!d.Terhapus,
+      stempel: "",
+    }));
+    const aktif = semua.filter((d) => !d.terhapus);
+    if (aktif.some((d) => d.ritId === ritId)) throw new AppError("Pesanan sudah ada di rit ini");
+    if (aktif.length > 0) throw new AppError("Pesanan sudah ada di rit lain");
+
+    // Data lama (PMPersada) masih punya baris IsDeleted = 1: hidupkan lagi
+    // (utamakan yang dulu di rit ini). Selain itu INSERT baris baru.
+    const lama = semua.find((d) => d.terhapus && d.ritId === ritId) ?? semua.find((d) => d.terhapus);
+    if (lama) {
+      await t
         .request()
-        .input("p", sql.VarChar(16), pemesananId)
+        .input("id", sql.VarChar(16), lama.id)
+        .input("rit", sql.VarChar(16), ritId)
         .query(`
-          SELECT PenjadwalanDetailID, PenjadwalanID, PemesananID, ISNULL(IsDeleted, 0) AS Terhapus
-          FROM PMP_PenjadwalanDetail WITH (UPDLOCK, HOLDLOCK)
-          WHERE PemesananID = @p
-          ORDER BY PenjadwalanDetailID DESC
+          UPDATE PMP_PenjadwalanDetail SET IsDeleted = 0, PenjadwalanID = @rit, ModifiedDate = GETDATE()
+          WHERE PenjadwalanDetailID = @id
         `);
-      const semua: DetailRit[] = (dRes.recordset as Record<string, unknown>[]).map((d) => ({
-        id: String(d.PenjadwalanDetailID),
-        ritId: d.PenjadwalanID == null ? null : String(d.PenjadwalanID),
-        pemesananId: String(d.PemesananID),
-        terhapus: !!d.Terhapus,
-        stempel: "",
-      }));
-      const aktif = semua.filter((d) => !d.terhapus);
-      if (aktif.some((d) => d.ritId === ritId)) throw new AppError("Pesanan sudah ada di rit ini");
-      if (aktif.length > 0) throw new AppError("Pesanan sudah ada di rit lain");
-
-      // Hidupkan baris terhapus milik pesanan ini (utamakan yang dulu di rit ini).
-      const lama = semua.find((d) => d.ritId === ritId) ?? semua[0];
-      if (lama) {
-        await t
-          .request()
-          .input("id", sql.VarChar(16), lama.id)
-          .input("rit", sql.VarChar(16), ritId)
-          .query(`
-            UPDATE PMP_PenjadwalanDetail SET IsDeleted = 0, PenjadwalanID = @rit, ModifiedDate = GETDATE()
-            WHERE PenjadwalanDetailID = @id
-          `);
-        await catatAudit(
-          t,
-          "tambah",
-          "PMP_PenjadwalanDetail",
-          ritId,
-          ringkasDetail(lama),
-          { ...ringkasDetail(lama), PenjadwalanID: ritId, IsDeleted: false },
-          oleh
-        );
-        return;
-      }
-
-      // Baris baru: ID = '01' + (maks + 1), MAX dibaca terkunci tepat sebelum INSERT.
-      const idBaru = await denganUlangBentrok(async () => {
-        const m = await t.request().query(`
-          SELECT MAX(CAST(SUBSTRING(PenjadwalanDetailID, 3, 20) AS BIGINT)) AS Maks
-          FROM PMP_PenjadwalanDetail WITH (UPDLOCK, HOLDLOCK)
-          WHERE LEFT(PenjadwalanDetailID, 2) = '01'
-        `);
-        const maks = (m.recordset as { Maks: unknown }[])[0]?.Maks;
-        const id = idDetailBerikut(maks == null ? null : BigInt(String(maks)));
-        await t
-          .request()
-          .input("id", sql.VarChar(16), id)
-          .input("rit", sql.VarChar(16), ritId)
-          .input("p", sql.VarChar(16), pemesananId)
-          .query(`
-            INSERT INTO PMP_PenjadwalanDetail (PenjadwalanDetailID, PenjadwalanID, PemesananID, IsDeleted, ModifiedDate)
-            VALUES (@id, @rit, @p, 0, GETDATE())
-          `);
-        return id;
-      });
       await catatAudit(
         t,
         "tambah",
         "PMP_PenjadwalanDetail",
         ritId,
-        null,
-        { PenjadwalanDetailID: idBaru, PenjadwalanID: ritId, PemesananID: pemesananId, IsDeleted: false },
+        ringkasDetail(lama),
+        { ...ringkasDetail(lama), PenjadwalanID: ritId, IsDeleted: false },
         oleh
       );
-    },
-    sql.ISOLATION_LEVEL.SERIALIZABLE
-  );
+      return;
+    }
+
+    // Baris baru: ID = '01' + (maks + 1). MAX dibaca biasa tepat sebelum INSERT
+    // (LIKE '01%' = LEFT(..,2) = '01' tetapi bisa seek); bentrok PK → ulang.
+    const idBaru = await denganUlangBentrok(async () => {
+      const m = await t.request().query(`
+        SELECT MAX(CAST(SUBSTRING(PenjadwalanDetailID, 3, 20) AS BIGINT)) AS Maks
+        FROM PMP_PenjadwalanDetail
+        WHERE PenjadwalanDetailID LIKE '01%'
+      `);
+      const maks = (m.recordset as { Maks: unknown }[])[0]?.Maks;
+      const id = idDetailBerikut(maks == null ? null : BigInt(String(maks)));
+      await t
+        .request()
+        .input("id", sql.VarChar(16), id)
+        .input("rit", sql.VarChar(16), ritId)
+        .input("p", sql.VarChar(16), pemesananId)
+        .query(`
+          INSERT INTO PMP_PenjadwalanDetail (PenjadwalanDetailID, PenjadwalanID, PemesananID, IsDeleted, ModifiedDate)
+          VALUES (@id, @rit, @p, 0, GETDATE())
+        `);
+      return id;
+    });
+    await catatAudit(
+      t,
+      "tambah",
+      "PMP_PenjadwalanDetail",
+      ritId,
+      null,
+      { PenjadwalanDetailID: idBaru, PenjadwalanID: ritId, PemesananID: pemesananId, IsDeleted: false },
+      oleh
+    );
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -486,26 +516,29 @@ export async function samakanQtyPesanan(
         SELECT PemesananID, BalokKecilPesanan, BalokBesarPesanan, JumlahTotal, 'samakan'
         FROM PMP_Pemesanan
         WHERE PemesananID = @p
-          AND NOT EXISTS (SELECT 1 FROM DashboardPemesananSalinanBalok WITH (UPDLOCK, HOLDLOCK) WHERE PemesananID = @p)
+          AND NOT EXISTS (SELECT 1 FROM DashboardPemesananSalinanBalok WHERE PemesananID = @p)
       `);
 
-    // Selalu tulis semua kolom (idempoten) — `berubah` tidak menimbang JumlahPesanan.
-    const h = hitungSamakanQty(qtyDariBaris(p));
+    // Qty selalu ditulis (idempoten) — `berubah` tidak menimbang JumlahPesanan.
+    // Kolom *Total hanya bila ERP sudah mengisinya (JumlahTotal lama ≠ 0).
+    const qty = qtyDariBaris(p);
+    const h = hitungSamakanQty(qty);
+    const denganTotal = perluHitungTotal(qty.jumlahTotal);
     const dec = () => sql.Decimal(23, 4);
     const req = t
       .request()
       .input("p", sql.VarChar(16), pemesananId)
       .input("kecil", dec(), h.kecil)
       .input("besar", dec(), h.besar)
-      .input("jumlah", dec(), h.jumlah)
-      .input("kecilTotal", dec(), h.kecilTotal)
-      .input("besarTotal", dec(), h.besarTotal)
-      .input("jumlahTotal", dec(), h.jumlahTotal);
+      .input("jumlah", dec(), h.jumlah);
+    if (denganTotal) {
+      req.input("kecilTotal", dec(), h.kecilTotal).input("besarTotal", dec(), h.besarTotal).input("jumlahTotal", dec(), h.jumlahTotal);
+    }
     if (kodeErp != null) req.input("alasan", sql.VarChar(16), kodeErp);
     await req.query(`
       UPDATE PMP_Pemesanan
       SET BalokKecilPesanan = @kecil, BalokBesarPesanan = @besar, JumlahPesanan = @jumlah,
-          BalokKecilTotal = @kecilTotal, BalokBesarTotal = @besarTotal, JumlahTotal = @jumlahTotal,
+          ${denganTotal ? "BalokKecilTotal = @kecilTotal, BalokBesarTotal = @besarTotal, JumlahTotal = @jumlahTotal," : ""}
           ${kodeErp != null ? "AlasanBedaRealisasi = @alasan," : ""}
           ModifiedDate = GETDATE()
       WHERE PemesananID = @p
@@ -520,7 +553,7 @@ export async function samakanQtyPesanan(
       .input("olehId", sql.VarChar(64), oleh.id)
       .input("olehNama", sql.NVarChar(100), oleh.nama)
       .query(`
-        UPDATE DashboardPemesananAlasanBedaBalok WITH (UPDLOCK, HOLDLOCK)
+        UPDATE DashboardPemesananAlasanBedaBalok
         SET Kategori = @kategori, Teks = @teks, KodeErp = @kodeErp, OlehID = @olehId, OlehNama = @olehNama, Pada = GETDATE()
         WHERE PemesananID = @p;
         IF @@ROWCOUNT = 0
@@ -538,18 +571,16 @@ export async function samakanQtyPesanan(
         BalokKecilPesanan: angka(p.BalokKecilPesanan),
         BalokBesarPesanan: angka(p.BalokBesarPesanan),
         JumlahPesanan: angka(p.JumlahPesanan),
-        BalokKecilTotal: angka(p.BalokKecilTotal),
-        BalokBesarTotal: angka(p.BalokBesarTotal),
-        JumlahTotal: angka(p.JumlahTotal),
+        ...(denganTotal
+          ? { BalokKecilTotal: angka(p.BalokKecilTotal), BalokBesarTotal: angka(p.BalokBesarTotal), JumlahTotal: angka(p.JumlahTotal) }
+          : {}),
         ...(kodeErp != null ? { AlasanBedaRealisasi: p.AlasanBedaRealisasi ?? null } : {}),
       },
       {
         BalokKecilPesanan: h.kecil,
         BalokBesarPesanan: h.besar,
         JumlahPesanan: h.jumlah,
-        BalokKecilTotal: h.kecilTotal,
-        BalokBesarTotal: h.besarTotal,
-        JumlahTotal: h.jumlahTotal,
+        ...(denganTotal ? { BalokKecilTotal: h.kecilTotal, BalokBesarTotal: h.besarTotal, JumlahTotal: h.jumlahTotal } : {}),
         ...(kodeErp != null ? { AlasanBedaRealisasi: kodeErp } : {}),
         Alasan: { Kategori: kategori.kode, Teks: teksAlasan },
       },
@@ -591,7 +622,7 @@ export async function simpanUrutan(
       .input("rit", sql.VarChar(16), ritId)
       .query(`
         SELECT PemesananID, Urutan, Terkunci, UrutanSebelum
-        FROM DashboardPengirimanUrutanBalok WITH (UPDLOCK, HOLDLOCK)
+        FROM DashboardPengirimanUrutanBalok
         WHERE PenjadwalanID = @rit ORDER BY Urutan
       `);
     await t
@@ -651,7 +682,7 @@ export async function simpanCatatanRit(
     const lama = await t
       .request()
       .input("rit", sql.VarChar(16), ritId)
-      .query(`SELECT Catatan FROM DashboardPengirimanCatatanBalok WITH (UPDLOCK, HOLDLOCK) WHERE PenjadwalanID = @rit`);
+      .query(`SELECT Catatan FROM DashboardPengirimanCatatanBalok WHERE PenjadwalanID = @rit`);
     const sebelum = (lama.recordset as { Catatan: string }[])[0]?.Catatan ?? null;
     const req = t
       .request()
@@ -699,7 +730,7 @@ export async function tandaiSelesaiMuat(
       .input("rit", sql.VarChar(16), ritId)
       .query(`
         SELECT DitandaiOlehID, DitandaiPada, DibatalkanOlehID, DibatalkanPada
-        FROM DashboardPengirimanSelesaiMuatBalok WITH (UPDLOCK, HOLDLOCK) WHERE PenjadwalanID = @rit
+        FROM DashboardPengirimanSelesaiMuatBalok WHERE PenjadwalanID = @rit
       `);
     const b = (lama.recordset as Record<string, unknown>[])[0];
     if (b && b.DibatalkanPada == null) throw new AppError(PESAN_SELESAI_MUAT);
@@ -780,7 +811,7 @@ export async function simpanAmbangBalok(
   await dalamTransaksi(kode, tx, async (t) => {
     const lama = await t
       .request()
-      .query(`SELECT AmbangJson FROM DashboardKesimpulanAmbangBalok WITH (UPDLOCK, HOLDLOCK) WHERE Id = 1`);
+      .query(`SELECT AmbangJson FROM DashboardKesimpulanAmbangBalok WHERE Id = 1`);
     const sebelum = (lama.recordset as { AmbangJson: string }[])[0]?.AmbangJson ?? null;
     const req = t.request().input("json", sql.NVarChar(sql.MAX), json).input("oleh", sql.VarChar(64), oleh.id);
     if (sebelum != null) {
