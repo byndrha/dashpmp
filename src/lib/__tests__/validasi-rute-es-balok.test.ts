@@ -16,6 +16,10 @@ import {
 } from "@/lib/validasi-rute-es-balok/aturan";
 import { KATEGORI_ALASAN, KODE_ERP_ALASAN } from "@/lib/validasi-rute-es-balok/alasan";
 import { masukanAnalisis, teksBagikan } from "@/lib/validasi-rute-es-balok/susun";
+import { jalurPenjualanEsBalok, masukanKesimpulanEsBalok, saringTemuanEsBalok } from "@/lib/validasi-rute-es-balok/kesimpulan";
+import { nilaiKesimpulan } from "@/lib/kesimpulan/aturan";
+import { AMBANG_BAWAAN } from "@/lib/kesimpulan/ambang";
+import type { Temuan } from "@/lib/kesimpulan/tipe";
 import type { PesananValidasi, RitValidasi } from "@/lib/queries/validasi-rute-es-balok";
 
 // Fixture bersama: rit "AE 9374 US" kapasitas 250, n pesanan Kecil 10 / Besar 5
@@ -213,4 +217,72 @@ test("teksBagikan: baris persis", () => {
   assert.equal(tanpa[1], "Sopir: -");
   assert.equal(tanpa[2], "Muatan: 20 / - balok setara");
   assert.equal(tanpa.length, 4);
+});
+
+test("saringTemuanEsBalok membuang inspeksi & satpam", () => {
+  const t = [{ bahasan: "inspeksi", pihak: "satpam" }, { bahasan: "perilaku", pihak: "driver" }] as unknown as Temuan[];
+  assert.equal(saringTemuanEsBalok(t).length, 1);
+});
+
+test("kesimpulan Es Balok tanpa perjalanan tidak melempar", () => {
+  const k = nilaiKesimpulan(
+    masukanKesimpulanEsBalok({ rit: ritContoh(2), perjalanan: null, analisis: null, masukanAnalisis: null, rencana: null, sekarang: "2026-12-12T10:00:00.000Z" }),
+    AMBANG_BAWAAN
+  );
+  assert.ok(Array.isArray(k.temuan));
+  assert.equal(k.status, "belum_berangkat");
+});
+
+test("masukanKesimpulanEsBalok: jadwal, muatan, estimasi, tiba", () => {
+  const keluar = Date.parse("2026-12-13T08:00:00+07:00");
+  const kembali = Date.parse("2026-12-13T11:00:00+07:00");
+  const m = masukanKesimpulanEsBalok({
+    rit: { ...ritContoh(2), selesaiMuat: { olehNama: "A", pada: "2026-12-13T00:50:00.000Z" } },
+    perjalanan: { keluar, kembali, keluarSebelumAwal: false, berhenti: [], jarakKm: 0 },
+    analisis: null,
+    masukanAnalisis: null,
+    rencana: { durasiMenit: 90 },
+    sekarang: "2026-12-13T05:00:00.000Z",
+  });
+  assert.equal(m.jadwal.berangkat, new Date(keluar).toISOString());
+  assert.equal(m.jadwal.jamJadwal, new Date(keluar).toISOString());
+  assert.equal(m.jadwal.selesaiMuat, "2026-12-13T00:50:00.000Z");
+  assert.equal(m.jadwal.mulaiMuat, null);
+  assert.equal(m.jadwal.estimasiKembali, new Date(keluar + 90 * 60_000).toISOString());
+  assert.deepEqual(m.jadwal.tiba, { jam: new Date(kembali).toISOString(), sumber: "OTOMATIS" });
+  assert.equal(m.jadwal.muatan, 40);
+  assert.equal(m.jadwal.kapasitas, 250);
+  assert.equal(m.jadwal.retur, 0);
+  assert.equal(m.adaDriver, false);
+  assert.equal(m.jumlahBan, 6);
+  assert.equal(m.jejak, null);
+  assert.deepEqual(m.catatan, { istirahat: [], bbm: [], sos: [], terkendala: [] });
+});
+
+test("masukanKesimpulanEsBalok: belum berangkat memakai 00.00 WIB tanggal rit; retur dihitung setara", () => {
+  const rit = ritContoh(1);
+  rit.pesanan[0].kecilRetur = 2;
+  rit.pesanan[0].besarRetur = 1;
+  const m = masukanKesimpulanEsBalok({ rit, perjalanan: null, analisis: null, masukanAnalisis: null, rencana: null, sekarang: "2026-12-13T01:00:00.000Z" });
+  assert.equal(m.jadwal.jamJadwal, "2026-12-12T17:00:00.000Z");
+  assert.equal(m.jadwal.berangkat, null);
+  assert.equal(m.jadwal.estimasiKembali, null);
+  assert.equal(m.jadwal.tiba, null);
+  assert.equal(m.jadwal.retur, 4);
+});
+
+test("jalurPenjualanEsBalok: jejak dulu, rencana sebagai cadangan, dikurangi merata", () => {
+  const j = jalurPenjualanEsBalok({ titik: [[1, 2], [3, 4]], waktu: [10, 20] }, [[9, 9], [8, 8]]);
+  assert.deepEqual(j.jalur, [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }]);
+  assert.deepEqual(j.waktu, [10, 20]);
+  const r = jalurPenjualanEsBalok(null, [[111, -7], [112, -8]]);
+  assert.deepEqual(r.jalur, [{ lat: -7, lng: 111 }, { lat: -8, lng: 112 }]);
+  assert.deepEqual(r.waktu, [null, null]);
+  const besar = Array.from({ length: 4000 }, (_, i): [number, number] => [i, i]);
+  const k = jalurPenjualanEsBalok({ titik: besar, waktu: besar.map((_, i) => i) }, null);
+  assert.equal(k.jalur.length, 1500);
+  assert.equal(k.jalur[0].lat, 0);
+  assert.equal(k.jalur[1499].lat, 3999);
+  assert.equal(k.waktu.length, 1500);
+  assert.deepEqual(jalurPenjualanEsBalok(null, null), { jalur: [], waktu: [] });
 });

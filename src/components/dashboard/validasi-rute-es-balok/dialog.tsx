@@ -7,7 +7,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, Loader2, RotateCw, Truck, UserRound } from "lucide-react";
+import { AlertTriangle, ClipboardCheck, Loader2, RotateCw, TrendingUp, Truck, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -23,13 +23,17 @@ import type {
   usulanUrutanEsBalok,
 } from "@/lib/validasi-rute-es-balok-handlers";
 import { bolehUbahIsi, type UrutanSimpan } from "@/lib/validasi-rute-es-balok/aturan";
+import type { AmbangKesimpulan } from "@/lib/kesimpulan/ambang";
+import { jalurPenjualanEsBalok, masukanKesimpulanEsBalok } from "@/lib/validasi-rute-es-balok/kesimpulan";
 import { masukanAnalisis } from "@/lib/validasi-rute-es-balok/susun";
-import type { TujuanPeta } from "./peta";
+import type { PenandaPenjualanEsBalok, TujuanPeta } from "./peta";
 import { RingkasanRit } from "./ringkasan";
 import { DaftarTujuanEsBalok } from "./daftar-tujuan";
 import { LogPergerakanEsBalok, type FokusPeta } from "./log-pergerakan";
 import { MenuAksiPesanan, TambahPesanan } from "./aksi-isi";
 import { CatatanRit } from "./catatan";
+import { KesimpulanEsBalok } from "./kesimpulan";
+import { PenjualanEsBalok } from "./penjualan";
 import { KruRit } from "./kru";
 import { TombolSamakanQty } from "./samakan-qty";
 import { SelesaiMuatKontrol } from "./selesai-muat";
@@ -189,7 +193,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
     [ritId, muatUlang, onBerubah]
   );
 
-  const analisis = useMemo(() => {
+  const hitung = useMemo(() => {
     if (!data) return null;
     const m = masukanAnalisis({
       pesanan: data.rit.pesanan,
@@ -199,8 +203,35 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
       pabrik: data.pabrik,
       rencana: data.rencana?.geometry ?? null,
     });
-    return m ? analisisJejak(m) : null;
+    return { m, analisis: m ? analisisJejak(m) : null };
   }, [data]);
+  const analisis = hitung?.analisis ?? null;
+  const maAnalisis = hitung?.m ?? null;
+
+  // Laci kanan di atas peta: satu aktif (Kesimpulan atau Penjualan), tertutup awalnya.
+  const [laci, setLaci] = useState<"kesimpulan" | "penjualan" | null>(null);
+  // Penjualan dipasang sejak pertama dibuka agar data & filternya tidak hilang saat berganti laci.
+  const [penjualanDibuka, setPenjualanDibuka] = useState(false);
+  const [penandaJual, setPenandaJual] = useState<PenandaPenjualanEsBalok[]>([]);
+  const bukaLaci = (l: "kesimpulan" | "penjualan") => {
+    setLaci((s) => (s === l ? null : l));
+    if (l === "penjualan") setPenjualanDibuka(true);
+  };
+  const masukanKesimpulan = useMemo(
+    () =>
+      data && milikRit
+        ? masukanKesimpulanEsBalok({
+            rit: data.rit,
+            perjalanan: data.perjalanan,
+            analisis,
+            masukanAnalisis: maAnalisis,
+            rencana: data.rencana,
+            sekarang: new Date(milikRit.pada).toISOString(),
+          })
+        : null,
+    [data, milikRit, analisis, maAnalisis]
+  );
+  const jalurJual = useMemo(() => jalurPenjualanEsBalok(maAnalisis, data?.rencana?.geometry ?? null), [maAnalisis, data]);
 
   // Urutan tampil: sunting lokal bila masih berlaku, kalau tidak dari data.
   const keadaanUrutan = useMemo<KeadaanUrutan | null>(() => {
@@ -288,7 +319,14 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 </span>
               )}
               {/* Slot aksi header: tombol Bagikan (Task 10) dan laci Kesimpulan/Penjualan (Task 9). */}
-              <div data-slot="aksi-header" className="ml-auto flex items-center gap-1" />
+              <div data-slot="aksi-header" className="ml-auto flex items-center gap-1">
+                <Button size="xs" variant={laci === "kesimpulan" ? "secondary" : "outline"} aria-pressed={laci === "kesimpulan"} onClick={() => bukaLaci("kesimpulan")}>
+                  <ClipboardCheck /> Kesimpulan
+                </Button>
+                <Button size="xs" variant={laci === "penjualan" ? "secondary" : "outline"} aria-pressed={laci === "penjualan"} onClick={() => bukaLaci("penjualan")}>
+                  <TrendingUp /> Penjualan
+                </Button>
+              </div>
               <CatatanRit
                 key={`${rit.id}:${rit.catatan?.pada ?? ""}`}
                 awal={rit.catatan?.teks ?? ""}
@@ -320,7 +358,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 analisis={analisis}
                 posisiTruk={posisiTruk}
                 fokus={fokus}
-                penanda={[]}
+                penanda={laci === "penjualan" ? penandaJual : []}
                 ruangKiri={layarLebar ? LEBAR_PANEL + 12 : 0}
                 refit={0}
               />
@@ -420,6 +458,54 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                   <Judul>Log pergerakan</Judul>
                   <LogPergerakanEsBalok analisis={analisis} adaGps={data.posisi != null} onFokus={onFokus} />
                 </section>
+              </div>
+            </div>
+            {/* Laci kanan: meluncur di atas peta; yang tidak aktif disembunyikan (tetap terpasang). */}
+            <div
+              inert={laci === null}
+              className={cn(
+                "absolute inset-y-2 right-2 z-20 flex w-[min(380px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border bg-card/95 shadow-2xl backdrop-blur transition-transform duration-200",
+                laci === null && "pointer-events-none translate-x-[calc(100%+1rem)]"
+              )}
+            >
+              <div className="flex items-center justify-between border-b px-3 py-1.5">
+                <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                  {laci === "penjualan" ? "Penjualan" : "Kesimpulan"}
+                </span>
+                <Button size="icon-xs" variant="ghost" aria-label="Tutup laci" onClick={() => setLaci(null)}>
+                  <X />
+                </Button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                <div hidden={laci !== "kesimpulan"}>
+                  {masukanKesimpulan && (
+                    <KesimpulanEsBalok
+                      masukan={masukanKesimpulan}
+                      ambang={data.ambang}
+                      sibuk={terkunciTulis}
+                      simpanAmbang={(a: AmbangKesimpulan) => tulis(() => actions.simpanAmbangEsBalokAction(a), { sukses: "Ambang disimpan" })}
+                      onFokus={onFokus}
+                    />
+                  )}
+                </div>
+                <div hidden={laci !== "penjualan"}>
+                  {penjualanDibuka && (
+                    <PenjualanEsBalok
+                      key={ritId}
+                      aktif={laci === "penjualan"}
+                      ritId={ritId}
+                      tanggal={rit.tanggal}
+                      jalur={jalurJual.jalur}
+                      waktuJalur={jalurJual.waktu}
+                      kapasitas={rit.kapasitas}
+                      muatan={rit.pesanan.reduce((n, p) => n + p.setara, 0)}
+                      ambang={data.ambang}
+                      muat={actions.muatPenjualanEsBalokAction}
+                      onFokus={onFokus}
+                      onPenanda={setPenandaJual}
+                    />
+                  )}
+                </div>
               </div>
             </div>
           </div>
