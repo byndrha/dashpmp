@@ -12,6 +12,30 @@ export function bolehBatalSelesaiMuat(sudahKeluarPabrik: boolean): boolean {
   return !sudahKeluarPabrik;
 }
 
+const idKru = (v: string | null | undefined): string | null => {
+  const s = typeof v === "string" ? v.trim() : "";
+  return s || null;
+};
+
+/**
+ * Ubah kru rit: hanya sopir/kernet yang DIGANTI (dibanding kepala rit, setelah
+ * trim; kosong = null) yang perlu dicek aktif di PMP_Sopir, dan aturan
+ * sopir ≠ kernet hanya berlaku bila salah satunya diganti — kru lama yang
+ * sudah nonaktif boleh dibiarkan.
+ */
+export function rencanaUbahKru(
+  lama: { sopirId: string | null; kernetId: string | null },
+  baru: { sopirId: string | null; kernetId: string | null }
+): { sopirGanti: boolean; kernetGanti: boolean; perluCek: string[]; bentrok: boolean } {
+  const sopir = idKru(baru.sopirId);
+  const kernet = idKru(baru.kernetId);
+  const sopirGanti = sopir !== idKru(lama.sopirId);
+  const kernetGanti = kernet !== idKru(lama.kernetId);
+  const perluCek = [sopirGanti ? sopir : null, kernetGanti ? kernet : null].filter((v): v is string => !!v);
+  const bentrok = (sopirGanti || kernetGanti) && !!sopir && sopir === kernet;
+  return { sopirGanti, kernetGanti, perluCek, bentrok };
+}
+
 export interface QtyPesanan {
   kecilPesanan: number | null;
   besarPesanan: number | null;

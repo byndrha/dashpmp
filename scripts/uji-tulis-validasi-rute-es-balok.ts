@@ -24,6 +24,8 @@ import {
 } from "../src/lib/queries/validasi-rute-es-balok";
 import {
   keluarkanPesanan,
+  simpanUrutan,
+  ubahKruRit,
   pindahPesanan,
   samakanQtyPesanan,
   tambahPesanan,
@@ -116,6 +118,8 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
   for (const r of ritIds) {
     hasil[`versiRit:${r}`] = await versiRitSekarang(p, r);
     hasil[`selesaiMuat:${r}`] = await satu(`SELECT * FROM DashboardPengirimanSelesaiMuatBalok WHERE PenjadwalanID = @id`, r);
+    hasil[`kepala:${r}`] = await satu(`SELECT SopirID, KernetID, Catatan, ${sqlModified("ModifiedDate")} AS M FROM PMP_Penjadwalan WHERE PenjadwalanID = @id`, r);
+    hasil[`urutan:${r}`] = await satu(`SELECT * FROM DashboardPengirimanUrutanBalok WHERE PenjadwalanID = @id ORDER BY PemesananID`, r);
   }
   for (const id of pesananIds) {
     const [m] = await bacaPesananMentah(p, [id]);
@@ -233,7 +237,34 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
   console.log("Versi jalur baca = jalur tulis: OK");
 
   const pesananUji = [...new Set([p1, p2, p8, pT0, pN, pSama].filter((x): x is string => !!x))];
-  const ritUji = [A, B, ...(rit8 && rit8 !== B ? [rit8] : [])];
+  // Langkah 10: rit 30 hari terakhir yang sopir/kernetnya sudah nonaktif/tidak ada di PMP_Sopir.
+  const kruRes = await pool
+    .request()
+    .input("tgl", sql.Date, tanggal)
+    .query(`
+      SELECT TOP 1 j.PenjadwalanID FROM PMP_Penjadwalan j
+      LEFT JOIN PMP_Sopir s ON s.SopirID = j.SopirID
+      LEFT JOIN PMP_Sopir k ON k.SopirID = j.KernetID
+      WHERE ISNULL(j.IsDeleted, 0) = 0 AND j.Tanggal >= DATEADD(day, -30, @tgl) AND j.Tanggal < DATEADD(day, 2, @tgl)
+        AND ((NULLIF(LTRIM(RTRIM(j.SopirID)), '') IS NOT NULL AND (s.SopirID IS NULL OR s.IsDeleted = 1))
+          OR (NULLIF(LTRIM(RTRIM(j.KernetID)), '') IS NOT NULL AND (k.SopirID IS NULL OR k.IsDeleted = 1)))
+      ORDER BY j.Tanggal DESC
+    `);
+  const ritKru: string | null = (kruRes.recordset as { PenjadwalanID: string }[])[0]?.PenjadwalanID ?? null;
+  // Langkah 11: pesanan aktif di dua rit hidup bertanggal sama, keduanya tanpa Selesai Muat (data ERP kotor).
+  const gandaRes = await pool.request().query(`
+    SELECT TOP 1 d.PemesananID, MIN(d.PenjadwalanID) AS RitA, MAX(d.PenjadwalanID) AS RitB
+    FROM PMP_PenjadwalanDetail d
+    JOIN PMP_Penjadwalan j ON j.PenjadwalanID = d.PenjadwalanID AND ISNULL(j.IsDeleted, 0) = 0
+    WHERE ISNULL(d.IsDeleted, 0) = 0
+      AND NOT EXISTS (SELECT 1 FROM DashboardPengirimanSelesaiMuatBalok m WHERE m.PenjadwalanID = d.PenjadwalanID AND m.DibatalkanPada IS NULL)
+    GROUP BY d.PemesananID
+    HAVING COUNT(DISTINCT d.PenjadwalanID) > 1 AND MIN(CAST(j.Tanggal AS DATE)) = MAX(CAST(j.Tanggal AS DATE))
+  `);
+  const ganda = (gandaRes.recordset as { PemesananID: string; RitA: string; RitB: string }[])[0] ?? null;
+  console.log(`Langkah 10: rit kru nonaktif ${ritKru ?? "-"}; langkah 11: pesanan ganda ${ganda ? `${ganda.PemesananID} (${ganda.RitA}, ${ganda.RitB})` : "-"}`);
+
+  const ritUji = [...new Set([A, B, rit8, ritKru, ganda?.RitA, ganda?.RitB].filter((x): x is string => !!x))];
   const sebelum = await potret(pool, ritUji, pesananUji);
 
   // --- Uji di dalam transaksi yang di-ROLLBACK -----------------------------
@@ -410,6 +441,60 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
       return ket.join(" | ");
     });
 
+    const kepalaRit = async (id: string) =>
+      (
+        await tx.request().input("id", sql.VarChar(16), id).query(`SELECT SopirID, KernetID, Catatan, ${sqlModified("ModifiedDate")} AS M FROM PMP_Penjadwalan WHERE PenjadwalanID = @id`)
+      ).recordset[0] as { SopirID: string | null; KernetID: string | null; Catatan: string | null; M: string };
+
+    await langkah(9, "ubahKruRit hanya Catatan → kepala rit diperbarui + audit", async () => {
+      const k0 = await kepalaRit(B);
+      const a0 = await jumlahAudit(tx);
+      const v = await versiRitSekarang(tx, B);
+      await ukur("ubahKru", () => ubahKruRit(KODE, B, v, { sopirId: k0.SopirID, kernetId: k0.KernetID, catatanErp: "uji rollback" }, OLEH, tx));
+      const k1 = await kepalaRit(B);
+      pastikan(k1.Catatan === "uji rollback" && k1.M !== k0.M, `kepala ${JSON.stringify(k1)}`);
+      pastikan(k1.SopirID === k0.SopirID && k1.KernetID === k0.KernetID, `kru ikut berubah ${JSON.stringify(k0)} → ${JSON.stringify(k1)}`);
+      pastikan((await jumlahAudit(tx)) === a0 + 1, "audit tidak bertambah 1");
+      return `Catatan ${JSON.stringify(k0.Catatan)} → "uji rollback"; kru tetap ${JSON.stringify(k0.SopirID)}/${JSON.stringify(k0.KernetID)}`;
+    });
+
+    await langkah(10, "ubahKruRit rit dengan kru nonaktif, kru dikirim ulang + ubah Catatan → berhasil", async () => {
+      if (!ritKru) return "DILEWATI";
+      const k0 = await kepalaRit(ritKru);
+      const v = await versiRitSekarang(tx, ritKru);
+      await ukur("ubahKru", () => ubahKruRit(KODE, ritKru, v, { sopirId: k0.SopirID, kernetId: k0.KernetID, catatanErp: "uji rollback" }, OLEH, tx));
+      const k1 = await kepalaRit(ritKru);
+      pastikan(k1.Catatan === "uji rollback" && k1.SopirID === k0.SopirID && k1.KernetID === k0.KernetID, `kepala ${JSON.stringify(k1)}`);
+      return `${ritKru}: kru ${JSON.stringify(k0.SopirID)}/${JSON.stringify(k0.KernetID)} dibiarkan`;
+    });
+
+    await langkah(11, "pindahPesanan ke rit yang sudah memuat pesanan itu → ditolak", async () => {
+      if (!ganda) return "DILEWATI";
+      return harusDitolak(
+        () => versiRitSekarang(tx, ganda.RitA).then((v) => pindahPesanan(KODE, ganda.RitA, v, ganda.RitB, ganda.PemesananID, OLEH, tx)),
+        "sudah ada di rit tujuan"
+      );
+    });
+
+    await langkah(12, "simpanUrutan: tolak Selesai Muat & pesanan asing; simpan urutan rit sendiri", async () => {
+      // A sudah Selesai Muat (langkah 5).
+      await harusDitolak(
+        () => simpanUrutan(KODE, A, [{ pemesananId: p2, urutan: 1, terkunci: false, urutanSebelum: null }], OLEH, tx),
+        "Selesai Muat"
+      );
+      const isiB = (await bacaDetailRit(tx, B)).filter((d) => !d.terhapus).map((d) => d.pemesananId);
+      pastikan(isiB.length > 0, "rit B kosong");
+      await harusDitolak(
+        () => simpanUrutan(KODE, B, [{ pemesananId: p2, urutan: 1, terkunci: false, urutanSebelum: null }], OLEH, tx),
+        "tidak ada di rit ini"
+      );
+      const urutan = isiB.slice(0, 3).map((id, i) => ({ pemesananId: id, urutan: i + 1, terkunci: i === 0, urutanSebelum: null }));
+      await ukur("simpanUrutan", () => simpanUrutan(KODE, B, urutan, OLEH, tx));
+      const r = await tx.request().input("id", sql.VarChar(16), B).query(`SELECT PemesananID FROM DashboardPengirimanUrutanBalok WHERE PenjadwalanID = @id ORDER BY Urutan`);
+      pastikan(JSON.stringify((r.recordset as { PemesananID: string }[]).map((x) => x.PemesananID)) === JSON.stringify(urutan.map((u) => u.pemesananId)), "urutan tersimpan tidak cocok");
+      return `${urutan.length} baris urutan tersimpan untuk ${B}`;
+    });
+
     // Pesanan yang belum pernah terjadwal (tanpa baris detail sama sekali).
     await langkah(8, "tambahPesanan pesanan belum terjadwal → INSERT ID idDetailBerikut(max)", async () => {
       if (!p8 || !rit8) return "DILEWATI";
@@ -448,8 +533,8 @@ async function potret(p: Penjalan, ritIds: string[], pesananIds: string[]) {
 
   const lulus = hasil.filter((h) => h.status !== "GAGAL").length;
   const dilewati = hasil.filter((h) => h.status === "DILEWATI").length;
-  console.log(`LULUS ${lulus}/8${dilewati ? ` (${dilewati} dilewati)` : ""}`);
-  process.exit(lulus === 8 && sama && rollbackOk ? 0 : 1);
+  console.log(`LULUS ${lulus}/${hasil.length}${dilewati ? ` (${dilewati} dilewati)` : ""}`);
+  process.exit(lulus === hasil.length && hasil.length === 12 && sama && rollbackOk ? 0 : 1);
 })().catch((e) => {
   console.error(e);
   process.exit(1);

@@ -7,6 +7,7 @@ import {
   denganUlangBentrok,
   hitungSamakanQty,
   perluHitungTotal,
+  rencanaUbahKru,
   idDetailBerikut,
   perjalananRit,
   terapkanUrutan,
@@ -305,4 +306,16 @@ test("nilaiKesimpulanEsBalok: rit sudah berangkat dan bersih tidak bermasalah; h
     nilaiKesimpulanEsBalok(masukanKesimpulanEsBalok({ rit: ritContoh(1), perjalanan: null, analisis: null, masukanAnalisis: null, rencana: null, sekarang: "2026-12-13T01:00:00.000Z" }), AMBANG_BAWAAN).status,
     "belum_berangkat"
   );
+});
+
+test("rencanaUbahKru: kru lama tak diganti tidak dicek; trim; bentrok hanya bila ada yang diganti", () => {
+  // Hanya catatan berubah: sopir lama (mungkin nonaktif) dikirim ulang apa adanya.
+  assert.deepEqual(rencanaUbahKru({ sopirId: "0122 ", kernetId: "" }, { sopirId: "0122", kernetId: null }), {
+    sopirGanti: false, kernetGanti: false, perluCek: [], bentrok: false,
+  });
+  // Ganti kernet saja → hanya kernet dicek.
+  assert.deepEqual(rencanaUbahKru({ sopirId: "0122", kernetId: null }, { sopirId: "0122", kernetId: "0150" }).perluCek, ["0150"]);
+  // Data lama sopir = kernet dibiarkan → bukan bentrok; mengganti salah satu jadi sama → bentrok.
+  assert.equal(rencanaUbahKru({ sopirId: "01", kernetId: "01" }, { sopirId: "01", kernetId: "01" }).bentrok, false);
+  assert.equal(rencanaUbahKru({ sopirId: "01", kernetId: "02" }, { sopirId: "01", kernetId: "01" }).bentrok, true);
 });

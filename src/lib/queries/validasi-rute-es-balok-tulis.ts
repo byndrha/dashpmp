@@ -59,6 +59,7 @@ import {
   denganUlangBentrok,
   hitungSamakanQty,
   idDetailBerikut,
+  rencanaUbahKru,
   type UrutanSimpan,
 } from "@/lib/validasi-rute-es-balok/aturan";
 import { KATEGORI_ALASAN, KODE_ERP_ALASAN } from "@/lib/validasi-rute-es-balok/alasan";
@@ -313,27 +314,32 @@ export async function ubahKruRit(
   const kernetId = teksAtauNull(data.kernetId);
   const catatan = teksAtauNull(data.catatanErp);
   if (catatan && catatan.length > 128) throw new AppError("Catatan ERP maksimal 128 karakter");
-  if (sopirId && kernetId && sopirId === kernetId) throw new AppError("Sopir dan kernet tidak boleh orang yang sama");
 
   await dalamTransaksi(kode, tx, async (t) => {
     const { kepala } = await kunciRitBerversi(t, ritId, versi);
-    const ids = [sopirId, kernetId].filter((v): v is string => !!v);
+    // Hanya sopir/kernet yang DIGANTI yang divalidasi: kru sekarang yang sudah
+    // nonaktif di PMP_Sopir tetap boleh dibiarkan (mis. saat hanya ubah catatan).
+    const { sopirGanti, kernetGanti, perluCek: ids, bentrok } = rencanaUbahKru(kepala, { sopirId, kernetId });
+    if (bentrok) throw new AppError("Sopir dan kernet tidak boleh orang yang sama");
     if (ids.length > 0) {
       const req = t.request();
       const r = await jalankan(
         req,
         `SELECT SopirID FROM PMP_Sopir WHERE ISNULL(IsDeleted, 0) = 0 AND SopirID IN (${inputDaftar(req, ids, "s")});`
       );
-      const ada = new Set((r.recordset as { SopirID: string }[]).map((s) => String(s.SopirID)));
+      const ada = new Set((r.recordset as { SopirID: string }[]).map((s) => String(s.SopirID).trim()));
       if (ids.some((id) => !ada.has(id))) throw new AppError("Sopir/kernet tidak ditemukan");
     }
+    // Yang tidak diganti ditulis ulang persis seperti nilai ERP sekarang.
+    const sopirTulis = sopirGanti ? sopirId : kepala.sopirId;
+    const kernetTulis = kernetGanti ? kernetId : kepala.kernetId;
     // PMP_Penjadwalan.Catatan = varchar(128) di ketiga PT (dicek INFORMATION_SCHEMA).
     const r = await jalankan(
       t
         .request()
         .input("id", sql.VarChar(16), ritId)
-        .input("sopir", sql.VarChar(16), sopirId)
-        .input("kernet", sql.VarChar(16), kernetId)
+        .input("sopir", sql.VarChar(16), sopirTulis)
+        .input("kernet", sql.VarChar(16), kernetTulis)
         .input("catatan", sql.VarChar(128), catatan),
       `UPDATE PMP_Penjadwalan
        SET SopirID = @sopir, KernetID = @kernet, Catatan = @catatan, ModifiedDate = GETDATE()
@@ -348,7 +354,7 @@ export async function ubahKruRit(
       "PMP_Penjadwalan",
       ritId,
       { SopirID: kepala.sopirId, KernetID: kepala.kernetId, Catatan: kepala.catatan, ModifiedDate: modifiedKepala(kepala).ModifiedDate },
-      { SopirID: sopirId, KernetID: kernetId, Catatan: catatan, ModifiedDate: baru.ModifiedDate },
+      { SopirID: sopirTulis, KernetID: kernetTulis, Catatan: catatan, ModifiedDate: baru.ModifiedDate },
       oleh
     );
   });
@@ -429,6 +435,12 @@ export async function pindahPesanan(
     // Hanya baris aktif di rit asal; baris pesanan yang sama di rit lain (data ERP kotor) dibiarkan.
     const baris = detail.filter((d) => d.pemesananId === pemesananId && !d.terhapus);
     if (baris.length === 0) throw new AppError("Pesanan tidak ada di rit ini");
+    const diTujuan = await jalankan(
+      t.request().input("tujuan", sql.VarChar(16), ritTujuan).input("p", sql.VarChar(16), pemesananId),
+      `SELECT TOP 1 1 AS Ada FROM PMP_PenjadwalanDetail
+       WHERE PenjadwalanID = @tujuan AND PemesananID = @p AND ISNULL(IsDeleted, 0) = 0;`
+    );
+    if (diTujuan.recordset.length > 0) throw new AppError("Pesanan sudah ada di rit tujuan");
 
     const req = t.request().input("tujuan", sql.VarChar(16), ritTujuan).input("asal", sql.VarChar(16), ritAsal);
     const ubah = await jalankan(
@@ -473,19 +485,24 @@ export async function tambahPesanan(
     // Semua baris detail pesanan ini di rit mana pun (tanpa kunci; lihat atas).
     const dRes = await jalankan(
       t.request().input("p", sql.VarChar(16), pemesananId),
-      `SELECT PenjadwalanDetailID, PenjadwalanID, PemesananID, ISNULL(IsDeleted, 0) AS Terhapus
-       FROM PMP_PenjadwalanDetail
-       WHERE PemesananID = @p
-       ORDER BY PenjadwalanDetailID DESC;`
+      `SELECT d.PenjadwalanDetailID, d.PenjadwalanID, d.PemesananID, ISNULL(d.IsDeleted, 0) AS Terhapus,
+              CASE WHEN j.PenjadwalanID IS NOT NULL AND ISNULL(j.IsDeleted, 0) = 0 THEN 1 ELSE 0 END AS RitHidup
+       FROM PMP_PenjadwalanDetail d
+       LEFT JOIN PMP_Penjadwalan j ON j.PenjadwalanID = d.PenjadwalanID
+       WHERE d.PemesananID = @p
+       ORDER BY d.PenjadwalanDetailID DESC;`
     );
-    const semua: DetailRit[] = (dRes.recordset as Record<string, unknown>[]).map((d) => ({
+    const baris = dRes.recordset as Record<string, unknown>[];
+    const semua: DetailRit[] = baris.map((d) => ({
       id: String(d.PenjadwalanDetailID),
       ritId: d.PenjadwalanID == null ? null : String(d.PenjadwalanID),
       pemesananId: String(d.PemesananID),
       terhapus: !!d.Terhapus,
       stempel: "",
     }));
-    const aktif = semua.filter((d) => !d.terhapus);
+    // Baris aktif di rit yang terhapus/tidak ada tidak dihitung (sama dengan getPesananBelumTerjadwal).
+    const ritHidup = new Set(baris.filter((d) => d.RitHidup).map((d) => String(d.PenjadwalanDetailID)));
+    const aktif = semua.filter((d) => !d.terhapus && ritHidup.has(d.id));
     if (aktif.some((d) => d.ritId === ritId)) throw new AppError("Pesanan sudah ada di rit ini");
     if (aktif.length > 0) throw new AppError("Pesanan sudah ada di rit lain");
 
@@ -700,6 +717,11 @@ export async function simpanUrutan(
 
   await dalamTransaksi(kode, tx, async (t) => {
     await pastikanRitAda(t, ritId);
+    await tolakBilaSelesaiMuat(t, ritId);
+    if (daftar.length > 0) {
+      const isi = new Set((await bacaDetailRit(t, ritId, denganLockTimeout)).filter((d) => !d.terhapus).map((d) => d.pemesananId));
+      if (daftar.some((u) => !isi.has(u.pemesananId))) throw new AppError("Urutan memuat pesanan yang tidak ada di rit ini");
+    }
     const lama = await jalankan(
       t.request().input("rit", sql.VarChar(16), ritId),
       `SELECT PemesananID, Urutan, Terkunci, UrutanSebelum
