@@ -69,6 +69,7 @@ const MAKS_TUJUAN_OPTIMASI = 40;
 const MAKS_TITIK_JALUR = 5000;
 const MAKS_URUTAN = 200;
 const M_PER_DERAJAT_LAT = 111_320;
+const JEDA_JENDELA_MS = 15 * 60_000;
 
 // ---------------------------------------------------------------------------
 // Validasi masukan (argumen server action bisa apa saja dari klien)
@@ -122,13 +123,18 @@ async function gpsRit(kode: KodeEsBalok, rit: RitValidasi): Promise<GpsRit> {
   if (!posisi) return { pabrik, posisi: null, jejak: [], perjalanan: null };
   try {
     const jejak = await jejakDiperluas(perusahaanId, posisi, rit.tanggal, pabrik);
+    const awalHari = Date.parse(`${rit.tanggal}T00:00:00+07:00`);
     let perjalanan: Perjalanan | null = null;
     if (pabrik) {
-      const awalHari = Date.parse(`${rit.tanggal}T00:00:00+07:00`);
       const { hariIni } = pisahPerjalananHari(deteksiPerjalanan(jejak, pabrik), awalHari);
       perjalanan = perjalananRit(hariIni, rit.urutanRit, rit.id);
     }
-    return { pabrik, posisi, jejak, perjalanan };
+    // Deteksi memakai jejak diperluas penuh; yang dikirim ke klien hanya
+    // jendela perjalanan ±15 menit (tanpa perjalanan: hari rit 00.00–24.00 WIB).
+    const [dari, sampai] = perjalanan
+      ? [perjalanan.keluar - JEDA_JENDELA_MS, (perjalanan.kembali ?? Date.now()) + JEDA_JENDELA_MS]
+      : [awalHari, awalHari + 24 * 3600_000];
+    return { pabrik, posisi, jejak: jejak.filter((t) => t.t >= dari && t.t <= sampai), perjalanan };
   } catch (err) {
     console.warn(`[validasi-rute-es-balok] jejak ${rit.kendaraanNama} gagal:`, err instanceof Error ? err.message : err);
     return { pabrik, posisi, jejak: [], perjalanan: null };
