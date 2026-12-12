@@ -50,7 +50,8 @@ const cacheJejak = new Map<string, { kedaluwarsa: number; jejak: TitikJejak[] }>
 const PABRIK_MS = 6 * 3600_000;
 const cachePabrik = new Map<number, { kedaluwarsa: number; titik: { lat: number; lng: number } | null }>();
 
-async function titikPabrik(perusahaanId: number) {
+/** Titik pabrik (ditebak dari titik kumpul truk), cache 6 jam. */
+export async function titikPabrik(perusahaanId: number) {
   const ada = cachePabrik.get(perusahaanId);
   if (ada && ada.kedaluwarsa > Date.now()) return ada.titik;
   const r = await getTitikKumpulKendaraan(perusahaanId);
@@ -132,9 +133,9 @@ export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denga
     // Rit kemarin — untuk mengenali perjalanan yang menyeberang tengah malam.
     denganJejak ? getPapanBalok(kode, tanggalKemarin) : Promise.resolve(null),
   ]);
-  // Salinan qty pesanan asli (best-effort, berjalan bersamaan dengan GPS):
-  // gagal hanya diberi peringatan, papan tetap tampil.
-  const salinan = simpanSalinanPesanan(kode, [
+  // Salinan qty pesanan asli (best-effort, tidak ditunggu): gagal hanya
+  // diberi peringatan, papan tidak pernah menunggu salinan.
+  void simpanSalinanPesanan(kode, [
     ...papan.kendaraan.flatMap((k) => k.rit.flatMap((r) => r.pesanan.map((p) => p.id))),
     ...papan.belumTerjadwal.map((p) => p.id),
   ]).catch((err) => {
@@ -187,6 +188,5 @@ export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denga
       })
     );
   }
-  await salinan;
   return { ...papan, pin, gps, kunjungan, denganJejak, pabrik, perjalanan, lanjutan };
 }

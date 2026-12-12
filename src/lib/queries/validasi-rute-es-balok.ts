@@ -9,6 +9,10 @@
 import { sql } from "@/lib/db";
 import { getCompanyPool } from "@/lib/db-company";
 import { AppError } from "@/lib/action-result";
+import { balokSetara } from "@/lib/balok-setara";
+import { gabungAmbang, type AmbangKesimpulan } from "@/lib/kesimpulan/ambang";
+import type { MitraKandidat, TempatOverture } from "@/lib/kesimpulan/penjualan";
+import { getPgPool } from "@/lib/pg";
 import { setaraPesanan } from "@/lib/queries/papan-pengiriman-es-balok";
 import { getPesananBalokHari, type KodeEsBalok, type PesananBalok } from "@/lib/queries/pemesanan-es-balok";
 import {
@@ -392,7 +396,8 @@ export async function getSopirEsBalok(kode: KodeEsBalok): Promise<{ id: string; 
     WHERE ISNULL(IsDeleted, 0) = 0 AND NULLIF(LTRIM(RTRIM(Nama)), '') IS NOT NULL
     ORDER BY Nama, SopirID
   `);
-  return (r.recordset as { SopirID: string; Nama: string }[]).map((s) => ({ id: String(s.SopirID), nama: s.Nama.trim() }));
+  // ID di-trim sama dengan getRitValidasi (teks()) supaya pilihan cocok dengan rit.sopirId/kernetId.
+  return (r.recordset as { SopirID: string; Nama: string }[]).map((s) => ({ id: String(s.SopirID).trim(), nama: s.Nama.trim() }));
 }
 
 /** Pesanan tanggal itu (tidak void/terhapus) yang belum punya detail aktif di rit mana pun, urut nama agen. */
@@ -436,4 +441,138 @@ export async function simpanSalinanPesanan(kode: KodeEsBalok, pesananIds: string
       if ((e as { number?: number } | null)?.number !== 2627) throw e;
     }
   }
+}
+
+/** Pin mitra (DashboardAgenLocation, DB utama) per AgenID — sama dengan pin Papan. */
+export async function getPinAgenEsBalok(
+  kode: KodeEsBalok,
+  agenIds: string[]
+): Promise<Record<string, { lat: number; lng: number }>> {
+  const ids = [...new Set(agenIds.filter(Boolean))];
+  const pin: Record<string, { lat: number; lng: number }> = {};
+  if (ids.length === 0) return pin;
+  const pool = await getCompanyPool(kode, "utama");
+  const baris = await queryPerId(pool, ids, `SELECT AgenID, Latitude, Longitude FROM DashboardAgenLocation WHERE AgenID IN ({IN})`);
+  for (const r of baris) {
+    if (r.Latitude != null && r.Longitude != null) pin[String(r.AgenID)] = { lat: Number(r.Latitude), lng: Number(r.Longitude) };
+  }
+  return pin;
+}
+
+/** Ambang Kesimpulan Es Balok (DashboardKesimpulanAmbangBalok), dirapikan gabungAmbang; galat/kosong → bawaan. */
+export async function getAmbangBalok(kode: KodeEsBalok): Promise<AmbangKesimpulan> {
+  try {
+    const pool = await getCompanyPool(kode, "utama");
+    const r = await pool.request().query(`SELECT AmbangJson FROM DashboardKesimpulanAmbangBalok WHERE Id = 1`);
+    const json = (r.recordset as { AmbangJson: string | null }[])[0]?.AmbangJson;
+    return gabungAmbang(json ? JSON.parse(json) : null);
+  } catch (err) {
+    console.warn("[validasi-rute-es-balok] ambang gagal dibaca, pakai bawaan:", err instanceof Error ? err.message : err);
+    return gabungAmbang(null);
+  }
+}
+
+export interface KotakWilayah {
+  latMin: number;
+  latMax: number;
+  lngMin: number;
+  lngMax: number;
+}
+
+const HARI_RIWAYAT = 180;
+
+/**
+ * Kandidat Penjualan Es Balok: agen ber-pin (DashboardAgenLocation) di dalam
+ * kotak, dengan tanggal pesanan 180 hari s.d. `tanggal` (satu tanggal per
+ * hari, terbaru dulu) dan rata-rata balok setara (realisasi − retur) per
+ * pesanan yang terealisasi. Agen pada `kecuali` tidak diikutkan.
+ */
+export async function getKandidatAgenEsBalok(
+  kode: KodeEsBalok,
+  kotak: KotakWilayah,
+  tanggal: string,
+  kecuali: Set<string>
+): Promise<MitraKandidat[]> {
+  const pool = await getCompanyPool(kode, "utama");
+  const r = await pool
+    .request()
+    .input("latMin", sql.Float, kotak.latMin)
+    .input("latMax", sql.Float, kotak.latMax)
+    .input("lngMin", sql.Float, kotak.lngMin)
+    .input("lngMax", sql.Float, kotak.lngMax)
+    .input("tgl", sql.DateTime, new Date(`${tanggal}T00:00:00Z`))
+    .query(`
+      SELECT a.AgenID, a.Nama, loc.Latitude, loc.Longitude,
+             (SELECT TOP 1 w.Nama FROM PMP_AgenDetail ad JOIN PMP_Wilayah w ON w.WilayahID = ad.RegionID
+              WHERE ad.AgenID = a.AgenID AND ISNULL(ad.IsDeleted, 0) = 0) AS Wilayah
+      FROM DashboardAgenLocation loc
+      JOIN PMP_Agen a ON a.AgenID = loc.AgenID
+      WHERE ISNULL(a.IsDeleted, 0) = 0
+        AND loc.Latitude BETWEEN @latMin AND @latMax AND loc.Longitude BETWEEN @lngMin AND @lngMax;
+      SELECT p.AgenID, CONVERT(varchar(10), p.Tanggal, 23) AS Tgl,
+             p.BalokKecilRealisasi, p.BalokBesarRealisasi, p.BalokKecilRetur, p.BalokBesarRetur
+      FROM PMP_Pemesanan p
+      WHERE ISNULL(p.IsDeleted, 0) = 0 AND ISNULL(p.IsVoid, 0) = 0
+        AND p.Tanggal >= DATEADD(DAY, -${HARI_RIWAYAT}, @tgl) AND p.Tanggal < DATEADD(DAY, 1, @tgl)
+        AND p.AgenID IN (
+          SELECT loc.AgenID FROM DashboardAgenLocation loc
+          WHERE loc.Latitude BETWEEN @latMin AND @latMax AND loc.Longitude BETWEEN @lngMin AND @lngMax
+        );
+    `);
+  const [agenRows, pesananRows] = r.recordsets as unknown as Record<string, unknown>[][];
+  const kumpul = new Map<string, { tgl: Set<string>; jumlah: number; n: number }>();
+  for (const p of pesananRows) {
+    const id = String(p.AgenID).trim();
+    let k = kumpul.get(id);
+    if (!k) kumpul.set(id, (k = { tgl: new Set(), jumlah: 0, n: 0 }));
+    k.tgl.add(String(p.Tgl));
+    const setara = Math.max(
+      0,
+      balokSetara(
+        (angkaAtauNull(p.BalokKecilRealisasi) ?? 0) - (angkaAtauNull(p.BalokKecilRetur) ?? 0),
+        (angkaAtauNull(p.BalokBesarRealisasi) ?? 0) - (angkaAtauNull(p.BalokBesarRetur) ?? 0)
+      )
+    );
+    // Pesanan belum terealisasi (setara 0) tidak ikut dirata-rata.
+    if (setara > 0) {
+      k.jumlah += setara;
+      k.n++;
+    }
+  }
+  return agenRows
+    .filter((a) => a.Latitude != null && a.Longitude != null && !kecuali.has(String(a.AgenID).trim()))
+    .map((a) => {
+      const id = String(a.AgenID).trim();
+      const k = kumpul.get(id);
+      return {
+        bpId: id,
+        nama: String(a.Nama ?? "Mitra tidak diketahui").trim(),
+        marketing: null,
+        lat: Number(a.Latitude),
+        lng: Number(a.Longitude),
+        tanggalPesanan: k ? [...k.tgl].sort().reverse() : [],
+        rataKantong: k && k.n > 0 ? k.jumlah / k.n : null,
+        wilayah: teks(a.Wilayah),
+        kecamatan: null,
+      };
+    });
+}
+
+/** Tempat Overture (Postgres) di dalam kotak dengan confidence ≥ batas — SQL sama dengan Kesimpulan Es Kristal. */
+export async function getTempatOvertureEsBalok(kotak: KotakWilayah, confidenceMin: number): Promise<TempatOverture[]> {
+  const r = await getPgPool().query<TempatOverture>(
+    `SELECT id, nama, kategori, confidence, lat, lng, alamat,
+            to_jsonb(t) ->> 'telepon' AS telepon, to_jsonb(t) ->> 'jam_buka' AS "jamBuka"
+     FROM tempat_overture t
+     WHERE lat BETWEEN $1 AND $2 AND lng BETWEEN $3 AND $4 AND confidence >= $5`,
+    [kotak.latMin, kotak.latMax, kotak.lngMin, kotak.lngMax, confidenceMin]
+  );
+  return r.rows.map((o) => ({
+    ...o,
+    confidence: Number(o.confidence),
+    lat: Number(o.lat),
+    lng: Number(o.lng),
+    telepon: o.telepon ?? null,
+    jamBuka: o.jamBuka ?? null,
+  }));
 }
