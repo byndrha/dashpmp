@@ -2,7 +2,9 @@
 // MasukanKesimpulan milik modul netral lib/kesimpulan; tanpa I/O.
 import type { AnalisisJejak, MasukanAnalisis } from "@/lib/analisis-jejak";
 import { balokSetara } from "@/lib/balok-setara";
-import type { MasukanKesimpulan, Temuan } from "@/lib/kesimpulan/tipe";
+import { nilaiKesimpulan, statusAkhir } from "@/lib/kesimpulan/aturan";
+import type { AmbangKesimpulan } from "@/lib/kesimpulan/ambang";
+import type { Kesimpulan, MasukanKesimpulan, Temuan } from "@/lib/kesimpulan/tipe";
 import type { Perjalanan } from "@/lib/pengiriman-es-balok/deteksi-perjalanan";
 import type { RitValidasi } from "@/lib/queries/validasi-rute-es-balok";
 
@@ -55,9 +57,19 @@ export function masukanKesimpulanEsBalok(d: {
   };
 }
 
-/** Es Balok tidak punya inspeksi satpam: buang bahasan inspeksi & pihak satpam. */
+/**
+ * Es Balok tidak punya inspeksi satpam maupun aplikasi driver: buang bahasan
+ * inspeksi, pihak satpam, dan temuan Health Check "tanpa driver".
+ */
 export function saringTemuanEsBalok(t: Temuan[]): Temuan[] {
-  return t.filter((x) => x.bahasan !== "inspeksi" && x.pihak !== "satpam");
+  return t.filter((x) => x.bahasan !== "inspeksi" && x.pihak !== "satpam" && x.kode !== "health_check");
+}
+
+/** Kesimpulan dengan temuan tersaring dan status dihitung ulang dari temuan itu. */
+export function nilaiKesimpulanEsBalok(m: MasukanKesimpulan, a: AmbangKesimpulan): Kesimpulan {
+  const k = nilaiKesimpulan(m, a);
+  const temuan = saringTemuanEsBalok(k.temuan);
+  return { ...k, temuan, status: m.jadwal.berangkat ? statusAkhir(temuan) : "belum_berangkat" };
 }
 
 const MAKS_TITIK_PENJUALAN = 1500;

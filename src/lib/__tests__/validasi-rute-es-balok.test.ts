@@ -16,7 +16,7 @@ import {
 } from "@/lib/validasi-rute-es-balok/aturan";
 import { KATEGORI_ALASAN, KODE_ERP_ALASAN } from "@/lib/validasi-rute-es-balok/alasan";
 import { masukanAnalisis, teksBagikan } from "@/lib/validasi-rute-es-balok/susun";
-import { jalurPenjualanEsBalok, masukanKesimpulanEsBalok, saringTemuanEsBalok } from "@/lib/validasi-rute-es-balok/kesimpulan";
+import { jalurPenjualanEsBalok, masukanKesimpulanEsBalok, nilaiKesimpulanEsBalok, saringTemuanEsBalok } from "@/lib/validasi-rute-es-balok/kesimpulan";
 import { nilaiKesimpulan } from "@/lib/kesimpulan/aturan";
 import { AMBANG_BAWAAN } from "@/lib/kesimpulan/ambang";
 import type { Temuan } from "@/lib/kesimpulan/tipe";
@@ -285,4 +285,24 @@ test("jalurPenjualanEsBalok: jejak dulu, rencana sebagai cadangan, dikurangi mer
   assert.equal(k.jalur[1499].lat, 3999);
   assert.equal(k.waktu.length, 1500);
   assert.deepEqual(jalurPenjualanEsBalok(null, null), { jalur: [], waktu: [] });
+});
+
+test("nilaiKesimpulanEsBalok: rit sudah berangkat dan bersih tidak bermasalah; health check tanpa driver dibuang", () => {
+  const keluar = Date.parse("2026-12-13T08:00:00+07:00");
+  const m = masukanKesimpulanEsBalok({
+    rit: ritContoh(2),
+    perjalanan: { keluar, kembali: null, keluarSebelumAwal: false, berhenti: [], jarakKm: 0 },
+    analisis: null,
+    masukanAnalisis: null,
+    rencana: null,
+    sekarang: "2026-12-13T02:00:00.000Z",
+  });
+  assert.equal(nilaiKesimpulan(m, AMBANG_BAWAAN).status, "bermasalah"); // sebelum disaring: cek berangkat satpam
+  const k = nilaiKesimpulanEsBalok(m, AMBANG_BAWAAN);
+  assert.notEqual(k.status, "bermasalah");
+  assert.ok(!k.temuan.some((t) => t.kode === "health_check" || t.bahasan === "inspeksi"));
+  assert.equal(
+    nilaiKesimpulanEsBalok(masukanKesimpulanEsBalok({ rit: ritContoh(1), perjalanan: null, analisis: null, masukanAnalisis: null, rencana: null, sekarang: "2026-12-13T01:00:00.000Z" }), AMBANG_BAWAAN).status,
+    "belum_berangkat"
+  );
 });

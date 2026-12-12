@@ -82,17 +82,21 @@ function dariForm(f: Form): { ambang: AmbangKesimpulan } | { galat: string } {
     const n = Number(String(s ?? "").replace(",", "."));
     return s != null && s.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : null;
   };
+  // Batas atas: label "(0–1)" ≤ 1, label persen ≤ 100.
+  const maks = (label: string) => (label.includes("0–1") ? 1 : label.includes("%") ? 100 : Infinity);
   const hasil: Record<string, unknown> = {};
   for (const [k, bawaan] of Object.entries(AMBANG_BAWAAN)) {
     const label = KELOMPOK.flatMap((g) => g.isi).find((x) => x.kunci === k)?.label ?? k;
     if (typeof bawaan === "number") {
       const n = angka(f[k]);
       if (n == null) return { galat: `${label}: isi angka ≥ 0` };
+      if (n > maks(label)) return { galat: `${label}: tidak boleh lebih dari ${maks(label)}` };
       hasil[k] = n;
     } else {
       const b = angka(f[`${k}.baikMaks`]);
       const p = angka(f[`${k}.perhatianMaks`]);
       if (b == null || p == null) return { galat: `${label}: isi angka ≥ 0` };
+      if (p > maks(label)) return { galat: `${label}: tidak boleh lebih dari ${maks(label)}` };
       if (b > p) return { galat: `${label}: batas Baik tidak boleh melebihi batas Perhatian` };
       hasil[k] = { baikMaks: b, perhatianMaks: p };
     }

@@ -217,6 +217,13 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
     setLaci((s) => (s === l ? null : l));
     if (l === "penjualan") setPenjualanDibuka(true);
   };
+  // Jam sekarang untuk penilaian (tidak ikut waktu muat); diperbarui tiap menit saat dialog terbuka.
+  const [sekarang, setSekarang] = useState(() => Date.now());
+  useEffect(() => {
+    if (!buka) return;
+    const t = setInterval(() => setSekarang(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, [buka]);
   const masukanKesimpulan = useMemo(
     () =>
       data && milikRit
@@ -226,10 +233,10 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
             analisis,
             masukanAnalisis: maAnalisis,
             rencana: data.rencana,
-            sekarang: new Date(milikRit.pada).toISOString(),
+            sekarang: new Date(sekarang).toISOString(),
           })
         : null,
-    [data, milikRit, analisis, maAnalisis]
+    [data, milikRit, analisis, maAnalisis, sekarang]
   );
   const jalurJual = useMemo(() => jalurPenjualanEsBalok(maAnalisis, data?.rencana?.geometry ?? null), [maAnalisis, data]);
 

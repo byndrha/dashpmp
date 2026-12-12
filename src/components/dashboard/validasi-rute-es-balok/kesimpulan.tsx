@@ -7,10 +7,9 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronRight, ClipboardCheck, Info, MinusCircle, Settings, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { nilaiKesimpulan } from "@/lib/kesimpulan/aturan";
 import type { AmbangKesimpulan } from "@/lib/kesimpulan/ambang";
 import type { Bahasan, Kesimpulan, MasukanKesimpulan, Pihak, Temuan, Tingkat } from "@/lib/kesimpulan/tipe";
-import { saringTemuanEsBalok } from "@/lib/validasi-rute-es-balok/kesimpulan";
+import { nilaiKesimpulanEsBalok } from "@/lib/validasi-rute-es-balok/kesimpulan";
 import { AturAmbang } from "./atur-ambang";
 import type { FokusPeta } from "./log-pergerakan";
 
@@ -63,10 +62,7 @@ export function KesimpulanEsBalok({
   onFokus: (f: FokusPeta) => void;
 }) {
   const [aturBuka, setAturBuka] = useState(false);
-  const kesimpulan = useMemo(() => {
-    const k = nilaiKesimpulan(masukan, ambang);
-    return { ...k, temuan: saringTemuanEsBalok(k.temuan) };
-  }, [masukan, ambang]);
+  const kesimpulan = useMemo(() => nilaiKesimpulanEsBalok(masukan, ambang), [masukan, ambang]);
   const adaTemuan = kesimpulan.temuan.some((t) => t.tingkat === "masalah" || t.tingkat === "perhatian");
 
   return (
