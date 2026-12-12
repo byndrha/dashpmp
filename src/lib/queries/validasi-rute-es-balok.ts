@@ -21,6 +21,8 @@ import {
 } from "@/lib/validasi-rute-es-balok/aturan";
 
 type Pool = Awaited<ReturnType<typeof getCompanyPool>>;
+/** Pool atau transaksi: keduanya punya .request(). Dalam transaksi jalankan query berurutan, bukan Promise.all. */
+export type Penjalan = Pool | sql.Transaction;
 
 export interface PesananValidasi extends QtyPesanan {
   id: string;
@@ -86,7 +88,7 @@ function potong<T>(daftar: T[], ukuran = BATAS_PARAM): T[][] {
 }
 
 /** Jalankan query `WHERE kolom IN (@i0, ...)` per potongan ID; `{IN}` diganti daftar parameter. */
-async function queryPerId(pool: Pool, ids: string[], query: string): Promise<Record<string, unknown>[]> {
+async function queryPerId(pool: Penjalan, ids: string[], query: string): Promise<Record<string, unknown>[]> {
   const baris: Record<string, unknown>[] = [];
   for (const bagian of potong([...new Set(ids)])) {
     const req = pool.request();
@@ -100,6 +102,85 @@ async function queryPerId(pool: Pool, ids: string[], query: string): Promise<Rec
   return baris;
 }
 
+// ---------------------------------------------------------------------------
+// Bahan versi — dipakai bersama jalur baca (dialog) dan jalur tulis
+// (validasi-rute-es-balok-tulis.ts) supaya string versi keduanya identik byte
+// demi byte untuk data yang sama. Jangan menyalin ekspresi ini ke tempat lain.
+// ---------------------------------------------------------------------------
+
+/** Ekspresi SQL ModifiedDate presisi milidetik (bahan versi rit/pesanan). */
+export const sqlModified = (kolom: string) => `CONVERT(varchar(23), ${kolom}, 121)`;
+
+/** Ekspresi SQL rowversion detail sebagai teks heksadesimal (bahan versi rit). */
+const SQL_STEMPEL = "CONVERT(varchar(20), CAST([Timestamp] AS binary(8)), 1)";
+
+export interface DetailRit {
+  id: string;
+  ritId: string | null;
+  pemesananId: string;
+  terhapus: boolean;
+  stempel: string;
+}
+
+/** Semua baris PMP_PenjadwalanDetail rit (termasuk terhapus). `kunci` = WITH (UPDLOCK) untuk jalur tulis. */
+export async function bacaDetailRit(p: Penjalan, ritId: string, kunci = false): Promise<DetailRit[]> {
+  const r = await p
+    .request()
+    .input("id", sql.VarChar(16), ritId)
+    .query(`
+      SELECT PenjadwalanDetailID, PenjadwalanID, PemesananID, ISNULL(IsDeleted, 0) AS Terhapus,
+             ${SQL_STEMPEL} AS Stempel
+      FROM PMP_PenjadwalanDetail${kunci ? " WITH (UPDLOCK)" : ""} WHERE PenjadwalanID = @id
+    `);
+  return (r.recordset as Record<string, unknown>[]).map((d) => ({
+    id: String(d.PenjadwalanDetailID),
+    ritId: d.PenjadwalanID == null ? null : String(d.PenjadwalanID),
+    pemesananId: String(d.PemesananID),
+    terhapus: !!d.Terhapus,
+    stempel: String(d.Stempel ?? ""),
+  }));
+}
+
+/** Versi rit dari teks `sqlModified(j.ModifiedDate)` mentah + baris bacaDetailRit. */
+export function hitungVersiRit(modified: unknown, detail: DetailRit[]): string {
+  const baris: BarisVersi[] = detail.map((d) => ({ id: d.id, aktif: !d.terhapus, ritId: d.ritId, stempel: d.stempel }));
+  return versiRit(teks(modified), baris);
+}
+
+/**
+ * Baris mentah PMP_Pemesanan per ID (qty/harga yang bisa NULL, total,
+ * Pembayaran, Modified untuk versi, status). `kunci` = WITH (UPDLOCK).
+ */
+export async function bacaPesananMentah(p: Penjalan, ids: string[], kunci = false): Promise<Record<string, unknown>[]> {
+  return queryPerId(
+    p,
+    ids,
+    `SELECT PemesananID, BalokKecilPesanan, BalokBesarPesanan, JumlahPesanan, BalokKecilRealisasi, BalokBesarRealisasi,
+            BalokKecilHarga, BalokBesarHarga, BalokKecilTotal, BalokBesarTotal, JumlahTotal, Pembayaran,
+            AlasanBedaRealisasi, ISNULL(IsVoid, 0) AS Void, ISNULL(IsDeleted, 0) AS Terhapus,
+            CONVERT(varchar(10), Tanggal, 23) AS Tgl, ${sqlModified("ModifiedDate")} AS Modified
+     FROM PMP_Pemesanan${kunci ? " WITH (UPDLOCK)" : ""} WHERE PemesananID IN ({IN})`
+  );
+}
+
+/** QtyPesanan dari baris bacaPesananMentah (NULL tetap null). */
+export function qtyDariBaris(m: Record<string, unknown>): QtyPesanan {
+  return {
+    kecilPesanan: angkaAtauNull(m.BalokKecilPesanan),
+    besarPesanan: angkaAtauNull(m.BalokBesarPesanan),
+    kecilRealisasi: angkaAtauNull(m.BalokKecilRealisasi),
+    besarRealisasi: angkaAtauNull(m.BalokBesarRealisasi),
+    kecilHarga: angkaAtauNull(m.BalokKecilHarga),
+    besarHarga: angkaAtauNull(m.BalokBesarHarga),
+    jumlahTotal: angkaAtauNull(m.JumlahTotal),
+  };
+}
+
+/** Versi pesanan dari baris bacaPesananMentah. */
+export function hitungVersiPesanan(m: Record<string, unknown>): string {
+  return versiPesanan({ modified: teks(m.Modified), ...qtyDariBaris(m) });
+}
+
 /** Lengkapi PesananBalok dengan kolom mentah, salinan, alasan dashboard, dan urutan tersimpan. */
 async function lengkapiPesanan(
   pool: Pool,
@@ -109,14 +190,7 @@ async function lengkapiPesanan(
   if (daftar.length === 0) return [];
   const ids = daftar.map((p) => p.id);
   const [mentah, salinan, alasan] = await Promise.all([
-    queryPerId(
-      pool,
-      ids,
-      `SELECT PemesananID, BalokKecilPesanan, BalokBesarPesanan, BalokKecilRealisasi, BalokBesarRealisasi,
-              BalokKecilHarga, BalokBesarHarga, JumlahTotal, Pembayaran,
-              CONVERT(varchar(23), ModifiedDate, 121) AS Modified
-       FROM PMP_Pemesanan WHERE PemesananID IN ({IN})`
-    ),
+    bacaPesananMentah(pool, ids),
     queryPerId(
       pool,
       ids,
@@ -136,15 +210,7 @@ async function lengkapiPesanan(
 
   return daftar.map((p) => {
     const m = mentahById.get(p.id) ?? {};
-    const qty: QtyPesanan = {
-      kecilPesanan: angkaAtauNull(m.BalokKecilPesanan),
-      besarPesanan: angkaAtauNull(m.BalokBesarPesanan),
-      kecilRealisasi: angkaAtauNull(m.BalokKecilRealisasi),
-      besarRealisasi: angkaAtauNull(m.BalokBesarRealisasi),
-      kecilHarga: angkaAtauNull(m.BalokKecilHarga),
-      besarHarga: angkaAtauNull(m.BalokBesarHarga),
-      jumlahTotal: angkaAtauNull(m.JumlahTotal),
-    };
+    const qty = qtyDariBaris(m);
     const s = salinanById.get(p.id);
     const a = alasanById.get(p.id);
     return {
@@ -160,7 +226,7 @@ async function lengkapiPesanan(
       pembayaran: angkaAtauNull(m.Pembayaran) ?? 0,
       alasanErp: p.alasanBeda,
       setara: setaraPesanan(p),
-      versi: versiPesanan({ modified: teks(m.Modified), ...qty }),
+      versi: hitungVersiPesanan(m),
       urutan: urutan.get(p.id) ?? null,
       salinan: s
         ? {
@@ -189,7 +255,7 @@ export async function getRitValidasi(kode: KodeEsBalok, ritId: string): Promise<
     .query(`
       SELECT j.PenjadwalanID, j.NoDokumen, CONVERT(varchar(10), j.Tanggal, 23) AS Tgl, j.DaftarKendaraanID,
              j.Catatan, j.SopirID, j.KernetID, s.Nama AS Sopir, kn.Nama AS Kernet,
-             k.Nama AS Kendaraan, k.MaxQty, CONVERT(varchar(23), j.ModifiedDate, 121) AS Modified
+             k.Nama AS Kendaraan, k.MaxQty, ${sqlModified("j.ModifiedDate")} AS Modified
       FROM PMP_Penjadwalan j
       LEFT JOIN PMP_Sopir s ON s.SopirID = j.SopirID
       LEFT JOIN PMP_Sopir kn ON kn.SopirID = j.KernetID
@@ -205,16 +271,9 @@ export async function getRitValidasi(kode: KodeEsBalok, ritId: string): Promise<
   const akhir = new Date(mulai);
   akhir.setUTCDate(akhir.getUTCDate() + 1);
 
-  const [detailRes, pesananHari, ritHariRes, catatanRes, urutanRes] = await Promise.all([
+  const [detail, pesananHari, ritHariRes, catatanRes, urutanRes] = await Promise.all([
     // Semua baris detail rit ini (termasuk terhapus) — dasar versi rit.
-    pool
-      .request()
-      .input("id", sql.VarChar(16), ritId)
-      .query(`
-        SELECT PenjadwalanDetailID, PenjadwalanID, PemesananID, ISNULL(IsDeleted, 0) AS Terhapus,
-               CONVERT(varchar(20), CAST([Timestamp] AS binary(8)), 1) AS Stempel
-        FROM PMP_PenjadwalanDetail WHERE PenjadwalanID = @id
-      `),
+    bacaDetailRit(pool, ritId),
     getPesananBalokHari(kode, tanggal),
     // Semua rit tanggal itu (urutan sama dengan getPapanBalok: NoDokumen).
     pool
@@ -244,17 +303,10 @@ export async function getRitValidasi(kode: KodeEsBalok, ritId: string): Promise<
       `),
   ]);
 
-  const detail = detailRes.recordset as Record<string, unknown>[];
-  const barisVersi: BarisVersi[] = detail.map((d) => ({
-    id: String(d.PenjadwalanDetailID),
-    aktif: !d.Terhapus,
-    ritId: d.PenjadwalanID == null ? null : String(d.PenjadwalanID),
-    stempel: String(d.Stempel ?? ""),
-  }));
 
   // Pesanan aktif rit ini; pesanan void/terhapus atau bertanggal lain
   // tidak tampil (sama dengan Papan).
-  const idAktif = new Set(detail.filter((d) => !d.Terhapus).map((d) => String(d.PemesananID)));
+  const idAktif = new Set(detail.filter((d) => !d.terhapus).map((d) => d.pemesananId));
   const daftar = pesananHari.filter((p) => idAktif.has(p.id)).sort(urutNamaAgen);
 
   const urutanSimpan: UrutanSimpan[] = (urutanRes.recordset as Record<string, unknown>[]).map((u) => ({
@@ -288,7 +340,7 @@ export async function getRitValidasi(kode: KodeEsBalok, ritId: string): Promise<
     kernet: teks(j.Kernet),
     catatanErp: teks(j.Catatan),
     pesanan,
-    versi: versiRit(teks(j.Modified), barisVersi),
+    versi: hitungVersiRit(j.Modified, detail),
     selesaiMuat: ini?.SelesaiMuat ? { olehNama: teks(ini.DitandaiOlehNama), pada: iso(ini.DitandaiPada) } : null,
     catatan: c ? { teks: String(c.Catatan), olehNama: teks(c.UpdatedByNama), pada: iso(c.UpdatedAt) } : null,
     urutanRit: ritHari
