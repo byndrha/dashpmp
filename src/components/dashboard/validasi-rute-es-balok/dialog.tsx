@@ -79,9 +79,9 @@ export interface ActionsValidasiEsBalok {
 /** Dipakai "Bagikan Semua Rute" (Papan): satu dialog potret digilir per rit. */
 export interface HandleDialogValidasiEsBalok {
   /** Tunggu data `ritId` termuat, lalu tangkap gambar ("seluruhnya" | "data"); null bila gagal/habis waktu. */
-  tangkapUntukBatch(ritId: string, mode: "seluruhnya" | "data"): Promise<Blob | null>;
+  tangkapUntukBatch(ritId: string, mode: "seluruhnya" | "data", batal?: () => boolean): Promise<Blob | null>;
   /** Tunggu data `ritId` termuat, lalu kembalikan teks Detail Rute. */
-  teksUntukBatch(ritId: string): Promise<string | null>;
+  teksUntukBatch(ritId: string, batal?: () => boolean): Promise<string | null>;
 }
 
 export interface DialogValidasiEsBalokProps {
@@ -97,6 +97,8 @@ export interface DialogValidasiEsBalokProps {
   keadaan?: { label: string; kelas: string };
   // Paksa tata letak bertumpuk (potret) walau layar lebar — untuk tangkapan gambar massal.
   paksaTumpuk?: boolean;
+  // Progres tangkapan massal + pembatalan; bilah tampil di dalam dialog (di luar gambar).
+  progresBatch?: { n: number; total: number; onBatal: () => void };
   ref?: Ref<HandleDialogValidasiEsBalok>;
 }
 
@@ -129,7 +131,7 @@ function Judul({ children }: { children: string }) {
   return <h3 className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{children}</h3>;
 }
 
-export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, actions, onBerubah, keadaan, paksaTumpuk = false, ref }: DialogValidasiEsBalokProps) {
+export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, actions, onBerubah, keadaan, paksaTumpuk = false, progresBatch, ref }: DialogValidasiEsBalokProps) {
   const muat = actions.muatValidasiEsBalokAction;
   const [percobaan, setPercobaan] = useState(0);
   const [hasil, setHasil] = useState<{
@@ -145,6 +147,10 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   const [refit, setRefit] = useState(0);
   const akarRef = useRef<HTMLDivElement>(null);
   const tumpuk = paksaTumpuk || menangkap != null;
+  const tumpukRef = useRef(false);
+  useEffect(() => {
+    tumpukRef.current = tumpuk;
+  });
   const melayang = layarLebar && !tumpuk;
   const [sibuk, setSibuk] = useState(false);
   const sibukRef = useRef(false);
@@ -188,7 +194,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
 
   const tulis = useCallback<Tulis>(
     async (jalankan, opsi) => {
-      if (sibukRef.current) return false;
+      if (sibukRef.current || tumpukRef.current) return false;
       sibukRef.current = true;
       setSibuk(true);
       try {
@@ -295,7 +301,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   const bolehIsi = rit ? bolehUbahIsi(rit.selesaiMuat != null) : false;
   const jumlahBerpin = rit && data ? rit.pesanan.length - rit.pesanan.filter((p) => !p.agenId || !data.pin[p.agenId]).length : 0;
   const memuatUlang = memuat && !!data;
-  const terkunciTulis = sibuk || memuatUlang;
+  const terkunciTulis = sibuk || memuatUlang || tumpuk;
   const simpanUrutan = (k: KeadaanUrutan) => {
     setSunting({ dasar: milikRit, k });
     void tulis(() => actions.simpanUrutanEsBalokAction(ritId, susunSimpan(k))).then((ok) => {
@@ -314,16 +320,18 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
 
   // Tangkap dialog jadi PNG: pasang mode tangkap (tumpuk + sembunyikan kontrol), tunggu
   // tata letak, bingkai ulang peta di ukuran akhir, tunggu tile, baru render.
-  async function tangkap(mode: "seluruhnya" | "data"): Promise<Blob | null> {
+  async function tangkap(mode: "seluruhnya" | "data", batal?: () => boolean): Promise<Blob | null> {
     const akar = akarRef.current;
     if (!akar) return null;
     setMenangkap(mode);
     try {
       await duaBingkai();
       await new Promise((r) => setTimeout(r, 150));
+      if (batal?.()) return null;
       if (mode === "seluruhnya") {
         setRefit((n) => n + 1);
-        await siapkanPetaTangkap(akar, () => setRefit((n) => n + 1));
+        await siapkanPetaTangkap(akar, () => setRefit((n) => n + 1), batal);
+        if (batal?.()) return null;
       }
       return await tangkapAkar(akar);
     } finally {
@@ -351,12 +359,12 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
 
   // No deps (sengaja): metode harus memakai closure render terbaru; kesiapan data lewat siapRef.
   useImperativeHandle(ref, () => ({
-    async tangkapUntukBatch(id, mode) {
-      if (!(await tungguSampai(() => siapRef.current.ritId === id && siapRef.current.siap))) return null;
-      return tangkap(mode);
+    async tangkapUntukBatch(id, mode, batal) {
+      if (!(await tungguSampai(() => siapRef.current.ritId === id && siapRef.current.siap, 10000, batal))) return null;
+      return tangkap(mode, batal);
     },
-    async teksUntukBatch(id) {
-      if (!(await tungguSampai(() => siapRef.current.ritId === id && siapRef.current.siap))) return null;
+    async teksUntukBatch(id, batal) {
+      if (!(await tungguSampai(() => siapRef.current.ritId === id && siapRef.current.siap, 10000, batal))) return null;
       return siapRef.current.teks;
     },
   }));
@@ -372,6 +380,15 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
             : "h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-hidden"
         )}
       >
+        {progresBatch && (
+          <div className="flex items-center gap-2 border-b bg-muted px-4 py-2 text-xs">
+            <Loader2 className="size-3.5 animate-spin" />
+            <span className="tabular-nums">{`Menangkap rit ${progresBatch.n} / ${progresBatch.total}`}</span>
+            <Button size="xs" variant="outline" className="ml-auto" onClick={progresBatch.onBatal}>
+              Batal
+            </Button>
+          </div>
+        )}
         <div ref={akarRef} className="flex min-h-0 flex-1 flex-col bg-popover">
         {/* Header */}
         <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5", tumpuk ? "pr-4" : "pr-12")}>
@@ -413,8 +430,8 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 </span>
               )}
               {/* Slot aksi header: Bagikan dan laci Kesimpulan/Penjualan (dibuang dari gambar). */}
-              <div data-slot="aksi-header" data-capture-hide="true" className="ml-auto flex items-center gap-1">
-                <MenuBagikan onPilih={(m) => void bagikan(m)} sibuk={menangkap != null} />
+              <div data-slot="aksi-header" data-capture-hide="true" className={cn("ml-auto flex items-center gap-1", tumpuk && "hidden")}>
+                <MenuBagikan onPilih={(m) => void bagikan(m)} sibuk={tumpuk} />
                 <Button size="xs" variant={laci === "kesimpulan" ? "secondary" : "outline"} aria-pressed={laci === "kesimpulan"} onClick={() => bukaLaci("kesimpulan")}>
                   <ClipboardCheck /> Kesimpulan
                 </Button>
@@ -423,7 +440,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 </Button>
               </div>
               {/* Tanpa catatan, kolom isian tidak ikut gambar. */}
-              <div className="contents" data-capture-hide={rit.catatan?.teks ? undefined : "true"}>
+              <div className={cn("contents", tumpuk && !rit.catatan?.teks && "hidden")} data-capture-hide={rit.catatan?.teks ? undefined : "true"}>
                 <CatatanRit
                   key={`${rit.id}:${rit.catatan?.pada ?? ""}`}
                   awal={rit.catatan?.teks ?? ""}
@@ -460,6 +477,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 penanda={laci === "penjualan" ? penandaJual : []}
                 ruangKiri={melayang ? LEBAR_PANEL + 12 : 0}
                 refit={refit}
+                sembunyiKontrol={tumpuk}
               />
             </div>
             )}
@@ -481,7 +499,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                     Periksa uang jalan rit ini di ERP desktop.
                   </p>
                 )}
-                <section className="flex flex-col gap-1.5" data-capture-hide="true">
+                <section className={cn("flex flex-col gap-1.5", tumpuk && "hidden")} data-capture-hide="true">
                   <Judul>Kru</Judul>
                   <KruRit
                     key={`${rit.id}:${rit.versi}`}
@@ -494,7 +512,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                 </section>
                 <section className="flex flex-col gap-1.5">
                   <Judul>{`Tujuan · ${rit.pesanan.length}`}</Judul>
-                  <div className="flex flex-wrap items-center gap-1.5 px-1" data-capture-hide="true">
+                  <div className={cn("flex flex-wrap items-center gap-1.5 px-1", tumpuk && "hidden")} data-capture-hide="true">
                     {bolehIsi && (
                       <TambahPesanan
                         rit={rit}
@@ -541,7 +559,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                       },
                     }}
                     aksi={(p) => (
-                      <div className="flex shrink-0 flex-col items-end gap-1" data-capture-hide="true">
+                      <div className={cn("flex shrink-0 flex-col items-end gap-1", tumpuk && "hidden")} data-capture-hide="true">
                         {bolehIsi && (
                           <MenuAksiPesanan
                             p={p}
@@ -569,7 +587,8 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
               data-capture-hide="true"
               className={cn(
                 "absolute inset-y-2 right-2 z-20 flex w-[min(380px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border bg-card/95 shadow-2xl backdrop-blur transition-transform duration-200",
-                laci === null && "pointer-events-none translate-x-[calc(100%+1rem)]"
+                laci === null && "pointer-events-none translate-x-[calc(100%+1rem)]",
+                tumpuk && "hidden"
               )}
             >
               <div className="flex items-center justify-between border-b px-3 py-1.5">

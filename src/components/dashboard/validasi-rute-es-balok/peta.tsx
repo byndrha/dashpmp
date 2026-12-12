@@ -44,6 +44,8 @@ interface Props {
   penanda: PenandaPenjualanEsBalok[];
   ruangKiri: number;
   refit: number;
+  // Sedang ditangkap jadi gambar: kontrol peta dibuang dari tata letak.
+  sembunyiKontrol?: boolean;
 }
 
 const PUSAT_AWAL: [number, number] = [-7.867, 111.463];
@@ -128,6 +130,7 @@ export function PetaValidasiEsBalok({
   penanda,
   ruangKiri,
   refit,
+  sembunyiKontrol = false,
 }: Props) {
   const [gaya, setGaya] = useState<MapStyle>("light");
   const [tampilRencana, setTampilRencana] = useState(true);
@@ -162,7 +165,7 @@ export function PetaValidasiEsBalok({
         <PetaTile mapStyle={gaya} />
         <Bingkai titik={titikBingkai} ruangKiri={ruangKiri} refit={refit} />
         <TerbangKe fokus={fokus} ruangKiri={ruangKiri} />
-        <div className="contents" data-capture-hide="true">
+        <div className={sembunyiKontrol ? "hidden" : "contents"} data-capture-hide="true">
           <MapZoomControl className="top-14 right-2" />
         </div>
 
@@ -231,13 +234,13 @@ export function PetaValidasiEsBalok({
         )}
       </MapContainer>
 
-      <div className="contents" data-capture-hide="true">
+      <div className={sembunyiKontrol ? "hidden" : "contents"} data-capture-hide="true">
         <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-2 right-2" />
       </div>
       <MapAttribution className="right-2 bottom-2" />
 
       {/* Sakelar legenda: tampilkan/sembunyikan garis rencana & aktual */}
-      <div data-capture-hide="true" className="absolute right-2 bottom-8 z-[500] flex flex-col gap-1 rounded-lg bg-popover/95 p-1.5 text-[11px] shadow">
+      <div data-capture-hide="true" className={cn(sembunyiKontrol && "hidden", "absolute right-2 bottom-8 z-[500] flex flex-col gap-1 rounded-lg bg-popover/95 p-1.5 text-[11px] shadow")}>
         <button
           type="button"
           onClick={() => setTampilRencana((v) => !v)}

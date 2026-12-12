@@ -57,10 +57,10 @@ export function MenuBagikan({
 // Semua tile raster Leaflet termuat (+ jeda transisi pudar) dan lapisan vektor
 // MapLibre (penanda data-peta-vektor) "siap". Batas waktu supaya tile gagal
 // tidak menggantung Bagikan selamanya.
-async function tungguTileSiap(akar: HTMLElement, batasMs = 8000) {
+async function tungguTileSiap(akar: HTMLElement, batal?: () => boolean, batasMs = 8000) {
   const mulai = Date.now();
   await jeda(150);
-  while (Date.now() - mulai < batasMs) {
+  while (Date.now() - mulai < batasMs && !batal?.()) {
     const rasterSiap = [...akar.querySelectorAll<HTMLImageElement>("img.leaflet-tile")].every(
       (t) => t.complete && t.classList.contains("leaflet-tile-loaded")
     );
@@ -75,19 +75,20 @@ async function tungguTileSiap(akar: HTMLElement, batasMs = 8000) {
  * Siapkan peta di dalam `akar` untuk ditangkap: tunggu wadah peta ada, ukurannya
  * stabil (tata letak ganti), bingkai ulang rute (`bingkaiUlang`), lalu tile siap.
  */
-export async function siapkanPetaTangkap(akar: HTMLElement, bingkaiUlang: () => void) {
-  for (let i = 0; i < 40 && !akar.querySelector(".leaflet-container"); i++) await jeda(100);
+export async function siapkanPetaTangkap(akar: HTMLElement, bingkaiUlang: () => void, batal?: () => boolean) {
+  for (let i = 0; i < 40 && !batal?.() && !akar.querySelector(".leaflet-container"); i++) await jeda(100);
   let lama = "";
-  for (let i = 0, stabil = 0; i < 40 && stabil < 3; i++) {
+  for (let i = 0, stabil = 0; i < 40 && stabil < 3 && !batal?.(); i++) {
     const r = akar.querySelector(".leaflet-container")?.getBoundingClientRect();
     const ukuran = r ? `${Math.round(r.width)}x${Math.round(r.height)}` : "";
     stabil = ukuran && ukuran === lama ? stabil + 1 : 0;
     lama = ukuran;
     await jeda(100);
   }
+  if (batal?.()) return;
   bingkaiUlang();
   await duaBingkai();
-  await tungguTileSiap(akar);
+  await tungguTileSiap(akar, batal);
 }
 
 /** Render `akar` jadi PNG; simpul bertanda data-capture-hide dibuang. */
@@ -99,10 +100,11 @@ export async function tangkapAkar(akar: HTMLElement): Promise<Blob | null> {
   });
 }
 
-/** Tunggu sampai `siap()` benar, atau habis waktu (false). */
-export async function tungguSampai(siap: () => boolean, batasMs = 10000): Promise<boolean> {
+/** Tunggu sampai `siap()` benar; false bila habis waktu atau `batal()` benar. */
+export async function tungguSampai(siap: () => boolean, batasMs = 10000, batal?: () => boolean): Promise<boolean> {
   const mulai = Date.now();
   while (Date.now() - mulai < batasMs) {
+    if (batal?.()) return false;
     if (siap()) return true;
     await jeda(40);
   }

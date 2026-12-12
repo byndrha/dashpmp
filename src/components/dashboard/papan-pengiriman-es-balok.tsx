@@ -137,20 +137,32 @@ export function PapanPengirimanEsBalok({
     batalRef.current = false;
     const gambar: { label: string; blob: Blob }[] = [];
     const teks: string[] = [];
+    let gagal = 0;
+    const batal = () => batalRef.current;
     try {
-      for (let i = 0; i < sasaran.length; i++) {
-        if (batalRef.current) break;
+      for (let i = 0; i < sasaran.length && !batal(); i++) {
         const s = sasaran[i];
-        setBatch({ n: i + 1, total: sasaran.length, ritId: s.ritId });
-        // Dialog dipasang oleh setBatch di atas; tunggu handle-nya tersedia.
-        if (!(await tungguSampai(() => dialogBatchRef.current != null))) continue;
-        const h = dialogBatchRef.current!;
-        if (mode === "detail") {
-          const t = await h.teksUntukBatch(s.ritId);
-          if (t) teks.push(t);
-        } else {
-          const blob = await h.tangkapUntukBatch(s.ritId, mode);
-          if (blob) gambar.push({ label: s.label, blob });
+        try {
+          setBatch({ n: i + 1, total: sasaran.length, ritId: s.ritId });
+          // Dialog dipasang oleh setBatch di atas; tunggu handle-nya tersedia.
+          if (!(await tungguSampai(() => dialogBatchRef.current != null, 10000, batal))) {
+            if (!batal()) gagal++;
+            continue;
+          }
+          const h = dialogBatchRef.current!;
+          if (mode === "detail") {
+            const t = await h.teksUntukBatch(s.ritId, batal);
+            if (batal()) break;
+            if (t) teks.push(t);
+            else gagal++;
+          } else {
+            const blob = await h.tangkapUntukBatch(s.ritId, mode, batal);
+            if (batal()) break;
+            if (blob) gambar.push({ label: s.label, blob });
+            else gagal++;
+          }
+        } catch {
+          if (!batal()) gagal++;
         }
       }
     } finally {
@@ -160,6 +172,7 @@ export function PapanPengirimanEsBalok({
       toast.info("Dibatalkan.");
       return;
     }
+    if (gagal > 0) toast.error(`${gagal} rit gagal ditangkap`);
     const judul = `Validasi Rute — ${labelTanggal(data.tanggal)}`;
     try {
       if (mode === "detail") {
@@ -316,6 +329,7 @@ export function PapanPengirimanEsBalok({
           paksaTumpuk
           ritId={batch.ritId}
           actions={actionsValidasi}
+          progresBatch={{ n: batch.n, total: batch.total, onBatal: () => (batalRef.current = true) }}
           onTutup={() => {
             batalRef.current = true;
           }}
