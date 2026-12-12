@@ -229,11 +229,11 @@ export function PetaValidasiEsBalok({
         )}
       </MapContainer>
 
-      <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-2 left-2" />
+      <MapStyleSwitcher mapStyle={gaya} onChange={setGaya} className="top-12 right-2" />
       <MapAttribution className="right-2 bottom-2" />
 
       {/* Sakelar legenda: tampilkan/sembunyikan garis rencana & aktual */}
-      <div className="absolute bottom-2 left-2 z-[500] flex flex-col gap-1 rounded-lg bg-popover/95 p-1.5 text-[11px] shadow">
+      <div className="absolute right-2 bottom-8 z-[500] flex flex-col gap-1 rounded-lg bg-popover/95 p-1.5 text-[11px] shadow">
         <button
           type="button"
           onClick={() => setTampilRencana((v) => !v)}
