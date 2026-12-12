@@ -11,8 +11,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ActionResult } from "@/lib/action-result";
 import type { GpsEsBalok } from "@/lib/gps-es-balok-handlers";
 import type { VehicleTrailPoint } from "@/lib/queries/armada-gps";
-import type { JejakRitEsBalok, PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
+import type { PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
 import { PapanPengirimanEsBalok } from "@/components/dashboard/papan-pengiriman-es-balok";
+import type { ActionsValidasiEsBalok } from "@/components/dashboard/validasi-rute-es-balok/dialog";
 import { PengirimanTerbukaEsBalok } from "@/components/dashboard/pengiriman-terbuka-es-balok";
 
 // Leaflet menyentuh `window` saat impor — hanya boleh dimuat di klien.
@@ -25,17 +26,18 @@ export interface PengirimanEsBalokActions {
   muatGps: () => Promise<ActionResult<GpsEsBalok>>;
   muatJejak: (externalVehicleId: string, jam: number) => Promise<ActionResult<VehicleTrailPoint[]>>;
   muatPapan: (tanggal: string) => Promise<ActionResult<PapanEsBalok>>;
-  muatJejakKendaraan: (tanggal: string, kendaraanId: string, nama: string) => Promise<ActionResult<JejakRitEsBalok>>;
 }
 
 export function PengirimanEsBalokView({
   awal,
   papan,
   actions,
+  actionsValidasi,
 }: {
   awal: GpsEsBalok;
   papan: PapanEsBalok;
   actions: PengirimanEsBalokActions;
+  actionsValidasi: ActionsValidasiEsBalok;
 }) {
   const [tab, setTab] = useState("papan");
   const [papanTerkini, setPapanTerkini] = useState(papan);
@@ -66,7 +68,7 @@ export function PengirimanEsBalokView({
           <PapanPengirimanEsBalok
             awal={papanTerkini}
             muatPapan={actions.muatPapan}
-            muatJejakKendaraan={actions.muatJejakKendaraan}
+            actionsValidasi={actionsValidasi}
             onData={setPapanTerkini}
             onBukaTerbuka={() => setTab("terbuka")}
           />

@@ -3,7 +3,25 @@ import { requirePmpakis } from "@/lib/require-access";
 import { muatGpsEsBalok } from "@/lib/gps-es-balok-handlers";
 import { muatPapanEsBalok, tanggalPapanBawaan } from "@/lib/papan-pengiriman-es-balok-handlers";
 import { PengirimanEsBalokView } from "@/components/dashboard/pengiriman-es-balok-view";
-import { muatGpsAction, muatJejakAction, muatJejakKendaraanAction, muatPapanAction } from "./actions";
+import {
+  muatGpsAction,
+  muatJejakAction,
+  muatPapanAction,
+  muatValidasiEsBalokAction,
+  usulanUrutanEsBalokAction,
+  muatPenjualanEsBalokAction,
+  muatPesananBelumTerjadwalEsBalokAction,
+  ubahKruRitEsBalokAction,
+  keluarkanPesananEsBalokAction,
+  pindahPesananEsBalokAction,
+  tambahPesananEsBalokAction,
+  samakanQtyPesananEsBalokAction,
+  simpanUrutanEsBalokAction,
+  simpanCatatanRitEsBalokAction,
+  tandaiSelesaiMuatEsBalokAction,
+  batalSelesaiMuatEsBalokAction,
+  simpanAmbangEsBalokAction,
+} from "./actions";
 
 export const metadata: Metadata = { title: "Pengiriman" };
 
@@ -17,7 +35,23 @@ export default async function PmpakisDeliveryPage() {
     <PengirimanEsBalokView
       awal={awal}
       papan={papan}
-      actions={{ muatGps: muatGpsAction, muatJejak: muatJejakAction, muatPapan: muatPapanAction, muatJejakKendaraan: muatJejakKendaraanAction }}
+      actions={{ muatGps: muatGpsAction, muatJejak: muatJejakAction, muatPapan: muatPapanAction }}
+      actionsValidasi={{
+        muatValidasiEsBalokAction,
+        usulanUrutanEsBalokAction,
+        muatPenjualanEsBalokAction,
+        muatPesananBelumTerjadwalEsBalokAction,
+        ubahKruRitEsBalokAction,
+        keluarkanPesananEsBalokAction,
+        pindahPesananEsBalokAction,
+        tambahPesananEsBalokAction,
+        samakanQtyPesananEsBalokAction,
+        simpanUrutanEsBalokAction,
+        simpanCatatanRitEsBalokAction,
+        tandaiSelesaiMuatEsBalokAction,
+        batalSelesaiMuatEsBalokAction,
+        simpanAmbangEsBalokAction,
+      }}
     />
   );
 }

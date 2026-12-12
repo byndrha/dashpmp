@@ -16,20 +16,21 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { mergeImagesGrid, shareImageBlob, shareTextBlock } from "@/lib/share-image";
 import { MenuBagikan, tungguSampai, type ModeBagikan } from "@/components/dashboard/validasi-rute-es-balok/bagikan";
-import {
-  DialogValidasiEsBalok,
-  type ActionsValidasiEsBalok,
-  type HandleDialogValidasiEsBalok,
+import type {
+  ActionsValidasiEsBalok,
+  DialogValidasiEsBalokProps,
+  HandleDialogValidasiEsBalok,
 } from "@/components/dashboard/validasi-rute-es-balok/dialog";
 import type { ActionResult } from "@/lib/action-result";
-import type { JejakRitEsBalok, PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
+import type { PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
 import type { KendaraanPapan } from "@/lib/queries/papan-pengiriman-es-balok";
 import { keadaanRit, LegendaTimeline, susunBlok, TimelinePapanEsBalok } from "@/components/dashboard/timeline-papan-es-balok";
 
 // Leaflet menyentuh `window` saat impor — dialog berpeta hanya di klien.
-const DetailRitEsBalok = dynamic(() => import("@/components/dashboard/detail-rit-es-balok").then((m) => m.DetailRitEsBalok), {
-  ssr: false,
-});
+const DialogValidasiEsBalok = dynamic<DialogValidasiEsBalokProps>(
+  () => import("@/components/dashboard/validasi-rute-es-balok/dialog").then((m) => m.DialogValidasiEsBalok),
+  { ssr: false }
+);
 
 const INTERVAL_MS = 60_000;
 
@@ -54,19 +55,17 @@ function labelTanggal(iso: string): string {
 export function PapanPengirimanEsBalok({
   awal,
   muatPapan,
-  muatJejakKendaraan,
   onData,
   onBukaTerbuka,
   actionsValidasi,
 }: {
   awal: PapanEsBalok;
   muatPapan: (tanggal: string) => Promise<ActionResult<PapanEsBalok>>;
-  muatJejakKendaraan: (tanggal: string, kendaraanId: string, nama: string) => Promise<ActionResult<JejakRitEsBalok>>;
   /** Data terbaru (tanggal dipilih) — dipakai tab Pengiriman Terbuka. */
   onData?: (data: PapanEsBalok) => void;
   onBukaTerbuka?: () => void;
-  /** Action Validasi Rute PT ini; tanpa ini tombol "Bagikan Semua Rute" tidak tampil. */
-  actionsValidasi?: ActionsValidasiEsBalok;
+  /** Action Validasi Rute PT ini (dialog rit + "Bagikan Semua Rute"). */
+  actionsValidasi: ActionsValidasiEsBalok;
 }) {
   const [data, setData] = useState(awal);
   const [tanggal, setTanggal] = useState(awal.tanggal);
@@ -74,7 +73,7 @@ export function PapanPengirimanEsBalok({
   const [galat, setGalat] = useState<string | null>(null);
   const [sekarang, setSekarang] = useState(() => Date.now());
   const [tampilKosong, setTampilKosong] = useState(false);
-  const [dibuka, setDibuka] = useState<{ kendaraanId: string; ritId: string } | null>(null);
+  const [dibuka, setDibuka] = useState<{ kendaraanId: string; ritId: string; lanjutanDari?: string } | null>(null);
 
   // Bagikan Semua Rute: satu dialog potret digilir per rit (urut kendaraan, lalu rit).
   const [batch, setBatch] = useState<{ n: number; total: number; ritId: string } | null>(null);
@@ -280,7 +279,7 @@ export function PapanPengirimanEsBalok({
               kendaraan={aktif}
               data={data}
               sekarang={sekarang}
-              onBukaRit={(k, b) => setDibuka({ kendaraanId: k.id, ritId: b.rit!.id })}
+              onBukaRit={(k, b) => setDibuka({ kendaraanId: k.id, ritId: b.rit!.id, lanjutanDari: b.lanjutanDari })}
             />
             <LegendaTimeline />
             {data.denganJejak && !data.pabrik && (
@@ -310,16 +309,19 @@ export function PapanPengirimanEsBalok({
         )}
       </CardContent>
 
-      {kendaraanDibuka && blokDibuka && (
-        <DetailRitEsBalok
+      {dibuka && (
+        <DialogValidasiEsBalok
           buka
           onTutup={() => setDibuka(null)}
-          k={kendaraanDibuka}
-          b={blokDibuka}
-          keadaan={keadaanRit(blokDibuka, data, !!data.gps[kendaraanDibuka.id], awalHari, sekarang)}
-          data={data}
-          sekarang={sekarang}
-          muatJejak={muatJejakKendaraan}
+          ritId={dibuka.ritId}
+          lanjutanDari={dibuka.lanjutanDari}
+          actions={actionsValidasi}
+          keadaan={
+            kendaraanDibuka && blokDibuka
+              ? keadaanRit(blokDibuka, data, !!data.gps[kendaraanDibuka.id], awalHari, sekarang)
+              : undefined
+          }
+          onBerubah={() => void muat(tanggal)}
         />
       )}
       {actionsValidasi && batch && (

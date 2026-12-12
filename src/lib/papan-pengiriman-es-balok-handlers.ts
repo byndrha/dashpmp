@@ -107,23 +107,6 @@ export async function jejakDiperluas(
   return [...sebelum, ...urut, ...sesudah];
 }
 
-export interface JejakRitEsBalok {
-  jejak: TitikJejak[];
-  posisi: VehiclePositionRow | null;
-}
-
-/** Jejak GPS satu kendaraan ERP (DaftarKendaraanID) pada tanggal kirim — untuk dialog detail rit. */
-export async function muatJejakKendaraanEsBalok(kode: KodeEsBalok, tanggal: string, kendaraanId: string, nama: string): Promise<JejakRitEsBalok> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || Number.isNaN(Date.parse(tanggal))) throw new AppError("Tanggal tidak valid");
-  if (!kendaraanId || !nama) throw new AppError("Kendaraan tidak valid");
-  const perusahaanId = await perusahaanIdDari(kode);
-  const posisi = await getLatestVehiclePositions(perusahaanId);
-  const v = posisi.find((p) => intiPlat(p.plateRaw) === intiPlat(nama));
-  if (!v) return { jejak: [], posisi: null };
-  const pabrik = await titikPabrik(perusahaanId);
-  return { jejak: await jejakDiperluas(perusahaanId, v, tanggal, pabrik), posisi: v };
-}
-
 export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denganJejak = true): Promise<PapanEsBalok> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || Number.isNaN(Date.parse(tanggal))) throw new AppError("Tanggal tidak valid");
   const tanggalKemarin = shiftDateISO(tanggal, -1);
