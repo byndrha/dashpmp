@@ -61,7 +61,7 @@ export function SelesaiMuatKontrol({
           size="xs"
           disabled={sibuk || !boleh}
           onClick={async () => {
-            const ok = await konfirmasi("Batalkan tanda Selesai Muat? Isi rit bisa diubah lagi.", { tombol: "Batalkan tanda" });
+            const ok = await konfirmasi("Batalkan tanda Selesai Muat? Isi rit bisa diubah lagi.", { tombol: "Batalkan tanda", bahaya: true });
             if (ok) await tulis(batal, { sukses: "Tanda Selesai Muat dibatalkan" });
           }}
         >

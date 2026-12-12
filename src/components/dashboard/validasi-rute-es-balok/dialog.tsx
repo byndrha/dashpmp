@@ -172,6 +172,8 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
         );
         if (!r.success) {
           toast.error(r.error);
+          // Versi mungkin sudah usang (mis. rit diubah di ERP): muat ulang agar bisa dicoba lagi.
+          muatUlang();
           return false;
         }
         if (opsi?.sukses) toast.success(opsi.sukses);
@@ -234,6 +236,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   const bolehIsi = rit ? bolehUbahIsi(rit.selesaiMuat != null) : false;
   const jumlahBerpin = rit && data ? rit.pesanan.length - rit.pesanan.filter((p) => !p.agenId || !data.pin[p.agenId]).length : 0;
   const memuatUlang = memuat && !!data;
+  const terkunciTulis = sibuk || memuatUlang;
   const simpanUrutan = (k: KeadaanUrutan) => {
     setSunting({ dasar: milikRit, k });
     void tulis(() => actions.simpanUrutanEsBalokAction(ritId, susunSimpan(k))).then((ok) => {
@@ -273,7 +276,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
               <SelesaiMuatKontrol
                 rit={rit}
                 sudahKeluarPabrik={data!.sudahKeluarPabrik}
-                sibuk={sibuk}
+                sibuk={terkunciTulis}
                 tulis={tulis}
                 tandai={() => actions.tandaiSelesaiMuatEsBalokAction(ritId)}
                 batal={() => actions.batalSelesaiMuatEsBalokAction(ritId)}
@@ -289,7 +292,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
               <CatatanRit
                 key={`${rit.id}:${rit.catatan?.pada ?? ""}`}
                 awal={rit.catatan?.teks ?? ""}
-                sibuk={sibuk}
+                sibuk={terkunciTulis}
                 tulis={tulis}
                 simpan={(teks) => actions.simpanCatatanRitEsBalokAction(ritId, teks)}
               />
@@ -343,7 +346,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                     key={`${rit.id}:${rit.versi}`}
                     rit={rit}
                     sopirPilihan={data.sopirPilihan}
-                    sibuk={sibuk}
+                    sibuk={terkunciTulis}
                     tulis={tulis}
                     simpan={(d) => actions.ubahKruRitEsBalokAction(ritId, rit.versi, d)}
                   />
@@ -354,7 +357,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                     {bolehIsi && (
                       <TambahPesanan
                         rit={rit}
-                        sibuk={sibuk}
+                        sibuk={terkunciTulis}
                         tulis={tulis}
                         muat={actions.muatPesananBelumTerjadwalEsBalokAction}
                         tambah={actions.tambahPesananEsBalokAction}
@@ -364,7 +367,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                       keadaan={keadaanUrutan!}
                       jumlahBerpin={jumlahBerpin}
                       terkunciOlehMuat={!bolehIsi}
-                      sibuk={sibuk}
+                      sibuk={terkunciTulis}
                       tulis={tulis}
                       usulan={(kunciIds) => actions.usulanUrutanEsBalokAction(ritId, kunciIds)}
                       simpan={(u) => actions.simpanUrutanEsBalokAction(ritId, u)}
@@ -388,7 +391,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                     onFokus={onFokus}
                     urutan={{
                       keadaan: keadaanUrutan!,
-                      aktif: bolehIsi && !sibuk,
+                      aktif: bolehIsi && !terkunciTulis,
                       onGeser: (ids) => simpanUrutan({ ...keadaanUrutan!, ids, sebelum: new Map() }),
                       onKunci: (id) => {
                         const kunci = new Set(keadaanUrutan!.kunci);
@@ -402,13 +405,13 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                           <MenuAksiPesanan
                             p={p}
                             rit={rit}
-                            sibuk={sibuk}
+                            sibuk={terkunciTulis}
                             tulis={tulis}
                             keluarkan={actions.keluarkanPesananEsBalokAction}
                             pindah={actions.pindahPesananEsBalokAction}
                           />
                         )}
-                        <TombolSamakanQty p={p} sibuk={sibuk} tulis={tulis} samakan={(id, versi, alasan) => actions.samakanQtyPesananEsBalokAction(id, versi, alasan)} />
+                        <TombolSamakanQty p={p} sibuk={terkunciTulis} tulis={tulis} samakan={(id, versi, alasan) => actions.samakanQtyPesananEsBalokAction(id, versi, alasan)} />
                       </div>
                     )}
                   />

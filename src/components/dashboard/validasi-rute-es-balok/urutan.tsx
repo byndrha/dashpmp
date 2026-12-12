@@ -124,38 +124,42 @@ export function TombolOptimalkan({
   const [menghitung, setMenghitung] = useState(false);
   const alasan = terkunciOlehMuat ? "Selesai Muat mengunci urutan" : jumlahBerpin < 2 ? "Butuh ≥ 2 tujuan berpin" : null;
 
+  // Hitung + simpan satu kesatuan di bawah kunci tulis (semua kontrol tulis nonaktif).
   async function jalankan() {
     setMenghitung(true);
+    let diterapkan = false;
     try {
-      const r = await usulan([...keadaan.kunci]).catch(
-        (): ActionResult<never> => ({ success: false, error: "Gagal menghitung rute optimal — periksa koneksi." })
-      );
-      if (!r.success) {
-        toast.error(r.error);
-        return;
-      }
-      const { urutan, sekarang, usulan: baru } = r.data;
-      // Pengaman: id usulan harus tepat himpunan id rit sekarang.
-      const sama = urutan.length === keadaan.ids.length && urutan.every((id) => keadaan.ids.includes(id));
-      if (!sama) {
-        toast.error("Rit berubah — muat ulang lalu coba lagi");
-        return;
-      }
-      const hemat = { menit: sekarang.menit - baru.menit, km: Math.round((sekarang.km - baru.km) * 10) / 10 };
-      if (urutan.every((id, i) => id === keadaan.ids[i])) {
-        toast.info("Urutan sekarang sudah yang tercepat");
-        return;
-      }
-      const posisiLama = new Map(keadaan.ids.map((id, i) => [id, i + 1] as const));
-      const k: KeadaanUrutan = { ids: urutan, kunci: keadaan.kunci, sebelum: new Map(urutan.map((id) => [id, posisiLama.get(id) as number] as const)) };
-      terapkan(k);
-      const ok = await tulis(() => simpan(susunSimpan(k)));
-      if (!ok) terapkan(null);
-      else {
-        toast.success(
-          hemat.menit > 0 || hemat.km > 0 ? `Hemat ${Math.max(0, hemat.menit)} mnt / ${Math.max(0, hemat.km)} km` : "Urutan dioptimalkan"
+      const ok = await tulis(async (): Promise<ActionResult<unknown>> => {
+        const r = await usulan([...keadaan.kunci]).catch(
+          (): ActionResult<never> => ({ success: false, error: "Gagal menghitung rute optimal — periksa koneksi." })
         );
-      }
+        if (!r.success) return r;
+        const { urutan, sekarang, usulan: baru } = r.data;
+        // Pengaman: id usulan harus tepat himpunan id rit sekarang.
+        const sama = urutan.length === keadaan.ids.length && urutan.every((id) => keadaan.ids.includes(id));
+        if (!sama) return { success: false, error: "Rit berubah — muat ulang lalu coba lagi" };
+        if (urutan.every((id, i) => id === keadaan.ids[i])) {
+          toast.info("Urutan sekarang sudah yang tercepat");
+          return { success: true, data: null };
+        }
+        const hemat = { menit: sekarang.menit - baru.menit, km: Math.round((sekarang.km - baru.km) * 10) / 10 };
+        const posisiLama = new Map(keadaan.ids.map((id, i) => [id, i + 1] as const));
+        const k: KeadaanUrutan = {
+          ids: urutan,
+          kunci: keadaan.kunci,
+          sebelum: new Map(urutan.map((id) => [id, posisiLama.get(id) as number] as const)),
+        };
+        terapkan(k);
+        diterapkan = true;
+        const s = await simpan(susunSimpan(k));
+        if (s.success) {
+          toast.success(
+            hemat.menit > 0 || hemat.km > 0 ? `Hemat ${Math.max(0, hemat.menit)} mnt / ${Math.max(0, hemat.km)} km` : "Urutan dioptimalkan"
+          );
+        }
+        return s;
+      });
+      if (!ok && diterapkan) terapkan(null);
     } finally {
       setMenghitung(false);
     }

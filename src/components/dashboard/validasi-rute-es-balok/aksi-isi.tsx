@@ -44,7 +44,7 @@ export function MenuAksiPesanan({
   const tujuan = rit.ritLainHariIni.filter((r) => r.id !== rit.id && !r.selesaiMuat);
 
   async function onKeluarkan() {
-    const ok = await konfirmasi(`Keluarkan ${p.agen} dari rit ini? Pesanan kembali ke daftar belum terjadwal.`);
+    const ok = await konfirmasi(`Keluarkan ${p.agen} dari rit ini? Pesanan kembali ke daftar belum terjadwal.`, { bahaya: true });
     if (ok) await tulis(() => keluarkan(rit.id, rit.versi, p.id), { sukses: `${p.agen} dikeluarkan dari rit`, uangJalan: true });
   }
 
