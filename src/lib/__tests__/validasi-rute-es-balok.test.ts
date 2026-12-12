@@ -89,3 +89,18 @@ test("perluHitungTotal hanya bila JumlahTotal lama terisi bukan nol", () => {
   assert.equal(perluHitungTotal(15980), true);
   assert.equal(perluHitungTotal(-100), true);
 });
+
+test("samakan qty: total 0 di ERP tidak dihitung, jadi hanya beda total → tidak berubah", () => {
+  const h = hitungSamakanQty({ kecilPesanan: 2, besarPesanan: 0, jumlahPesanan: 2, kecilRealisasi: 2, besarRealisasi: 0, kecilHarga: 7990, besarHarga: 15980, jumlahTotal: 0, kecilTotal: 0, besarTotal: 0 });
+  assert.equal(h.hitungTotal, false);
+  assert.equal(h.jumlahTotal, 15980);
+  assert.equal(h.berubah, false);
+});
+
+test("samakan qty: JumlahPesanan beda / total terisi tapi salah → berubah", () => {
+  const dasar = { kecilPesanan: 2, besarPesanan: 0, kecilRealisasi: 2, besarRealisasi: 0, kecilHarga: 7990, besarHarga: 15980 };
+  assert.equal(hitungSamakanQty({ ...dasar, jumlahPesanan: 3, jumlahTotal: 0 }).berubah, true);
+  assert.equal(hitungSamakanQty({ ...dasar, jumlahPesanan: 2, jumlahTotal: 20000 }).berubah, true);
+  assert.equal(hitungSamakanQty({ ...dasar, jumlahPesanan: 2, jumlahTotal: 15980, kecilTotal: 15980, besarTotal: 0 }).berubah, false);
+  assert.equal(hitungSamakanQty({ ...dasar, jumlahPesanan: 2, jumlahTotal: 15980, kecilTotal: 0, besarTotal: 15980 }).berubah, true);
+});

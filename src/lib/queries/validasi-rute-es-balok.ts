@@ -87,8 +87,17 @@ function potong<T>(daftar: T[], ukuran = BATAS_PARAM): T[][] {
   return hasil;
 }
 
+/** Pembungkus teks query (mis. LOCK_TIMEOUT jalur tulis); bawaan = apa adanya. */
+export type Bungkus = (query: string) => string;
+const apaAdanya: Bungkus = (q) => q;
+
 /** Jalankan query `WHERE kolom IN (@i0, ...)` per potongan ID; `{IN}` diganti daftar parameter. */
-async function queryPerId(pool: Penjalan, ids: string[], query: string): Promise<Record<string, unknown>[]> {
+async function queryPerId(
+  pool: Penjalan,
+  ids: string[],
+  query: string,
+  bungkus: Bungkus = apaAdanya
+): Promise<Record<string, unknown>[]> {
   const baris: Record<string, unknown>[] = [];
   for (const bagian of potong([...new Set(ids)])) {
     const req = pool.request();
@@ -96,7 +105,7 @@ async function queryPerId(pool: Penjalan, ids: string[], query: string): Promise
       req.input(`i${i}`, sql.VarChar(16), id);
       return `@i${i}`;
     });
-    const r = await req.query(query.replace("{IN}", param.join(",")));
+    const r = await req.query(bungkus(query.replace("{IN}", param.join(","))));
     baris.push(...(r.recordset as Record<string, unknown>[]));
   }
   return baris;
@@ -112,7 +121,7 @@ async function queryPerId(pool: Penjalan, ids: string[], query: string): Promise
 export const sqlModified = (kolom: string) => `CONVERT(varchar(23), ${kolom}, 121)`;
 
 /** Ekspresi SQL rowversion detail sebagai teks heksadesimal (bahan versi rit). */
-const SQL_STEMPEL = "CONVERT(varchar(20), CAST([Timestamp] AS binary(8)), 1)";
+export const SQL_STEMPEL = "CONVERT(varchar(20), CAST([Timestamp] AS binary(8)), 1)";
 
 export interface DetailRit {
   id: string;
@@ -127,15 +136,17 @@ export interface DetailRit {
  * kunci, juga di jalur tulis: tabel ini tidak berindeks PenjadwalanID, kunci
  * di sini akan memindai + mengunci seluruh tabel milik ERP desktop.
  */
-export async function bacaDetailRit(p: Penjalan, ritId: string): Promise<DetailRit[]> {
+export async function bacaDetailRit(p: Penjalan, ritId: string, bungkus: Bungkus = apaAdanya): Promise<DetailRit[]> {
   const r = await p
     .request()
     .input("id", sql.VarChar(16), ritId)
-    .query(`
+    .query(
+      bungkus(`
       SELECT PenjadwalanDetailID, PenjadwalanID, PemesananID, ISNULL(IsDeleted, 0) AS Terhapus,
              ${SQL_STEMPEL} AS Stempel
       FROM PMP_PenjadwalanDetail WHERE PenjadwalanID = @id
-    `);
+    `)
+    );
   return (r.recordset as Record<string, unknown>[]).map((d) => ({
     id: String(d.PenjadwalanDetailID),
     ritId: d.PenjadwalanID == null ? null : String(d.PenjadwalanID),
@@ -155,7 +166,12 @@ export function hitungVersiRit(modified: unknown, detail: DetailRit[]): string {
  * Baris mentah PMP_Pemesanan per ID (qty/harga yang bisa NULL, total,
  * Pembayaran, Modified untuk versi, status). `kunci` = WITH (UPDLOCK, ROWLOCK) per PK.
  */
-export async function bacaPesananMentah(p: Penjalan, ids: string[], kunci = false): Promise<Record<string, unknown>[]> {
+export async function bacaPesananMentah(
+  p: Penjalan,
+  ids: string[],
+  kunci = false,
+  bungkus: Bungkus = apaAdanya
+): Promise<Record<string, unknown>[]> {
   return queryPerId(
     p,
     ids,
@@ -163,13 +179,17 @@ export async function bacaPesananMentah(p: Penjalan, ids: string[], kunci = fals
             BalokKecilHarga, BalokBesarHarga, BalokKecilTotal, BalokBesarTotal, JumlahTotal, Pembayaran,
             AlasanBedaRealisasi, ISNULL(IsVoid, 0) AS Void, ISNULL(IsDeleted, 0) AS Terhapus,
             CONVERT(varchar(10), Tanggal, 23) AS Tgl, ${sqlModified("ModifiedDate")} AS Modified
-     FROM PMP_Pemesanan${kunci ? " WITH (UPDLOCK, ROWLOCK)" : ""} WHERE PemesananID IN ({IN})`
+     FROM PMP_Pemesanan${kunci ? " WITH (UPDLOCK, ROWLOCK)" : ""} WHERE PemesananID IN ({IN})`,
+    bungkus
   );
 }
 
-/** QtyPesanan dari baris bacaPesananMentah (NULL tetap null). */
+/** QtyPesanan dari baris bacaPesananMentah (NULL tetap null), termasuk JumlahPesanan & total per ukuran. */
 export function qtyDariBaris(m: Record<string, unknown>): QtyPesanan {
   return {
+    jumlahPesanan: angkaAtauNull(m.JumlahPesanan),
+    kecilTotal: angkaAtauNull(m.BalokKecilTotal),
+    besarTotal: angkaAtauNull(m.BalokBesarTotal),
     kecilPesanan: angkaAtauNull(m.BalokKecilPesanan),
     besarPesanan: angkaAtauNull(m.BalokBesarPesanan),
     kecilRealisasi: angkaAtauNull(m.BalokKecilRealisasi),

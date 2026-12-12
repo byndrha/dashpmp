@@ -20,6 +20,10 @@ export interface QtyPesanan {
   kecilHarga: number | null;
   besarHarga: number | null;
   jumlahTotal: number | null;
+  // Opsional (tidak ikut versiPesanan): bila diberikan, ikut menentukan `berubah`.
+  jumlahPesanan?: number | null;
+  kecilTotal?: number | null;
+  besarTotal?: number | null;
 }
 
 export interface HasilSamakan {
@@ -30,24 +34,39 @@ export interface HasilSamakan {
   besarTotal: number;
   jumlahTotal: number;
   totalLama: number;
+  /** Kolom *Total ikut ditulis (perluHitungTotal atas JumlahTotal lama). */
+  hitungTotal: boolean;
+  /** Ada kolom yang akan ditulis berbeda dari nilai sekarang; false = samakan tidak perlu menulis apa pun. */
   berubah: boolean;
 }
 
 const n0 = (v: number | null | undefined) => (v == null || Number.isNaN(v) ? 0 : v);
+// Kolom ERP decimal(23,4): beda di bawah 4 desimal dianggap sama.
+const beda = (a: number, b: number) => Math.abs(a - b) >= 0.00005;
 
-/** Samakan qty pesanan dengan realisasi; total dihitung ulang dari harga. NULL dihitung 0. */
+/**
+ * Samakan qty pesanan dengan realisasi; total dihitung dari harga. NULL
+ * dihitung 0. Total hanya dibandingkan bila akan ditulis (perluHitungTotal).
+ */
 export function hitungSamakanQty(q: QtyPesanan): HasilSamakan {
   const kecil = n0(q.kecilRealisasi);
   const besar = n0(q.besarRealisasi);
+  const jumlah = kecil + besar;
   const kecilTotal = kecil * n0(q.kecilHarga);
   const besarTotal = besar * n0(q.besarHarga);
   const jumlahTotal = kecilTotal + besarTotal;
   const totalLama = n0(q.jumlahTotal);
-  const berubah =
-    n0(q.kecilPesanan) !== kecil ||
-    n0(q.besarPesanan) !== besar ||
-    totalLama !== jumlahTotal;
-  return { kecil, besar, jumlah: kecil + besar, kecilTotal, besarTotal, jumlahTotal, totalLama, berubah };
+  const hitungTotal = perluHitungTotal(q.jumlahTotal);
+  const qtyBerubah =
+    beda(n0(q.kecilPesanan), kecil) ||
+    beda(n0(q.besarPesanan), besar) ||
+    (q.jumlahPesanan !== undefined && beda(n0(q.jumlahPesanan), jumlah));
+  const totalBerubah =
+    hitungTotal &&
+    (beda(totalLama, jumlahTotal) ||
+      (q.kecilTotal !== undefined && beda(n0(q.kecilTotal), kecilTotal)) ||
+      (q.besarTotal !== undefined && beda(n0(q.besarTotal), besarTotal)));
+  return { kecil, besar, jumlah, kecilTotal, besarTotal, jumlahTotal, totalLama, hitungTotal, berubah: qtyBerubah || totalBerubah };
 }
 
 /**
