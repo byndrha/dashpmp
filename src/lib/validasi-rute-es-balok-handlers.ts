@@ -76,7 +76,7 @@ const JEDA_JENDELA_MS = 15 * 60_000;
 // ---------------------------------------------------------------------------
 
 function idWajib(v: unknown, label: string): string {
-  if (typeof v !== "string" || !v.trim() || v.length > 32) throw new AppError(`${label} tidak valid`);
+  if (typeof v !== "string" || !v.trim() || v.trim().length > 16) throw new AppError(`${label} tidak valid`);
   return v.trim();
 }
 
@@ -114,13 +114,15 @@ interface GpsRit {
  * GPS rit: kendaraan dicocokkan lewat plat, jejak tanggal rit (diperluas
  * lintas tengah malam), perjalanan ke-i hari itu = rit ke-i kendaraan itu.
  * Rit lanjutan tetap dihitung dari tanggal rit itu sendiri. Galat GPS hanya
- * diberi peringatan (jejak kosong).
+ * diberi peringatan (jejak kosong); `ketat` = galat dilempar, dan pabrik tak
+ * diketahui pada kendaraan ber-GPS juga dianggap galat.
  */
-async function gpsRit(kode: KodeEsBalok, rit: RitValidasi): Promise<GpsRit> {
+async function gpsRit(kode: KodeEsBalok, rit: RitValidasi, ketat = false): Promise<GpsRit> {
   const perusahaanId = await perusahaanIdDari(kode);
   const [semuaPosisi, pabrik] = await Promise.all([getLatestVehiclePositions(perusahaanId), titikPabrik(perusahaanId)]);
   const posisi = semuaPosisi.find((p) => intiPlat(p.plateRaw) === intiPlat(rit.kendaraanNama)) ?? null;
   if (!posisi) return { pabrik, posisi: null, jejak: [], perjalanan: null };
+  if (ketat && !pabrik) throw new Error("Lokasi pabrik tidak diketahui");
   try {
     const jejak = await jejakDiperluas(perusahaanId, posisi, rit.tanggal, pabrik);
     const awalHari = Date.parse(`${rit.tanggal}T00:00:00+07:00`);
@@ -136,6 +138,7 @@ async function gpsRit(kode: KodeEsBalok, rit: RitValidasi): Promise<GpsRit> {
       : [awalHari, awalHari + 24 * 3600_000];
     return { pabrik, posisi, jejak: jejak.filter((t) => t.t >= dari && t.t <= sampai), perjalanan };
   } catch (err) {
+    if (ketat) throw err;
     console.warn(`[validasi-rute-es-balok] jejak ${rit.kendaraanNama} gagal:`, err instanceof Error ? err.message : err);
     return { pabrik, posisi, jejak: [], perjalanan: null };
   }
@@ -350,7 +353,15 @@ export async function tandaiSelesaiMuatEsBalok(kode: KodeEsBalok, ritId: string,
 /** Batal Selesai Muat; "sudah keluar pabrik" dihitung di server dari GPS (perjalanan rit terdeteksi). */
 export async function batalSelesaiMuatEsBalok(kode: KodeEsBalok, ritId: string, oleh: Oleh) {
   const rit = await getRitValidasi(kode, idWajib(ritId, "Rit"));
-  const { perjalanan } = await gpsRit(kode, rit);
+  // Gagal tertutup: galat GPS bukan berarti belum keluar pabrik. Kendaraan
+  // tanpa perangkat / tanpa titik tetap dihitung belum keluar.
+  let perjalanan: Perjalanan | null;
+  try {
+    ({ perjalanan } = await gpsRit(kode, rit, true));
+  } catch (err) {
+    console.warn(`[validasi-rute-es-balok] cek GPS batal Selesai Muat rit ${rit.id} gagal:`, err instanceof Error ? err.message : err);
+    throw new AppError("GPS tidak bisa dicek — coba lagi");
+  }
   await batalSelesaiMuat(kode, rit.id, perjalanan != null, oleh);
 }
 

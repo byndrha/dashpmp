@@ -244,7 +244,8 @@ async function lengkapiPesanan(
     return {
       id: p.id,
       noDokumen: p.noDokumen,
-      agenId: p.agenId,
+      // Di-trim sama dengan kunci pin (getPinAgenEsBalok) dan bpId kandidat.
+      agenId: teks(p.agenId),
       agen: p.agen,
       wilayah: p.wilayah,
       catatan: p.catatan,
@@ -454,7 +455,7 @@ export async function getPinAgenEsBalok(
   const pool = await getCompanyPool(kode, "utama");
   const baris = await queryPerId(pool, ids, `SELECT AgenID, Latitude, Longitude FROM DashboardAgenLocation WHERE AgenID IN ({IN})`);
   for (const r of baris) {
-    if (r.Latitude != null && r.Longitude != null) pin[String(r.AgenID)] = { lat: Number(r.Latitude), lng: Number(r.Longitude) };
+    if (r.Latitude != null && r.Longitude != null) pin[String(r.AgenID).trim()] = { lat: Number(r.Latitude), lng: Number(r.Longitude) };
   }
   return pin;
 }
