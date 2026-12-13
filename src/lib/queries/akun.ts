@@ -8,6 +8,7 @@ import {
   type SpecialPermissionKey,
 } from "@/lib/permissions";
 import { AppError } from "@/lib/action-result";
+import type { PeranTambahanInput } from "@/lib/peran-tambahan";
 
 const LOCKOUT_THRESHOLD = 5;
 const LOCKOUT_MINUTES = 15;
@@ -215,10 +216,54 @@ export interface AkunRow {
   /** ISO date ("YYYY-MM-DD") the employee stopped being active, or null if still active/never set. First consumed by Kinerja Karyawan to stop attributing mitra to a resigned Marketing from this date onward. */
   nonaktifSejak: string | null;
   lastLoginAt: Date | null;
+  /** Pasangan PT + Peran tambahan (tabel akun_peran_tambahan), di luar peran utama. */
+  peranTambahan: PeranTambahanRow[];
+}
+
+export interface PeranTambahanRow {
+  perusahaanId: number;
+  perusahaanNama: string;
+  perusahaanKode: string;
+  peranId: number;
+  peranNama: string;
+  salesmanId: string | null;
+}
+
+// Semua baris akun_peran_tambahan, dikelompokkan per akun. Bila tabel belum
+// ada (42P01) dianggap tanpa tambahan supaya halaman akun tetap terbuka.
+async function petaPeranTambahan(): Promise<Map<number, PeranTambahanRow[]>> {
+  const pool = getPgPool();
+  const peta = new Map<number, PeranTambahanRow[]>();
+  try {
+    const result = await pool.query(`
+      SELECT t.akun_id, t.perusahaan_id, p.nama AS perusahaan_nama, p.kode AS perusahaan_kode,
+             t.peran_id, r.nama AS peran_nama, t.salesman_id
+      FROM akun_peran_tambahan t
+      JOIN perusahaan p ON p.id = t.perusahaan_id
+      JOIN peran r ON r.id = t.peran_id
+      ORDER BY p.nama, r.nama
+    `);
+    for (const row of result.rows) {
+      const daftar = peta.get(row.akun_id) ?? [];
+      daftar.push({
+        perusahaanId: row.perusahaan_id,
+        perusahaanNama: row.perusahaan_nama,
+        perusahaanKode: row.perusahaan_kode,
+        peranId: row.peran_id,
+        peranNama: row.peran_nama,
+        salesmanId: row.salesman_id,
+      });
+      peta.set(row.akun_id, daftar);
+    }
+  } catch (err) {
+    if ((err as { code?: string }).code !== "42P01") throw err;
+  }
+  return peta;
 }
 
 export async function listAkun(): Promise<AkunRow[]> {
   const pool = getPgPool();
+  const tambahanPromise = petaPeranTambahan();
   const result = await pool.query(`
     SELECT a.id, a.username, a.nama, a.email, a.nomor_telepon,
            a.perusahaan_id, p.nama AS perusahaan_nama, p.kode AS perusahaan_kode,
@@ -229,6 +274,7 @@ export async function listAkun(): Promise<AkunRow[]> {
     LEFT JOIN peran r ON r.id = a.peran_id
     ORDER BY a.nama
   `);
+  const tambahan = await tambahanPromise;
   return result.rows.map((row) => ({
     id: row.id,
     username: row.username,
@@ -245,7 +291,52 @@ export async function listAkun(): Promise<AkunRow[]> {
     canAksesInventaris: row.can_akses_inventaris,
     nonaktifSejak: row.nonaktif_sejak ? new Date(row.nonaktif_sejak).toISOString().slice(0, 10) : null,
     lastLoginAt: row.last_login_at,
+    peranTambahan: tambahan.get(row.id) ?? [],
   }));
+}
+
+// Ganti seluruh peran tambahan akun dalam satu transaksi (hapus lalu isi ulang).
+export async function setPeranTambahan(akunId: number, daftar: PeranTambahanInput[]): Promise<void> {
+  const client = await getPgPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`DELETE FROM akun_peran_tambahan WHERE akun_id = $1`, [akunId]);
+    for (const item of daftar) {
+      await client.query(
+        `INSERT INTO akun_peran_tambahan (akun_id, perusahaan_id, peran_id, salesman_id) VALUES ($1, $2, $3, $4)`,
+        [akunId, item.perusahaanId, item.peranId, item.salesmanId || null]
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Id PT yang satu holding dengan akun. Holding akun = holding akun sendiri,
+// atau holding PT utamanya, atau 'pmp' untuk data lama yang belum ditautkan.
+export async function ptSatuHolding(akunId: number | null, perusahaanUtamaId: number): Promise<Set<number>> {
+  const pool = getPgPool();
+  const result = await pool.query(
+    `WITH h AS (
+       SELECT COALESCE(ha.kode, hp.kode, 'pmp') AS kode
+       FROM (SELECT 1) x
+       LEFT JOIN akun a ON a.id = $1::int
+       LEFT JOIN holding ha ON ha.id = a.holding_id
+       LEFT JOIN perusahaan pu ON pu.id = $2::int
+       LEFT JOIN holding hp ON hp.id = pu.holding_id
+     )
+     SELECT p.id
+     FROM perusahaan p
+     LEFT JOIN holding hh ON hh.id = p.holding_id
+     CROSS JOIN h
+     WHERE COALESCE(hh.kode, 'pmp') = h.kode`,
+    [akunId, perusahaanUtamaId]
+  );
+  return new Set(result.rows.map((row) => row.id as number));
 }
 
 // ---------- Pelaku follow-up penawaran (dropdown "Oleh") ----------
@@ -341,13 +432,29 @@ export interface UpdateAkunInput {
 }
 
 export async function updateAkun(input: UpdateAkunInput): Promise<void> {
-  const pool = getPgPool();
-  await pool.query(
-    `UPDATE akun SET nama = $1, email = $2, nomor_telepon = $3, perusahaan_id = $4, peran_id = $5,
-       salesman_id = $6, is_active = $7, updated_at = now()
-     WHERE id = $8`,
-    [input.nama, input.email, input.nomorTelepon, input.perusahaanId, input.peranId, input.salesmanId, input.isActive, input.id]
-  );
+  const client = await getPgPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE akun SET nama = $1, email = $2, nomor_telepon = $3, perusahaan_id = $4, peran_id = $5,
+         salesman_id = $6, is_active = $7, updated_at = now()
+       WHERE id = $8`,
+      [input.nama, input.email, input.nomorTelepon, input.perusahaanId, input.peranId, input.salesmanId, input.isActive, input.id]
+    );
+    // Peran tambahan tidak boleh sama dengan peran utama; akun Direktur
+    // (tanpa PT utama) tidak punya peran tambahan sama sekali.
+    if (input.perusahaanId == null) {
+      await client.query(`DELETE FROM akun_peran_tambahan WHERE akun_id = $1`, [input.id]);
+    } else if (input.peranId != null) {
+      await client.query(`DELETE FROM akun_peran_tambahan WHERE akun_id = $1 AND peran_id = $2`, [input.id, input.peranId]);
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function resetAkunPassword(id: number, newPassword: string): Promise<void> {
@@ -387,7 +494,8 @@ export async function listAllPeran(): Promise<PeranRow[]> {
   const result = await pool.query(`
     SELECT r.id, r.perusahaan_id, r.nama, r.is_super_admin, r.is_satpam, r.is_driver, r.is_produksi, r.is_operasional,
            r.boleh_generate_kode_ambil_alih,
-           (SELECT count(*) FROM akun a WHERE a.peran_id = r.id) AS akun_count
+           (SELECT count(*) FROM akun a WHERE a.peran_id = r.id)
+             + (SELECT count(*) FROM akun_peran_tambahan t WHERE t.peran_id = r.id) AS akun_count
     FROM peran r
     ORDER BY r.perusahaan_id, r.is_super_admin DESC, r.nama
   `);

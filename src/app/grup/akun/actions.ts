@@ -12,6 +12,8 @@ import {
   listAkun,
   setAkunCanAksesInventaris,
   setAkunNonaktifSejak,
+  setPeranTambahan,
+  ptSatuHolding,
   type CreateAkunInput,
   type UpdateAkunInput,
 } from "@/lib/queries/akun";
@@ -19,6 +21,7 @@ import { getPabrikLocation, setPabrikLocation } from "@/lib/queries/pabrik-locat
 import { getSiteSettings, setSiteSettings, type SiteSettings } from "@/lib/queries/site-settings";
 import { getDocTemplate, saveDocTemplate, type DocTemplate, type DocType } from "@/lib/queries/doc-template";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
+import { validasiPeranTambahan, type PeranTambahanInput } from "@/lib/peran-tambahan";
 
 // Enforces the invariant from the design spec: an account is either
 // cross-company Direktur (both null) or PT-scoped with a role in that PT
@@ -111,6 +114,36 @@ export async function setAkunNonaktifSejakAction(akunId: number, tanggal: string
     await setAkunNonaktifSejak(akunId, tanggal);
     revalidatePath("/grup/akun");
     revalidatePath("/mkesindo/kinerja");
+  });
+}
+
+// Peran tambahan (PT + Peran) juga action tersendiri. Dibaca terhadap peran
+// utama yang SUDAH tersimpan, jadi klien harus memanggil updateAkunAction
+// lebih dulu (lihat handleUpdate di akun-list.tsx).
+export async function setAkunPeranTambahanAction(
+  akunId: number,
+  daftar: PeranTambahanInput[]
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    await requireGrupAccess();
+    const bersih = daftar.map((d) => ({
+      perusahaanId: Number(d.perusahaanId),
+      peranId: Number(d.peranId),
+      salesmanId: d.salesmanId ? String(d.salesmanId) : null,
+    }));
+    const akun = (await listAkun()).find((a) => a.id === akunId);
+    if (!akun) throw new AppError("Akun tidak ditemukan.");
+    if (bersih.length > 0) {
+      const utama = { perusahaanId: akun.perusahaanId, peranId: akun.peranId };
+      const [peranList, satuHolding] = await Promise.all([
+        listAllPeran(),
+        utama.perusahaanId != null ? ptSatuHolding(akunId, utama.perusahaanId) : Promise.resolve(new Set<number>()),
+      ]);
+      const galat = validasiPeranTambahan(utama, bersih, peranList, satuHolding);
+      if (galat) throw new AppError(galat);
+    }
+    await setPeranTambahan(akunId, bersih);
+    revalidatePath("/grup/akun");
   });
 }
 

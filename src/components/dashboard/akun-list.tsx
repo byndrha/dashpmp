@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 import { konfirmasi } from "@/components/konfirmasi";
 import { useMemo, useRef, useState, useTransition } from "react";
-import { Plus, Pencil, KeyRound, Trash2, Phone, Mail, Building2, Search, Truck, UserX, ChevronDown } from "lucide-react";
+import { Plus, Pencil, KeyRound, Trash2, Phone, Mail, Building2, Search, Truck, UserX, ChevronDown, X } from "lucide-react";
 import { Kosong } from "@/components/ui/kosong";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { formatDate } from "@/lib/format";
 import type { AkunRow, PerusahaanDirektoriOption, PeranRow, CreateAkunInput, UpdateAkunInput } from "@/lib/queries/akun";
 import type { DriverProfileRow } from "@/lib/queries/driver-profile";
+import type { PeranTambahanInput } from "@/lib/peran-tambahan";
 import {
   createAkunAction,
   updateAkunAction,
@@ -22,6 +23,7 @@ import {
   deleteAkunAction,
   setAkunCanAksesInventarisAction,
   setAkunNonaktifSejakAction,
+  setAkunPeranTambahanAction,
 } from "@/app/grup/akun/actions";
 
 // Baris akun (md+): Akun | Kontak | Login terakhir | Aksi. PT dan Peran
@@ -29,11 +31,56 @@ import {
 // menjadi kartu bertumpuk (grid 2 kolom: isi + aksi).
 const KOLOM_AKUN = "md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_7.5rem_6.5rem]";
 
+// Satu baris tampilan: pasangan PT + Peran milik sebuah akun. Akun dengan
+// peran tambahan muncul sekali per pasangan (utama + tiap tambahan).
+interface EntriAkun {
+  kunci: string;
+  akun: AkunRow;
+  perusahaanId: number | null;
+  perusahaanNama: string | null;
+  perusahaanKode: string | null;
+  peranId: number | null;
+  peranNama: string | null;
+  salesmanId: string | null;
+  tambahan: boolean;
+}
+
+function entriAkun(akunList: AkunRow[]): EntriAkun[] {
+  const hasil: EntriAkun[] = [];
+  for (const a of akunList) {
+    hasil.push({
+      kunci: String(a.id),
+      akun: a,
+      perusahaanId: a.perusahaanId,
+      perusahaanNama: a.perusahaanNama,
+      perusahaanKode: a.perusahaanKode,
+      peranId: a.peranId,
+      peranNama: a.peranNama,
+      salesmanId: a.salesmanId,
+      tambahan: false,
+    });
+    for (const t of a.peranTambahan) {
+      hasil.push({
+        kunci: `${a.id}-${t.peranId}`,
+        akun: a,
+        perusahaanId: t.perusahaanId,
+        perusahaanNama: t.perusahaanNama,
+        perusahaanKode: t.perusahaanKode,
+        peranId: t.peranId,
+        peranNama: t.peranNama,
+        salesmanId: t.salesmanId,
+        tambahan: true,
+      });
+    }
+  }
+  return hasil;
+}
+
 interface KelompokPeran {
   kunci: string;
   nama: string;
   superAdmin: boolean;
-  akun: AkunRow[];
+  akun: EntriAkun[];
 }
 
 interface KelompokPT {
@@ -45,16 +92,17 @@ interface KelompokPT {
 
 // PT mengikuti urutan perusahaanList (Direktur paling atas); peran di dalam
 // PT mengikuti urutan listAllPeran (Super Administrator dulu, lalu nama);
-// akun di dalam peran: aktif dulu, lalu nama.
+// akun di dalam peran: aktif dulu, lalu nama. Jumlah per PT menghitung baris
+// (pasangan), bukan akun unik.
 function kelompokkanAkun(
-  akunList: AkunRow[],
+  entriList: EntriAkun[],
   perusahaanList: PerusahaanDirektoriOption[],
   peranList: PeranRow[]
 ): KelompokPT[] {
   const urutanPT = new Map(perusahaanList.map((p, i) => [p.id, i]));
   const urutanPeran = new Map(peranList.map((r, i) => [r.id, i]));
   const peta = new Map<string, { nama: string; urut: number; peran: Map<string, KelompokPeran & { urut: number }> }>();
-  for (const a of akunList) {
+  for (const a of entriList) {
     const kunciPT = a.perusahaanId == null ? DIREKTUR_FILTER : String(a.perusahaanId);
     let pt = peta.get(kunciPT);
     if (!pt) {
@@ -85,7 +133,9 @@ function kelompokkanAkun(
     .map(([kunci, pt]) => {
       const peran = [...pt.peran.values()].sort((x, y) => x.urut - y.urut);
       for (const g of peran) {
-        g.akun.sort((x, y) => Number(y.isActive) - Number(x.isActive) || x.nama.localeCompare(y.nama, "id"));
+        g.akun.sort(
+          (x, y) => Number(y.akun.isActive) - Number(x.akun.isActive) || x.akun.nama.localeCompare(y.akun.nama, "id")
+        );
       }
       return { kunci, nama: pt.nama, jumlah: peran.reduce((n, g) => n + g.akun.length, 0), peran };
     });
@@ -204,6 +254,132 @@ function DriverLinkField({
       </Select>
       <p className="text-xs text-muted-foreground">
         Wajib diisi agar akun ini dapat login ke Aplikasi Driver dan melihat tugas miliknya sendiri.
+      </p>
+    </div>
+  );
+}
+
+interface DraftTambahan {
+  kunci: string;
+  perusahaanId: number | null;
+  peranId: number | null;
+  salesmanId: string | null;
+}
+
+// Baris "Peran & PT tambahan" di form Edit Akun. Peran yang ditawarkan:
+// milik PT baris itu, bukan Super Administrator, bukan peran utama, dan belum
+// dipilih di baris lain. Kecocokan holding divalidasi di server.
+function PeranTambahanFields({
+  perusahaanList,
+  peranList,
+  driverProfiles,
+  peranUtamaId,
+  daftar,
+  onChange,
+}: {
+  perusahaanList: PerusahaanDirektoriOption[];
+  peranList: PeranRow[];
+  driverProfiles: DriverProfileRow[];
+  peranUtamaId: number | null;
+  daftar: DraftTambahan[];
+  onChange: (daftar: DraftTambahan[]) => void;
+}) {
+  function ubah(kunci: string, perubahan: Partial<DraftTambahan>) {
+    onChange(daftar.map((d) => (d.kunci === kunci ? { ...d, ...perubahan } : d)));
+  }
+  function tambah() {
+    onChange([...daftar, { kunci: crypto.randomUUID(), perusahaanId: null, peranId: null, salesmanId: null }]);
+  }
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border p-2">
+      <div className="flex items-center justify-between gap-2">
+        <Label>Peran &amp; PT tambahan</Label>
+        <Button type="button" variant="outline" size="sm" onClick={tambah}>
+          <Plus className="size-3.5" />
+          Tambah peran
+        </Button>
+      </div>
+      {daftar.length === 0 && <p className="text-xs text-muted-foreground">Belum ada peran tambahan.</p>}
+      {daftar.map((d) => {
+        const dipakaiLain = new Set(daftar.filter((x) => x.kunci !== d.kunci && x.peranId != null).map((x) => x.peranId));
+        const opsiPeran = peranList.filter(
+          (p) => p.perusahaanId === d.perusahaanId && !p.isSuperAdmin && p.id !== peranUtamaId && !dipakaiLain.has(p.id)
+        );
+        const isDriver = d.peranId != null && (peranList.find((p) => p.id === d.peranId)?.isDriver ?? false);
+        return (
+          <div key={d.kunci} className="flex flex-col gap-1.5 rounded-md bg-muted/30 p-2">
+            <div className="flex items-center gap-1.5">
+              <Select
+                value={d.perusahaanId != null ? String(d.perusahaanId) : ""}
+                onValueChange={(v) => ubah(d.kunci, { perusahaanId: v ? Number(v) : null, peranId: null, salesmanId: null })}
+              >
+                <SelectTrigger className="min-w-0 flex-1">
+                  <SelectValue>{() => perusahaanList.find((p) => p.id === d.perusahaanId)?.nama ?? "Pilih PT"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {perusahaanList.map((p) => (
+                    <SelectItem key={p.id} value={String(p.id)}>
+                      {p.nama}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={d.peranId != null ? String(d.peranId) : ""}
+                onValueChange={(v) => {
+                  const peranBaru = v ? Number(v) : null;
+                  const driverBaru = peranBaru != null && (peranList.find((p) => p.id === peranBaru)?.isDriver ?? false);
+                  ubah(d.kunci, { peranId: peranBaru, salesmanId: driverBaru ? d.salesmanId : null });
+                }}
+              >
+                <SelectTrigger className="min-w-0 flex-1" disabled={d.perusahaanId == null}>
+                  <SelectValue>{() => peranList.find((p) => p.id === d.peranId)?.nama ?? "Pilih peran"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {opsiPeran.map((p) => (
+                    <SelectItem key={p.id} value={String(p.id)}>
+                      {p.nama}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                aria-label="Hapus peran tambahan"
+                title="Hapus peran tambahan"
+                onClick={() => onChange(daftar.filter((x) => x.kunci !== d.kunci))}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+            {d.perusahaanId != null && opsiPeran.length === 0 && (
+              <p className="text-xs text-muted-foreground">Tidak ada peran lain yang bisa dipilih di PT ini.</p>
+            )}
+            {isDriver && (
+              <Select value={d.salesmanId ?? ""} onValueChange={(v) => ubah(d.kunci, { salesmanId: v || null })}>
+                <SelectTrigger className="w-full">
+                  <SelectValue>
+                    {() => driverProfiles.find((x) => x.SalesmanID === d.salesmanId)?.Name ?? "Pilih driver (salesman)"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {driverProfiles.map((x) => (
+                    <SelectItem key={x.SalesmanID} value={x.SalesmanID}>
+                      {x.Name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+        );
+      })}
+      <p className="text-xs text-muted-foreground">
+        Super Administrator tidak bisa jadi peran tambahan karena membuka semua PT.
       </p>
     </div>
   );
@@ -357,11 +533,24 @@ function EditDialog({
   peranList: PeranRow[];
   driverProfiles: DriverProfileRow[];
   onOpenChange: (open: boolean) => void;
-  onSubmit: (input: UpdateAkunInput, canAksesInventaris: boolean, nonaktifSejak: string | null) => void;
+  onSubmit: (
+    input: UpdateAkunInput,
+    canAksesInventaris: boolean,
+    nonaktifSejak: string | null,
+    peranTambahan: PeranTambahanInput[]
+  ) => void;
   pending: boolean;
   error: string | null;
 }) {
   const [perusahaanId, setPerusahaanId] = useState<number | null>(akun.perusahaanId);
+  const [tambahan, setTambahan] = useState<DraftTambahan[]>(() =>
+    akun.peranTambahan.map((t) => ({
+      kunci: `awal-${t.peranId}`,
+      perusahaanId: t.perusahaanId,
+      peranId: t.peranId,
+      salesmanId: t.salesmanId,
+    }))
+  );
   const [peranId, setPeranId] = useState<number | null>(akun.peranId);
   const [status, setStatus] = useState(akun.isActive ? "active" : "inactive");
   const [salesmanId, setSalesmanId] = useState<string | null>(akun.salesmanId);
@@ -372,13 +561,23 @@ function EditDialog({
   // selected Peran is no longer a driver role, so a stale salesmanId from
   // an earlier driver-role selection can't ride along in the submit
   // payload and get persisted onto a non-driver account.
+  // Peran utama yang baru tidak boleh tetap ada sebagai peran tambahan.
   function handlePeranChange(newPeranId: number | null) {
     setPeranId(newPeranId);
     const isDriverRole = newPeranId != null && (peranList.find((p) => p.id === newPeranId)?.isDriver ?? false);
     if (!isDriverRole) setSalesmanId(null);
+    if (newPeranId != null) setTambahan((lama) => lama.filter((t) => t.peranId !== newPeranId));
   }
 
   function handleSubmit(formData: FormData) {
+    // Akun Direktur tidak punya peran tambahan; baris yang belum memilih
+    // peran dianggap kosong dan tidak disimpan.
+    const peranTambahan: PeranTambahanInput[] =
+      perusahaanId == null
+        ? []
+        : tambahan
+            .filter((t) => t.perusahaanId != null && t.peranId != null)
+            .map((t) => ({ perusahaanId: t.perusahaanId as number, peranId: t.peranId as number, salesmanId: t.salesmanId }));
     onSubmit(
       {
         id: akun.id,
@@ -391,7 +590,8 @@ function EditDialog({
         salesmanId,
       },
       canAksesInventaris,
-      nonaktifSejak || null
+      nonaktifSejak || null,
+      peranTambahan
     );
   }
 
@@ -430,6 +630,16 @@ function EditDialog({
             salesmanId={salesmanId}
             onSalesmanIdChange={setSalesmanId}
           />
+          {perusahaanId != null && (
+            <PeranTambahanFields
+              perusahaanList={perusahaanList}
+              peranList={peranList}
+              driverProfiles={driverProfiles}
+              peranUtamaId={peranId}
+              daftar={tambahan}
+              onChange={setTambahan}
+            />
+          )}
           <InventarisAccessField
             perusahaanId={perusahaanId}
             peranList={peranList}
@@ -545,19 +755,24 @@ export function AkunList({
   const editingIdRef = useRef<number | null>(null);
   const resettingIdRef = useRef<number | null>(null);
 
+  const semuaEntri = useMemo(() => entriAkun(akunList), [akunList]);
   const filtered = useMemo(() => {
     const perPT =
       filter === ALL_FILTER
-        ? akunList
+        ? semuaEntri
         : filter === DIREKTUR_FILTER
-          ? akunList.filter((a) => a.perusahaanId == null)
-          : akunList.filter((a) => a.perusahaanKode === filter);
+          ? semuaEntri.filter((e) => e.perusahaanId == null)
+          : semuaEntri.filter((e) => e.perusahaanKode === filter);
     const q = cari.trim().toLowerCase();
     if (!q) return perPT;
-    return perPT.filter((a) =>
-      [a.nama, a.username, a.peranNama, a.email, a.nomorTelepon].some((v) => v?.toLowerCase().includes(q))
+    return perPT.filter((e) =>
+      [e.akun.nama, e.akun.username, e.peranNama, e.akun.email, e.akun.nomorTelepon].some((v) =>
+        v?.toLowerCase().includes(q)
+      )
     );
-  }, [akunList, filter, cari]);
+  }, [semuaEntri, filter, cari]);
+  // "x dari y akun" menghitung akun unik, bukan baris pasangan PT+Peran.
+  const jumlahAkunTersaring = useMemo(() => new Set(filtered.map((e) => e.akun.id)).size, [filtered]);
 
   const kelompok = useMemo(() => kelompokkanAkun(filtered, perusahaanList, peranList), [filtered, perusahaanList, peranList]);
   // PT yang diringkas. Saat mencari, semua kelompok dibuka agar hasil terlihat.
@@ -585,18 +800,30 @@ export function AkunList({
     });
   }
 
-  function handleUpdate(input: UpdateAkunInput, canAksesInventaris: boolean, nonaktifSejak: string | null) {
+  function handleUpdate(
+    input: UpdateAkunInput,
+    canAksesInventaris: boolean,
+    nonaktifSejak: string | null,
+    peranTambahan: PeranTambahanInput[]
+  ) {
     const targetId = input.id;
     setError(null);
     startTransition(async () => {
-      // canAksesInventaris/nonaktifSejak each live on their own Server
-      // Action (see actions.ts's comment), not inside updateAkunAction —
-      // same "one Simpan button, multiple independent actions" pattern as
-      // RoleCard.handleSave in peran-editor.tsx.
+      // updateAkunAction jalan lebih dulu: setAkunPeranTambahanAction
+      // memvalidasi terhadap PT/peran utama yang sudah tersimpan. Sisanya
+      // (canAksesInventaris/nonaktifSejak/peran tambahan) tiap-tiap punya
+      // Server Action sendiri dan dijalankan paralel — pola "satu tombol
+      // Simpan, beberapa action" seperti RoleCard.handleSave di peran-editor.tsx.
+      const hasilUtama = await updateAkunAction(input);
+      if (editingIdRef.current !== targetId) return;
+      if (!hasilUtama.success) {
+        setError(hasilUtama.error);
+        return;
+      }
       const results = await Promise.all([
-        updateAkunAction(input),
         setAkunCanAksesInventarisAction(targetId, canAksesInventaris),
         setAkunNonaktifSejakAction(targetId, nonaktifSejak),
+        setAkunPeranTambahanAction(targetId, peranTambahan),
       ]);
       if (editingIdRef.current !== targetId) return;
       const failed = results.find((r) => !r.success);
@@ -668,7 +895,7 @@ export function AkunList({
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground tabular-nums">
-            {filtered.length} dari {akunList.length} akun
+            {jumlahAkunTersaring} dari {akunList.length} akun
           </p>
         </div>
         <Button
@@ -722,13 +949,15 @@ export function AkunList({
                       <span className="text-[11px] text-muted-foreground tabular-nums">{grup.akun.length}</span>
                     </div>
                     <ul className="divide-y border-b last:border-b-0">
-                      {grup.akun.map((a) => {
-                        const driverNama = a.salesmanId
-                          ? (driverProfiles.find((d) => d.SalesmanID === a.salesmanId)?.Name ?? a.salesmanId)
+                      {grup.akun.map((entri) => {
+                        const a = entri.akun;
+                        const driverNama = entri.salesmanId
+                          ? (driverProfiles.find((d) => d.SalesmanID === entri.salesmanId)?.Name ?? entri.salesmanId)
                           : null;
+                        const peranLain = a.peranTambahan.length;
                         return (
                           <li
-                            key={a.id}
+                            key={entri.kunci}
                             className={cn(
                               KOLOM_AKUN,
                               "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 transition-colors hover:bg-muted/40",
@@ -755,6 +984,24 @@ export function AkunList({
                                       <UserX className="size-2.5" />
                                       Nonaktif
                                     </Badge>
+                                  )}
+                                  {entri.tambahan ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="h-4 shrink-0 px-1.5 text-[10px]"
+                                      title={`Peran utama: ${a.peranNama ?? "Direktur"} — ${scopeLabel(a)}`}
+                                    >
+                                      tambahan
+                                    </Badge>
+                                  ) : (
+                                    peranLain > 0 && (
+                                      <span
+                                        className="shrink-0 text-[10px] text-muted-foreground"
+                                        title={a.peranTambahan.map((t) => `${t.peranNama} — ${t.perusahaanNama}`).join("\n")}
+                                      >
+                                        +{peranLain} peran lain
+                                      </span>
+                                    )
                                   )}
                                 </p>
                                 <p className="truncate font-data text-xs text-muted-foreground">@{a.username}</p>
