@@ -44,11 +44,18 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  nativeButton,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  // render={<Link />} dsb. bukan <button> asli: tanpa ini Base UI memperingatkan
+  // (overlay dev "1 Issue"). Nilai eksplisit dari pemanggil tetap menang.
+  const render = props.render
+  const renderBukanButton =
+    render != null && typeof render === "object" && "type" in render && render.type !== "button"
   return (
     <ButtonPrimitive
       data-slot="button"
+      nativeButton={nativeButton ?? !renderBukanButton}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />
