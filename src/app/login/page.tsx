@@ -39,9 +39,17 @@ function LoginForm() {
   // role check.
   const callbackUrl = searchParams.get("callbackUrl") ?? "/";
   // Untuk pindah halaman penuh (window.location) setelah memilih peran: hanya
-  // jalur internal, supaya callbackUrl tidak bisa dipakai mengarahkan ke
-  // situs lain.
-  const tujuanAman = callbackUrl.startsWith("/") && !callbackUrl.startsWith("//") && !callbackUrl.startsWith("/\\") ? callbackUrl : "/";
+  // tujuan se-origin, supaya callbackUrl tidak bisa dipakai mengarahkan ke
+  // situs lain. Diurai dengan URL (bukan cek awalan string) karena peramban
+  // membuang tab/baris baru saat mengurai, mis. "/\t/evil.com" = //evil.com.
+  function tujuanAman(): string {
+    try {
+      const u = new URL(callbackUrl, window.location.origin);
+      return u.origin === window.location.origin ? u.pathname + u.search + u.hash : "/";
+    } catch {
+      return "/";
+    }
+  }
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -109,7 +117,7 @@ function LoginForm() {
       }
     }
     // Muat ulang penuh supaya layout server membaca cookie sesi terbaru.
-    window.location.assign(tujuanAman);
+    window.location.assign(tujuanAman());
   }
 
   function cekCapsLock(e: React.KeyboardEvent<HTMLInputElement>) {
