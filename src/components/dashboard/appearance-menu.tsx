@@ -96,7 +96,7 @@ export function AppearanceMenu({
                 jalankanTransisiTampilan(null, () => {
                   document.documentElement.setAttribute("data-palette", p);
                   setPalette(p);
-                });
+                }, "palet");
               }}
             >
               <span

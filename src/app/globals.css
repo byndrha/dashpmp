@@ -544,13 +544,18 @@
 }
 
 
-/* Transisi tema (lib/transisi-tema.ts): lingkaran untuk mode, pudar untuk palet. */
+/* Transisi tema (lib/transisi-tema.ts): lingkaran untuk mode gelap/terang,
+   sapuan diagonal untuk palet warna (animasi dijalankan dari JS). */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   mix-blend-mode: normal;
 }
 :root[data-transisi-tema="lingkaran"]::view-transition-old(root),
 :root[data-transisi-tema="lingkaran"]::view-transition-new(root) {
+  animation: none;
+}
+:root[data-transisi-tema="sapuan"]::view-transition-old(root),
+:root[data-transisi-tema="sapuan"]::view-transition-new(root) {
   animation: none;
 }
 :root[data-transisi-tema="pudar"]::view-transition-old(root),
