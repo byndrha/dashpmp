@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { daftarPeranSayaAction, gantiPeranAction } from "@/lib/ganti-peran-actions";
 import { kelompokkanPerPt } from "@/components/dashboard/ganti-peran";
@@ -90,7 +91,12 @@ function LoginForm() {
 
     // Akun dengan lebih dari satu pasangan PT + Peran memilih dulu; gagal
     // memuat daftar = alur lama (masuk dengan peran utama).
-    const { daftar } = await daftarPeranSayaAction();
+    let daftar: PasanganPeran[] = [];
+    try {
+      daftar = (await daftarPeranSayaAction()).daftar;
+    } catch {
+      daftar = [];
+    }
     if (daftar.length > 1) {
       setLoading(false);
       setPilihan(daftar);
@@ -237,8 +243,8 @@ function LoginForm() {
   );
 }
 
-// Pengganti form login untuk akun dengan peran tambahan: daftar pasangan
-// PT + Peran, dikelompokkan per PT.
+// Pengganti form login untuk akun dengan peran tambahan: dropdown pasangan
+// PT + Peran (dikelompokkan per PT), lalu tombol Masuk.
 function PilihPeran({
   daftar,
   memilih,
@@ -250,35 +256,37 @@ function PilihPeran({
   galat: string | null;
   onPilih: (p: PasanganPeran) => void;
 }) {
+  const kunci = (p: PasanganPeran) => `${p.perusahaanId}:${p.peranId}`;
+  const [terpilih, setTerpilih] = useState<string>(() => kunci(daftar.find((p) => p.utama) ?? daftar[0]));
+  const pasangan = daftar.find((p) => kunci(p) === terpilih) ?? daftar[0];
+  const sibuk = memilih != null;
+
   return (
     <>
       <div className="flex flex-col gap-1.5">
         <h1 className="font-display text-2xl font-semibold tracking-tight">Masuk sebagai</h1>
         <p className="text-sm text-muted-foreground">Akun Anda punya lebih dari satu peran. Pilih PT dan peran yang ingin dipakai.</p>
       </div>
-      <div className="flex flex-col gap-4">
-        {kelompokkanPerPt(daftar).map((g) => (
-          <div key={g.perusahaanId} className="flex flex-col gap-2">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{g.perusahaanNama}</p>
-            {g.pasangan.map((p) => (
-              <button
-                key={p.peranId}
-                type="button"
-                disabled={memilih != null}
-                onClick={() => onPilih(p)}
-                className="flex h-11 w-full items-center gap-3 rounded-xl border bg-background px-3.5 text-left text-sm transition-colors enabled:hover:border-ring enabled:hover:bg-muted disabled:opacity-60"
-              >
-                <span className="min-w-0 flex-1 truncate font-medium">{p.peranNama}</span>
-                {p.utama && <span className="text-xs text-muted-foreground">utama</span>}
-                {memilih === p.peranId ? (
-                  <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                ) : (
-                  <ArrowRight className="size-4 text-muted-foreground" />
-                )}
-              </button>
+      <div className="flex flex-col gap-2">
+        <Label>Masuk sebagai</Label>
+        <Select value={terpilih} onValueChange={(v) => v && setTerpilih(v)} disabled={sibuk}>
+          <SelectTrigger className="h-11 w-full rounded-xl">
+            <SelectValue>{() => `${pasangan.perusahaanNama} · ${pasangan.peranNama}`}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {kelompokkanPerPt(daftar).map((g) => (
+              <SelectGroup key={g.perusahaanId}>
+                <SelectLabel>{g.perusahaanNama}</SelectLabel>
+                {g.pasangan.map((p) => (
+                  <SelectItem key={kunci(p)} value={kunci(p)}>
+                    {p.peranNama}
+                    {p.utama && <span className="ml-1.5 text-xs text-muted-foreground">utama</span>}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             ))}
-          </div>
-        ))}
+          </SelectContent>
+        </Select>
       </div>
       {galat && (
         <div
@@ -289,6 +297,10 @@ function PilihPeran({
           <span>{galat}</span>
         </div>
       )}
+      <Button type="button" disabled={sibuk} onClick={() => onPilih(pasangan)} className="h-11 w-full gap-2 rounded-xl text-sm">
+        {sibuk ? <Loader2 className="size-4 animate-spin" /> : null}
+        Masuk
+      </Button>
     </>
   );
 }
