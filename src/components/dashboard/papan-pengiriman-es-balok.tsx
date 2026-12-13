@@ -80,6 +80,7 @@ export function PapanPengirimanEsBalok({
   // Bagikan Semua Rute: satu dialog potret digilir per rit (urut kendaraan, lalu rit).
   const [batch, setBatch] = useState<{ n: number; total: number; ritId: string } | null>(null);
   const batalRef = useRef(false);
+  const kepalaRef = useRef<HTMLDivElement>(null);
   const dialogBatchRef = useRef<HandleDialogValidasiEsBalok>(null);
 
   async function muat(t: string) {
@@ -196,7 +197,7 @@ export function PapanPengirimanEsBalok({
 
   return (
     <Card className="relative gap-0 overflow-visible pt-0">
-      <div className="sticky top-(--tinggi-kepala-halaman,0px) z-30 rounded-t-xl border-b bg-card pt-4 pb-3">
+      <div ref={kepalaRef} className="sticky top-(--tinggi-kepala-halaman,0px) z-30 rounded-t-xl border-b bg-card pt-4 pb-3">
         {memuat && (
           <div className="absolute inset-x-0 bottom-0 z-10 h-0.5 overflow-hidden bg-primary/15">
             <div className="h-full w-1/3 animate-indeterminate rounded-full bg-primary" />
@@ -283,6 +284,7 @@ export function PapanPengirimanEsBalok({
         ) : (
           <>
             <TimelinePapanEsBalok
+              kepalaRef={kepalaRef}
               kendaraan={aktif}
               data={data}
               sekarang={sekarang}

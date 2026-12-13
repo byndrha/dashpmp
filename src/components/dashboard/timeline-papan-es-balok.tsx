@@ -441,29 +441,54 @@ export function TimelinePapanEsBalok({
   data,
   sekarang,
   onBukaRit,
+  kepalaRef,
 }: {
   kendaraan: KendaraanPapan[];
   data: PapanEsBalok;
+  /** Kepala papan yang menempel — penggaris jam menempel tepat di bawahnya. */
+  kepalaRef?: React.RefObject<HTMLElement | null>;
   /** epoch ms — diperbarui pemanggil tiap muat ulang berkala. */
   sekarang: number;
   onBukaRit: (k: KendaraanPapan, b: Blok) => void;
 }) {
   const [ref, lebar] = useLebar<HTMLDivElement>();
+  const sumbuRef = useRef<HTMLDivElement>(null);
+  const sumbuIsiRef = useRef<HTMLDivElement>(null);
+  // Top penggaris = tepi bawah kepala papan, dibaca langsung (tinggi kepala
+  // bisa berubah saat tombolnya turun baris). Ditulis ke DOM tanpa state.
+  useEffect(() => {
+    function sync() {
+      const kepala = kepalaRef?.current;
+      if (kepala && sumbuRef.current) sumbuRef.current.style.top = `${kepala.getBoundingClientRect().bottom}px`;
+    }
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+    window.addEventListener("resize", sync);
+    const ro = new ResizeObserver(sync);
+    if (kepalaRef?.current) ro.observe(kepalaRef.current);
+    return () => {
+      window.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      ro.disconnect();
+    };
+  }, [kepalaRef]);
   const awal = useMemo(() => Date.parse(`${data.tanggal}T00:00:00+07:00`), [data.tanggal]);
   const lebarJam = Math.max(MIN_LEBAR_JAM, (lebar - KOLOM_INFO) / 24);
   const jam = jamSumbu(kendaraan, data, awal, sekarang, lebarJam);
   const xSekarang = sekarang >= awal && sekarang < awal + jam * JAM_MS ? KOLOM_INFO + ((sekarang - awal) / JAM_MS) * lebarJam : null;
 
+  // isolate: z-index kolom armada (z-20/30) tidak boleh bersaing dengan judul
+  // halaman yang menempel (z-20) — tanpa ini kartu armada menimpa judul saat digulir.
+  // Penggaris jam menempel tepat di bawah kepala papan (seperti papan Es
+  // Kristal): sengaja SAUDARA kontainer overflow-x-auto, bukan anaknya —
+  // overflow-x membuat sticky vertikal tidak berlaku. Isinya mengikuti gulir
+  // horizontal lewat transform (satu arah).
   return (
-    <div
-      ref={ref}
-      className="overflow-x-auto [--bayangan-kolom-armada:8px_0_10px_-6px_rgb(15_23_42/0.18)] dark:[--bayangan-kolom-armada:8px_0_12px_-6px_rgb(0_0_0/0.7)]"
-    >
-      <div className="relative" style={{ width: KOLOM_INFO + jam * lebarJam }}>
-        {/* Penggaris jam */}
-        <div className="flex border-b">
-          <div className="sticky left-0 z-30 shrink-0 bg-card shadow-(--bayangan-kolom-armada)" style={{ width: KOLOM_INFO }} />
-          <div className="relative h-6 shrink-0 border-l" style={{ width: jam * lebarJam }}>
+    <div className="isolate [--bayangan-kolom-armada:8px_0_10px_-6px_rgb(15_23_42/0.18)] dark:[--bayangan-kolom-armada:8px_0_12px_-6px_rgb(0_0_0/0.7)]">
+      <div ref={sumbuRef} className="sticky z-30 flex border-b bg-card" style={{ top: "var(--tinggi-kepala-halaman, 0px)" }}>
+        <div className="relative z-10 shrink-0 bg-card shadow-(--bayangan-kolom-armada)" style={{ width: KOLOM_INFO }} />
+        <div className="min-w-0 flex-1 overflow-hidden border-l">
+          <div ref={sumbuIsiRef} className="relative h-6" style={{ width: jam * lebarJam }}>
             {Array.from({ length: jam }, (_, h) => (
               <span
                 key={h}
@@ -480,7 +505,15 @@ export function TimelinePapanEsBalok({
             ))}
           </div>
         </div>
-
+      </div>
+      <div
+        ref={ref}
+        className="overflow-x-auto"
+        onScroll={(e) => {
+          if (sumbuIsiRef.current) sumbuIsiRef.current.style.transform = `translateX(${-e.currentTarget.scrollLeft}px)`;
+        }}
+      >
+      <div className="relative" style={{ width: KOLOM_INFO + jam * lebarJam }}>
         <div className="relative flex flex-col gap-y-3 divide-y">
           {xSekarang != null && (
             <div aria-hidden className="pointer-events-none absolute inset-y-0 z-[15] w-px bg-destructive/70" style={{ left: xSekarang }}>
@@ -491,6 +524,7 @@ export function TimelinePapanEsBalok({
             <BarisKendaraan key={k.id} k={k} data={data} awal={awal} sekarang={sekarang} lebarJam={lebarJam} jam={jam} onBukaRit={onBukaRit} />
           ))}
         </div>
+      </div>
       </div>
     </div>
   );
