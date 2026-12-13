@@ -111,6 +111,7 @@ export interface DriverPosition {
 // unique to whichever driver account owns it. Returns null when the driver
 // has no linked account, or the account has never sent a ping (including
 // stale pings the RETENTION_DAYS self-cleanup already dropped).
+// SalesmanID juga dicocokkan ke peran tambahan Driver (akun_peran_tambahan).
 export async function getLatestDriverPosition(salesmanId: string): Promise<DriverPosition | null> {
   const pool = getPgPool();
   const result = await pool.query<{
@@ -121,7 +122,8 @@ export async function getLatestDriverPosition(salesmanId: string): Promise<Drive
     `SELECT al.latitude, al.longitude, al.recorded_at
      FROM akun a
      JOIN akun_lokasi al ON al.akun_id = a.id
-     WHERE a.salesman_id = $1
+     WHERE (a.salesman_id = $1
+            OR EXISTS (SELECT 1 FROM akun_peran_tambahan t WHERE t.akun_id = a.id AND t.salesman_id = $1))
      ORDER BY al.recorded_at DESC
      LIMIT 1`,
     [salesmanId]

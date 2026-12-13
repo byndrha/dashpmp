@@ -9,6 +9,7 @@ import {
 } from "@/lib/permissions";
 import { AppError } from "@/lib/action-result";
 import type { PeranTambahanInput } from "@/lib/peran-tambahan";
+import { JOIN_SYARAT_PERAN_TAMBAHAN, WHERE_SYARAT_PERAN_TAMBAHAN } from "@/lib/queries/syarat-peran-tambahan";
 
 const LOCKOUT_THRESHOLD = 5;
 const LOCKOUT_MINUTES = 15;
@@ -315,18 +316,9 @@ const SQL_PASANGAN_TAMBAHAN = `
   SELECT ${KOLOM_SESI_PERAN}, t.salesman_id
   FROM akun_peran_tambahan t
   JOIN akun a ON a.id = t.akun_id
-  JOIN perusahaan pu ON pu.id = a.perusahaan_id
-  JOIN perusahaan p ON p.id = t.perusahaan_id
-  JOIN peran r ON r.id = t.peran_id AND r.perusahaan_id = t.perusahaan_id
-  LEFT JOIN holding ha ON ha.id = a.holding_id
-  LEFT JOIN holding hpu ON hpu.id = pu.holding_id
-  LEFT JOIN holding hp ON hp.id = p.holding_id
+  ${JOIN_SYARAT_PERAN_TAMBAHAN}
   WHERE t.akun_id = $1
-    AND a.is_active = true
-    AND a.peran_id IS NOT NULL
-    AND t.peran_id <> a.peran_id
-    AND COALESCE(r.is_super_admin, false) = false
-    AND COALESCE(hp.kode, 'pmp') = COALESCE(ha.kode, hpu.kode, 'pmp')`;
+    AND ${WHERE_SYARAT_PERAN_TAMBAHAN}`;
 
 interface BarisSesiPeran {
   perusahaan_id: number;
@@ -595,6 +587,8 @@ export async function updateAkun(input: UpdateAkunInput): Promise<void> {
   const client = await getPgPool().connect();
   try {
     await client.query("BEGIN");
+    const lama = await client.query(`SELECT perusahaan_id FROM akun WHERE id = $1 FOR UPDATE`, [input.id]);
+    const ptUtamaLama = (lama.rows[0]?.perusahaan_id as number | null | undefined) ?? null;
     await client.query(
       `UPDATE akun SET nama = $1, email = $2, nomor_telepon = $3, perusahaan_id = $4, peran_id = $5,
          salesman_id = $6, is_active = $7, updated_at = now()
@@ -607,6 +601,26 @@ export async function updateAkun(input: UpdateAkunInput): Promise<void> {
       await client.query(`DELETE FROM akun_peran_tambahan WHERE akun_id = $1`, [input.id]);
     } else if (input.peranId != null) {
       await client.query(`DELETE FROM akun_peran_tambahan WHERE akun_id = $1 AND peran_id = $2`, [input.id, input.peranId]);
+    }
+    // PT utama berganti: buang peran tambahan yang PT-nya keluar dari holding
+    // akun. Holding = holding akun sendiri, atau holding PT utama baru, atau
+    // 'pmp' (aturan yang sama dengan ptSatuHolding).
+    if (input.perusahaanId != null && input.perusahaanId !== ptUtamaLama) {
+      await client.query(
+        `DELETE FROM akun_peran_tambahan t
+         USING akun a
+         LEFT JOIN holding ha ON ha.id = a.holding_id
+         LEFT JOIN perusahaan pu ON pu.id = $2::int
+         LEFT JOIN holding hpu ON hpu.id = pu.holding_id
+         WHERE a.id = $1 AND t.akun_id = a.id
+           AND NOT EXISTS (
+             SELECT 1 FROM perusahaan p
+             LEFT JOIN holding hp ON hp.id = p.holding_id
+             WHERE p.id = t.perusahaan_id
+               AND COALESCE(hp.kode, 'pmp') = COALESCE(ha.kode, hpu.kode, 'pmp')
+           )`,
+        [input.id, input.perusahaanId]
+      );
     }
     await client.query("COMMIT");
   } catch (err) {

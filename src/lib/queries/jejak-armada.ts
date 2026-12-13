@@ -236,7 +236,9 @@ export async function getJejakDriverJadwal(input: {
       `SELECT al.latitude, al.longitude, al.recorded_at
        FROM akun a
        JOIN akun_lokasi al ON al.akun_id = a.id
-       WHERE a.salesman_id = $1 AND al.recorded_at BETWEEN $2 AND $3
+       WHERE (a.salesman_id = $1
+              OR EXISTS (SELECT 1 FROM akun_peran_tambahan t WHERE t.akun_id = a.id AND t.salesman_id = $1))
+         AND al.recorded_at BETWEEN $2 AND $3
        ORDER BY al.recorded_at`,
       [input.salesmanId, dari, sampai]
     )

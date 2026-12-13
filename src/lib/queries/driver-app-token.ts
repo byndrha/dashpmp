@@ -1,4 +1,5 @@
 import { getPgPool } from "@/lib/pg";
+import { JOIN_SYARAT_PERAN_TAMBAHAN, WHERE_SYARAT_PERAN_TAMBAHAN } from "@/lib/queries/syarat-peran-tambahan";
 
 // Token perangkat DrivePMP (tabel driver_app_token, lihat
 // scripts/create-driver-app-token-table.ts). Satu driver satu HP: token baru
@@ -17,16 +18,18 @@ export interface TokenDriver {
 }
 
 // Pasangan Driver dari peran tambahan akun (hanya yang sudah ditautkan ke
-// salesman), berurut menurut nama PT. Tabel belum ada / gagal = tanpa tambahan.
+// salesman), berurut menurut nama PT lalu peran. Penyaringnya sama dengan sesi
+// web (syarat-peran-tambahan.ts). Tabel belum ada / gagal = tanpa tambahan.
 export async function daftarDriverTambahan(akunId: number): Promise<{ salesmanId: string; accountScope: string }[]> {
   try {
     const result = await getPgPool().query(
-      `SELECT t.salesman_id, pt.kode
+      `SELECT t.salesman_id, p.kode
        FROM akun_peran_tambahan t
-       JOIN peran r ON r.id = t.peran_id AND r.is_driver
-       JOIN perusahaan pt ON pt.id = t.perusahaan_id
-       WHERE t.akun_id = $1 AND t.salesman_id IS NOT NULL
-       ORDER BY pt.nama, t.peran_id`,
+       JOIN akun a ON a.id = t.akun_id
+       ${JOIN_SYARAT_PERAN_TAMBAHAN}
+       WHERE t.akun_id = $1 AND t.salesman_id IS NOT NULL AND r.is_driver
+         AND ${WHERE_SYARAT_PERAN_TAMBAHAN}
+       ORDER BY p.nama, t.peran_id`,
       [akunId]
     );
     return result.rows.map((r) => ({ salesmanId: r.salesman_id as string, accountScope: r.kode as string }));
@@ -60,30 +63,30 @@ export async function simpanTokenBaru(akunId: number, tokenHash: string, perangk
 
 export async function cariTokenAktif(tokenHash: string): Promise<TokenDriver | null> {
   const result = await getPgPool().query(
-    `SELECT t.id, a.id AS akun_id, d.salesman_id, a.nama,
+    `SELECT tok.id, a.id AS akun_id, d.salesman_id, a.nama,
             d.account_scope,
-            COALESCE(ha.kode, hp.kode, 'pmp') AS holding_kode
-     FROM driver_app_token t
-     JOIN akun a ON a.id = t.akun_id
-     LEFT JOIN perusahaan p ON p.id = a.perusahaan_id
-     LEFT JOIN holding ha ON ha.id = a.holding_id
-     LEFT JOIN holding hp ON hp.id = p.holding_id
-     LEFT JOIN peran r ON r.id = a.peran_id
+            COALESCE(hak.kode, hpk.kode, 'pmp') AS holding_kode
+     FROM driver_app_token tok
+     JOIN akun a ON a.id = tok.akun_id
+     LEFT JOIN perusahaan pk ON pk.id = a.perusahaan_id
+     LEFT JOIN holding hak ON hak.id = a.holding_id
+     LEFT JOIN holding hpk ON hpk.id = pk.holding_id
+     LEFT JOIN peran rk ON rk.id = a.peran_id
      JOIN LATERAL (
        SELECT x.salesman_id, x.account_scope FROM (
-         SELECT 0 AS urut, '' AS pt_nama, a.salesman_id, COALESCE(p.kode, 'direktur') AS account_scope
-         WHERE COALESCE(r.is_driver, false) AND a.salesman_id IS NOT NULL
+         SELECT 0 AS urut, '' AS pt_nama, a.peran_id, a.salesman_id, COALESCE(pk.kode, 'direktur') AS account_scope
+         WHERE COALESCE(rk.is_driver, false) AND a.salesman_id IS NOT NULL
          UNION ALL
-         SELECT 1, pt.nama, tb.salesman_id, pt.kode
-         FROM akun_peran_tambahan tb
-         JOIN peran tr ON tr.id = tb.peran_id AND tr.is_driver
-         JOIN perusahaan pt ON pt.id = tb.perusahaan_id
-         WHERE tb.akun_id = a.id AND tb.salesman_id IS NOT NULL
+         SELECT 1, p.nama, t.peran_id, t.salesman_id, p.kode
+         FROM akun_peran_tambahan t
+         ${JOIN_SYARAT_PERAN_TAMBAHAN}
+         WHERE t.akun_id = a.id AND t.salesman_id IS NOT NULL AND r.is_driver
+           AND ${WHERE_SYARAT_PERAN_TAMBAHAN}
        ) x
-       ORDER BY x.urut, x.pt_nama
+       ORDER BY x.urut, x.pt_nama, x.peran_id
        LIMIT 1
      ) d ON true
-     WHERE t.token_hash = $1 AND t.dicabut_pada IS NULL AND t.kedaluwarsa > now()
+     WHERE tok.token_hash = $1 AND tok.dicabut_pada IS NULL AND tok.kedaluwarsa > now()
        AND a.is_active`,
     [tokenHash]
   );
