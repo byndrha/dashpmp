@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 import { konfirmasi } from "@/components/konfirmasi";
 import { useMemo, useRef, useState, useTransition } from "react";
-import { Plus, Pencil, KeyRound, Trash2, Phone, Mail, Building2, Search, Truck, UserX } from "lucide-react";
+import { Plus, Pencil, KeyRound, Trash2, Phone, Mail, Building2, Search, Truck, UserX, ChevronDown } from "lucide-react";
 import { Kosong } from "@/components/ui/kosong";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -24,9 +24,72 @@ import {
   setAkunNonaktifSejakAction,
 } from "@/app/grup/akun/actions";
 
-// Kolom tabel akun (md+): Akun | PT & kontak | Peran | Login terakhir | Aksi.
-// Di bawah md baris menjadi kartu bertumpuk (grid 2 kolom: isi + aksi).
-const KOLOM_AKUN = "md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_minmax(0,0.9fr)_7.5rem_6.5rem]";
+// Baris akun (md+): Akun | Kontak | Login terakhir | Aksi. PT dan Peran
+// sudah jadi judul kelompok, jadi tidak diulang per baris. Di bawah md baris
+// menjadi kartu bertumpuk (grid 2 kolom: isi + aksi).
+const KOLOM_AKUN = "md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_7.5rem_6.5rem]";
+
+interface KelompokPeran {
+  kunci: string;
+  nama: string;
+  superAdmin: boolean;
+  akun: AkunRow[];
+}
+
+interface KelompokPT {
+  kunci: string;
+  nama: string;
+  jumlah: number;
+  peran: KelompokPeran[];
+}
+
+// PT mengikuti urutan perusahaanList (Direktur paling atas); peran di dalam
+// PT mengikuti urutan listAllPeran (Super Administrator dulu, lalu nama);
+// akun di dalam peran: aktif dulu, lalu nama.
+function kelompokkanAkun(
+  akunList: AkunRow[],
+  perusahaanList: PerusahaanDirektoriOption[],
+  peranList: PeranRow[]
+): KelompokPT[] {
+  const urutanPT = new Map(perusahaanList.map((p, i) => [p.id, i]));
+  const urutanPeran = new Map(peranList.map((r, i) => [r.id, i]));
+  const peta = new Map<string, { nama: string; urut: number; peran: Map<string, KelompokPeran & { urut: number }> }>();
+  for (const a of akunList) {
+    const kunciPT = a.perusahaanId == null ? DIREKTUR_FILTER : String(a.perusahaanId);
+    let pt = peta.get(kunciPT);
+    if (!pt) {
+      pt = {
+        nama: scopeLabel(a),
+        urut: a.perusahaanId == null ? -1 : (urutanPT.get(a.perusahaanId) ?? 9999),
+        peran: new Map(),
+      };
+      peta.set(kunciPT, pt);
+    }
+    const kunciPeran = a.peranId == null ? "tanpa" : String(a.peranId);
+    let grup = pt.peran.get(kunciPeran);
+    if (!grup) {
+      const def = a.peranId != null ? peranList.find((r) => r.id === a.peranId) : undefined;
+      grup = {
+        kunci: kunciPeran,
+        nama: a.peranNama ?? (a.perusahaanId == null ? "Direktur" : "Tanpa peran"),
+        superAdmin: def?.isSuperAdmin ?? false,
+        akun: [],
+        urut: a.peranId == null ? 9999 : (urutanPeran.get(a.peranId) ?? 9998),
+      };
+      pt.peran.set(kunciPeran, grup);
+    }
+    grup.akun.push(a);
+  }
+  return [...peta.entries()]
+    .sort((x, y) => x[1].urut - y[1].urut)
+    .map(([kunci, pt]) => {
+      const peran = [...pt.peran.values()].sort((x, y) => x.urut - y.urut);
+      for (const g of peran) {
+        g.akun.sort((x, y) => Number(y.isActive) - Number(x.isActive) || x.nama.localeCompare(y.nama, "id"));
+      }
+      return { kunci, nama: pt.nama, jumlah: peran.reduce((n, g) => n + g.akun.length, 0), peran };
+    });
+}
 
 function inisial(nama: string): string {
   const kata = nama.trim().split(/\s+/).filter(Boolean);
@@ -496,6 +559,18 @@ export function AkunList({
     );
   }, [akunList, filter, cari]);
 
+  const kelompok = useMemo(() => kelompokkanAkun(filtered, perusahaanList, peranList), [filtered, perusahaanList, peranList]);
+  // PT yang diringkas. Saat mencari, semua kelompok dibuka agar hasil terlihat.
+  const [ptTertutup, setPtTertutup] = useState<Set<string>>(() => new Set());
+  function toggleRingkas(kunci: string) {
+    setPtTertutup((lama) => {
+      const baru = new Set(lama);
+      if (baru.has(kunci)) baru.delete(kunci);
+      else baru.add(kunci);
+      return baru;
+    });
+  }
+
   function handleCreate(input: CreateAkunInput) {
     setError(null);
     startTransition(async () => {
@@ -608,153 +683,162 @@ export function AkunList({
         </Button>
       </div>
 
-      <div className="overflow-hidden rounded-xl border bg-card">
-        <div
-          className={cn(
-            KOLOM_AKUN,
-            "hidden border-b bg-muted/40 px-4 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:grid"
-          )}
-        >
-          <span>Akun</span>
-          <span>PT &amp; kontak</span>
-          <span>Peran</span>
-          <span>Login terakhir</span>
-          <span className="text-right">Aksi</span>
-        </div>
-        <ul className="divide-y">
-          {filtered.map((a) => {
-            const driverNama = a.salesmanId
-              ? (driverProfiles.find((d) => d.SalesmanID === a.salesmanId)?.Name ?? a.salesmanId)
-              : null;
-            return (
-              <li
-                key={a.id}
-                className={cn(
-                  KOLOM_AKUN,
-                  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-muted/40",
-                  !a.isActive && "bg-muted/30"
-                )}
-              >
-                {/* Akun */}
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-                      a.isActive ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    {inisial(a.nama)}
-                  </span>
-                  <div className="min-w-0">
-                    <p className={cn("truncate font-medium leading-snug", !a.isActive && "text-muted-foreground")}>{a.nama}</p>
-                    <p className="truncate font-data text-xs text-muted-foreground">@{a.username}</p>
-                  </div>
-                </div>
-
-                {/* PT & kontak */}
-                <div className="col-span-2 flex min-w-0 flex-col gap-0.5 pl-12 text-xs text-muted-foreground md:col-span-1 md:pl-0">
-                  <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground/80">
-                    <Building2 className="size-3 shrink-0" />
-                    <span className="truncate">{scopeLabel(a)}</span>
-                  </span>
-                  {(a.nomorTelepon || a.email) && (
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
-                      {a.nomorTelepon && (
-                        <span className="inline-flex min-w-0 items-center gap-1.5">
-                          <Phone className="size-3 shrink-0" />
-                          <span className="truncate">{a.nomorTelepon}</span>
-                        </span>
-                      )}
-                      {a.email && (
-                        <span className="inline-flex min-w-0 items-center gap-1.5">
-                          <Mail className="size-3 shrink-0" />
-                          <span className="truncate">{a.email}</span>
-                        </span>
-                      )}
-                    </span>
-                  )}
-                  {driverNama && (
-                    <span className="inline-flex min-w-0 items-center gap-1.5">
-                      <Truck className="size-3 shrink-0" />
-                      <span className="truncate">Driver: {driverNama}</span>
-                    </span>
-                  )}
-                </div>
-
-                {/* Peran + status */}
-                <div className="col-span-2 flex flex-wrap items-center gap-1.5 pl-12 md:col-span-1 md:pl-0">
-                  <Badge variant={a.peranNama === "Super Administrator" ? "default" : "secondary"} className="h-5 max-w-full truncate px-2 text-[11px]">
-                    {a.peranNama ?? "Direktur"}
-                  </Badge>
-                  {!a.isActive && (
-                    <Badge variant="destructive" className="h-5 gap-1 px-2 text-[11px]">
-                      <UserX className="size-3" />
-                      Nonaktif
-                    </Badge>
-                  )}
-                </div>
-
-                {/* Login terakhir */}
-                <div className="col-span-2 pl-12 text-xs text-muted-foreground tabular-nums md:col-span-1 md:pl-0">
-                  <span className="md:hidden">Login terakhir: </span>
-                  {a.lastLoginAt ? formatDate(a.lastLoginAt) : <span className="italic">Belum pernah</span>}
-                </div>
-
-                {/* Aksi */}
-                <div className="col-start-2 row-start-1 flex items-center justify-end gap-0.5 md:col-start-auto md:row-start-auto">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-8"
-                    aria-label={`Ubah akun ${a.nama}`}
-                    title="Ubah akun"
-                    onClick={() => {
-                      setError(null);
-                      editingIdRef.current = a.id;
-                      setEditing(a);
-                    }}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-8"
-                    aria-label={`Atur ulang password ${a.nama}`}
-                    title="Atur ulang password"
-                    onClick={() => {
-                      setError(null);
-                      resettingIdRef.current = a.id;
-                      setResetting(a);
-                    }}
-                  >
-                    <KeyRound className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    aria-label={`Hapus akun ${a.nama}`}
-                    title="Hapus akun"
-                    disabled={pending}
-                    onClick={() => handleDelete(a)}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {filtered.length === 0 && (
+      {kelompok.length === 0 ? (
+        <div className="rounded-xl border bg-card">
           <Kosong
             ikon={Search}
             judul="Tidak ada akun yang cocok"
             keterangan={cari ? `Tidak ada akun untuk "${cari}" pada filter ini.` : "Tidak ada akun untuk filter ini."}
           />
-        )}
-      </div>
+        </div>
+      ) : (
+        kelompok.map((pt) => {
+          const tertutup = !cari && ptTertutup.has(pt.kunci);
+          return (
+            <section key={pt.kunci} className="overflow-hidden rounded-xl border bg-card">
+              <button
+                type="button"
+                onClick={() => toggleRingkas(pt.kunci)}
+                aria-expanded={!tertutup}
+                className="flex w-full items-center gap-2.5 border-b bg-muted/40 px-4 py-2.5 text-left transition-colors hover:bg-muted/60"
+              >
+                <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", tertutup && "-rotate-90")} />
+                <Building2 className="size-4 shrink-0 text-muted-foreground" />
+                <span className="truncate font-semibold">{pt.nama}</span>
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {pt.jumlah} akun · {pt.peran.length} peran
+                </span>
+              </button>
+              {!tertutup &&
+                pt.peran.map((grup) => (
+                  <div key={grup.kunci}>
+                    <div className="flex items-center gap-2 border-b bg-muted/15 px-4 py-1.5">
+                      <Badge
+                        variant={grup.superAdmin ? "default" : "secondary"}
+                        className="h-5 px-2 text-[11px]"
+                      >
+                        {grup.nama}
+                      </Badge>
+                      <span className="text-[11px] text-muted-foreground tabular-nums">{grup.akun.length}</span>
+                    </div>
+                    <ul className="divide-y border-b last:border-b-0">
+                      {grup.akun.map((a) => {
+                        const driverNama = a.salesmanId
+                          ? (driverProfiles.find((d) => d.SalesmanID === a.salesmanId)?.Name ?? a.salesmanId)
+                          : null;
+                        return (
+                          <li
+                            key={a.id}
+                            className={cn(
+                              KOLOM_AKUN,
+                              "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 transition-colors hover:bg-muted/40",
+                              !a.isActive && "bg-muted/30"
+                            )}
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "flex size-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
+                                  a.isActive ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+                                )}
+                              >
+                                {inisial(a.nama)}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="flex min-w-0 items-center gap-1.5">
+                                  <span className={cn("truncate font-medium leading-snug", !a.isActive && "text-muted-foreground")}>
+                                    {a.nama}
+                                  </span>
+                                  {!a.isActive && (
+                                    <Badge variant="destructive" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]">
+                                      <UserX className="size-2.5" />
+                                      Nonaktif
+                                    </Badge>
+                                  )}
+                                </p>
+                                <p className="truncate font-data text-xs text-muted-foreground">@{a.username}</p>
+                              </div>
+                            </div>
+
+                            <div className="col-span-2 flex min-w-0 flex-col gap-0.5 pl-11 text-xs text-muted-foreground md:col-span-1 md:pl-0">
+                              {a.nomorTelepon && (
+                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                  <Phone className="size-3 shrink-0" />
+                                  <span className="truncate">{a.nomorTelepon}</span>
+                                </span>
+                              )}
+                              {a.email && (
+                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                  <Mail className="size-3 shrink-0" />
+                                  <span className="truncate">{a.email}</span>
+                                </span>
+                              )}
+                              {driverNama && (
+                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                  <Truck className="size-3 shrink-0" />
+                                  <span className="truncate">Driver: {driverNama}</span>
+                                </span>
+                              )}
+                              {!a.nomorTelepon && !a.email && !driverNama && <span className="hidden md:inline">—</span>}
+                            </div>
+
+                            <div className="col-span-2 pl-11 text-xs text-muted-foreground tabular-nums md:col-span-1 md:pl-0">
+                              <span className="md:hidden">Login terakhir: </span>
+                              {a.lastLoginAt ? formatDate(a.lastLoginAt) : <span className="italic">Belum pernah</span>}
+                            </div>
+
+                            <div className="col-start-2 row-start-1 flex items-center justify-end gap-0.5 md:col-start-auto md:row-start-auto">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                aria-label={`Ubah akun ${a.nama}`}
+                                title="Ubah akun"
+                                onClick={() => {
+                                  setError(null);
+                                  editingIdRef.current = a.id;
+                                  setEditing(a);
+                                }}
+                              >
+                                <Pencil className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                aria-label={`Atur ulang password ${a.nama}`}
+                                title="Atur ulang password"
+                                onClick={() => {
+                                  setError(null);
+                                  resettingIdRef.current = a.id;
+                                  setResetting(a);
+                                }}
+                              >
+                                <KeyRound className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                aria-label={`Hapus akun ${a.nama}`}
+                                title="Hapus akun"
+                                disabled={pending}
+                                onClick={() => handleDelete(a)}
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+            </section>
+          );
+        })
+      )}
 
       <CreateDialog
         open={creating}
