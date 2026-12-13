@@ -71,7 +71,7 @@ function ItemPasangan({
   );
 }
 
-export function GantiPeran({ varian }: { varian: "sidebar" | "menu" }) {
+export function GantiPeran({ varian }: { varian: "sidebar" | "menu" | "chip" }) {
   const data = useDaftarPeran();
   const [sibuk, setSibuk] = useState(false);
 
@@ -127,7 +127,34 @@ export function GantiPeran({ varian }: { varian: "sidebar" | "menu" }) {
     );
   }
 
+  if (varian === "chip") return <PemicuChip aktif={aktif} sibuk={sibuk} isiMenu={isiMenu} />;
   return <PemicuSidebar aktif={aktif} sibuk={sibuk} isiMenu={isiMenu} />;
+}
+
+// Chip ringkas untuk kepala aplikasi seluler (mis. Aplikasi Satpam): PT aktif
+// selalu terlihat dan bisa dipindah sekali ketuk tanpa keluar-masuk akun.
+function PemicuChip({ aktif, sibuk, isiMenu }: { aktif: PasanganPeran | null; sibuk: boolean; isiMenu: React.ReactNode }) {
+  const label = aktif ? aktif.perusahaanNama : "Pindah PT";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            title={aktif ? `Pindah PT / Peran (aktif: ${aktif.perusahaanNama} · ${aktif.peranNama})` : "Pindah PT / Peran"}
+            aria-label="Pindah PT / Peran"
+            className="flex h-8 max-w-[11rem] min-w-0 items-center gap-1.5 rounded-full border bg-card px-2.5 text-xs font-medium transition-colors hover:bg-muted"
+          />
+        }
+      >
+        {sibuk ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <ArrowLeftRight className="size-3.5 shrink-0 text-muted-foreground" />}
+        <span className="min-w-0 truncate">{label}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} className="w-60">
+        {isiMenu}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 function PemicuSidebar({ aktif, sibuk, isiMenu }: { aktif: PasanganPeran | null; sibuk: boolean; isiMenu: React.ReactNode }) {

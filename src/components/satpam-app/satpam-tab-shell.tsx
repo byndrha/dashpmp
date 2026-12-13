@@ -4,6 +4,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { AppearanceMenu } from "@/components/dashboard/appearance-menu";
 import { UserMenu } from "@/components/dashboard/user-menu";
+import { GantiPeran } from "@/components/dashboard/ganti-peran";
 import type { OwnProfile } from "@/components/dashboard/account-settings-dialog";
 import { InspeksiPanel } from "@/components/satpam-app/inspeksi-panel";
 import { PatroliPanel } from "@/components/satpam-app/patroli-panel";
@@ -60,7 +61,9 @@ export function SatpamTabShell({
     <div className="flex h-dvh flex-col bg-background">
       <header className="sticky top-0 z-20 flex items-center justify-between border-b bg-background px-4 py-2.5">
         <h1 className="font-display text-base font-semibold">Aplikasi Satpam</h1>
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1">
+          {/* PT aktif + pindah PT (hanya tampil bila satpam punya peran di lebih dari satu PT). */}
+          <GantiPeran varian="chip" />
           <AppearanceMenu />
           <UserMenu name={userName} profile={profile} />
         </div>
