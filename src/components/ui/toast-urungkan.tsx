@@ -53,11 +53,17 @@ function KartuUrungkan({
         </IkonMorf>
         Urungkan
       </button>
+      {/* Animasi pakai longhand terpisah supaya animation-play-state dari kelas hover tetap berlaku. */}
       {keadaan === "siap" && (
         <span
           aria-hidden
           className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary/70 group-hover/urung:[animation-play-state:paused] motion-reduce:hidden"
-          style={{ animation: `susut-urungkan ${durasiMs}ms linear forwards` }}
+          style={{
+            animationName: "susut-urungkan",
+            animationDuration: `${durasiMs}ms`,
+            animationTimingFunction: "linear",
+            animationFillMode: "forwards",
+          }}
         />
       )}
     </div>

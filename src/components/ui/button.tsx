@@ -52,10 +52,19 @@ function Button({
   const render = props.render
   const renderBukanButton =
     render != null && typeof render === "object" && "type" in render && render.type !== "button"
+  // Render tautan (<a>/Link ber-href): Base UI menambah role="button" bila
+  // nativeButton=false, sehingga tautan terbaca sebagai tombol. Base UI
+  // menggabungkan props pemanggil sesudah role bawaannya dan ikut menyalin
+  // nilai undefined, jadi role: undefined menghapusnya. role eksplisit dari
+  // pemanggil tetap menang karena {...props} disebar sesudahnya.
+  const renderTautan =
+    renderBukanButton &&
+    (render.type === "a" || (render.props as { href?: unknown } | null)?.href != null)
   return (
     <ButtonPrimitive
       data-slot="button"
       nativeButton={nativeButton ?? !renderBukanButton}
+      {...(renderTautan ? { role: undefined } : {})}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />

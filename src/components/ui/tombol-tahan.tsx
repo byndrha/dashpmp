@@ -50,12 +50,20 @@ export function TombolTahan({
     <Button
       type="button"
       variant={variant}
-      className={cn("relative touch-none overflow-hidden select-none", className)}
+      className={cn("relative touch-none overflow-hidden select-none active:not-aria-[haspopup]:scale-100", className)}
       onPointerDown={(e) => {
-        if (e.button === 0) mulai();
+        if (e.button !== 0) return;
+        // Tangkap pointer supaya pergeseran keluar tombol terdeteksi lewat
+        // pointermove (pointerleave tidak andal saat ditangkap/diskalakan).
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        mulai();
+      }}
+      onPointerMove={(e) => {
+        if (timer.current == null) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) lepas();
       }}
       onPointerUp={lepas}
-      onPointerLeave={lepas}
       onPointerCancel={lepas}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {

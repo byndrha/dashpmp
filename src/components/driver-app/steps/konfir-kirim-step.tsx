@@ -215,16 +215,18 @@ export function KonfirKirimStep({
                   <Button variant="outline" size="icon" className="size-7" onClick={() => adjustQty(item.SalesOrderDetailID, -1, item.Qty)}>
                     <Minus className="size-3.5" />
                   </Button>
-                  {/* Umpan balik langsung: angka meletup tiap berubah, merah saat ada retur. */}
-                  <span
-                    key={current}
-                    className={cn(
-                      "w-8 text-center text-sm tabular-nums motion-safe:animate-in motion-safe:zoom-in-75 motion-safe:duration-200",
-                      retur > 0 && "font-semibold text-destructive"
-                    )}
-                    aria-live="polite"
-                  >
-                    {current}
+                  {/* Umpan balik langsung: angka meletup tiap berubah, merah saat ada retur.
+                      aria-live di pembungkus tetap (tidak ikut di-remount oleh key). */}
+                  <span aria-live="polite" className="inline-flex w-8 justify-center">
+                    <span
+                      key={current}
+                      className={cn(
+                        "text-center text-sm tabular-nums motion-safe:animate-in motion-safe:zoom-in-75 motion-safe:duration-200",
+                        retur > 0 && "font-semibold text-destructive"
+                      )}
+                    >
+                      {current}
+                    </span>
                   </span>
                   <Button variant="outline" size="icon" className="size-7" onClick={() => adjustQty(item.SalesOrderDetailID, 1, item.Qty)}>
                     <Plus className="size-3.5" />

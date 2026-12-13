@@ -15,12 +15,17 @@ function dukung(): boolean {
   );
 }
 
+// Token transisi terakhir: transisi lama yang selesai belakangan tidak boleh
+// menghapus atribut milik transisi yang lebih baru.
+let tokenTransisi = 0;
+
 export function jalankanTransisiTampilan(asal: Asal, ubah: () => void): void {
   if (!dukung()) {
     ubah();
     return;
   }
   const root = document.documentElement;
+  const token = ++tokenTransisi;
   root.dataset.transisiTema = asal ? "lingkaran" : "pudar";
   const vt = document.startViewTransition(ubah);
   vt.ready
@@ -33,7 +38,11 @@ export function jalankanTransisiTampilan(asal: Asal, ubah: () => void): void {
       );
     })
     .catch(() => {});
-  vt.finished.finally(() => delete root.dataset.transisiTema);
+  vt.finished
+    .catch(() => {})
+    .finally(() => {
+      if (token === tokenTransisi) delete root.dataset.transisiTema;
+    });
 }
 
 export function terapkanKelasTema(mode: string): void {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +22,8 @@ export function GeserAksi({
 }) {
   const x = useMotionValue(0);
   const [terbuka, setTerbuka] = useState(false);
+  // Klik yang menyusul akhir seret (mouse) diabaikan agar tidak langsung menutup.
+  const baruDiseret = useRef(false);
   const opasitasAksi = useTransform(x, [-lebarAksi, -16, 0], [1, 0.3, 0]);
   if (!aksi) return <>{children}</>;
 
@@ -35,7 +37,7 @@ export function GeserAksi({
       <motion.div
         style={{ opacity: opasitasAksi, width: lebarAksi }}
         className="absolute inset-y-0 right-0 flex items-stretch"
-        aria-hidden={!terbuka}
+        inert={!terbuka}
         onClick={() => ke(false)}
       >
         {aksi}
@@ -47,8 +49,23 @@ export function GeserAksi({
         dragElastic={{ left: 0.15, right: 0.05 }}
         dragMomentum={false}
         style={{ x, touchAction: "pan-y" }}
-        onDragEnd={(_, info) => ke(x.get() < -lebarAksi / 2 || info.velocity.x < -400)}
+        onDragStart={() => {
+          baruDiseret.current = true;
+        }}
+        onDragEnd={(_, info) => {
+          ke(x.get() < -lebarAksi / 2 || info.velocity.x < -400);
+          // Setel ulang setelah klik sintetis (bila ada) lewat; sentuh tidak memicu klik.
+          setTimeout(() => {
+            baruDiseret.current = false;
+          }, 0);
+        }}
         onClickCapture={(e) => {
+          if (baruDiseret.current) {
+            baruDiseret.current = false;
+            e.stopPropagation();
+            e.preventDefault();
+            return;
+          }
           // Ketuk kartu saat terbuka = tutup (jangan teruskan klik).
           if (terbuka) {
             e.stopPropagation();
