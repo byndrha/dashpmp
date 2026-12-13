@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Phone, MapPin, Package, Ban, MoreVertical, Pencil, RotateCcw, Trash2, LayoutGrid, List } from "lucide-react";
+import { Plus, Phone, MapPin, Package, Ban, MoreVertical, Pencil, RotateCcw, Trash2, LayoutGrid, List, Wand2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -105,6 +105,7 @@ export function MitraEsBalokList({
   onSelect,
   onAddNew,
   onEdit,
+  onPerbaikiAlamat,
   onSuspendToggle,
   onDelete,
 }: {
@@ -113,6 +114,7 @@ export function MitraEsBalokList({
   onSelect: (card: MitraCard) => void;
   onAddNew: () => void;
   onEdit: (card: MitraCard) => void;
+  onPerbaikiAlamat: (card: MitraCard) => void;
   onSuspendToggle: (card: MitraCard) => void;
   onDelete: (card: MitraCard) => void;
 }) {
@@ -401,7 +403,7 @@ export function MitraEsBalokList({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <MitraActionsMenu card={c} onEdit={onEdit} onSuspendToggle={onSuspendToggle} onDelete={onDelete} />
+                    <MitraActionsMenu card={c} onEdit={onEdit} onPerbaikiAlamat={onPerbaikiAlamat} onSuspendToggle={onSuspendToggle} onDelete={onDelete} />
                   </div>
                 </div>
 
@@ -546,7 +548,7 @@ export function MitraEsBalokList({
                 </span>
 
                 <div className="ml-auto flex shrink-0 items-center justify-end @5xl/dashboard-main:ml-0" onClick={(e) => e.stopPropagation()}>
-                  <MitraActionsMenu card={c} onEdit={onEdit} onSuspendToggle={onSuspendToggle} onDelete={onDelete} />
+                  <MitraActionsMenu card={c} onEdit={onEdit} onPerbaikiAlamat={onPerbaikiAlamat} onSuspendToggle={onSuspendToggle} onDelete={onDelete} />
                 </div>
               </li>
             ))}
@@ -564,11 +566,13 @@ export function MitraEsBalokList({
 function MitraActionsMenu({
   card,
   onEdit,
+  onPerbaikiAlamat,
   onSuspendToggle,
   onDelete,
 }: {
   card: MitraCard;
   onEdit: (card: MitraCard) => void;
+  onPerbaikiAlamat: (card: MitraCard) => void;
   onSuspendToggle: (card: MitraCard) => void;
   onDelete: (card: MitraCard) => void;
 }) {
@@ -581,6 +585,10 @@ function MitraActionsMenu({
         <DropdownMenuItem onClick={() => onEdit(card)}>
           <Pencil className="size-3.5" />
           Edit
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onPerbaikiAlamat(card)}>
+          <Wand2 className="size-3.5" />
+          Perbaiki alamat
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => onSuspendToggle(card)}>
           {card.isActive ? <Ban className="size-3.5" /> : <RotateCcw className="size-3.5" />}

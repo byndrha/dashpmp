@@ -2,7 +2,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Phone, Pencil } from "lucide-react";
+import { Phone, Pencil, Wand2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,12 +35,14 @@ export function MitraEsBalokDetailDialog({
   kode,
   data,
   onEdit,
+  onPerbaikiAlamat,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   kode: string;
   data: MitraCard | null;
   onEdit: (data: MitraCard) => void;
+  onPerbaikiAlamat: (data: MitraCard) => void;
 }) {
   const isSharedLogistik = data?.sumber === "logistik" && (kode === "pmpersada" || kode === "pmpakis");
   const pasangan = kode === "pmpersada" ? "pmpakis" : "pmpersada";
@@ -67,7 +69,11 @@ export function MitraEsBalokDetailDialog({
                   {data.telepon}
                 </span>
               )}
-              <Button size="sm" variant="outline" className="ml-auto" onClick={() => onEdit(data)}>
+              <Button size="sm" variant="outline" className="ml-auto" onClick={() => onPerbaikiAlamat(data)}>
+                <Wand2 className="size-3.5" />
+                Perbaiki alamat
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => onEdit(data)}>
                 <Pencil className="size-3.5" />
                 Edit
               </Button>

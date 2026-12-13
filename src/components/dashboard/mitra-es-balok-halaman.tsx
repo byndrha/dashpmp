@@ -25,7 +25,7 @@ export function MitraEsBalokHalaman({ kode, cards, aksi }: { kode: string; cards
   // sama tidak tertukar.
   const [kunciTerpilih, setKunciTerpilih] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [form, setForm] = useState<{ card: MitraCard | null; seri: number } | null>(null);
+  const [form, setForm] = useState<{ card: MitraCard | null; seri: number; perbaikiAlamat: boolean } | null>(null);
 
   const perKunci = useMemo(() => new Map(cards.map((c) => [kunciKartu(c), c])), [cards]);
   const jumlahPerAgen = useMemo(() => {
@@ -35,9 +35,9 @@ export function MitraEsBalokHalaman({ kode, cards, aksi }: { kode: string; cards
   }, [cards]);
   const terpilih = kunciTerpilih ? (perKunci.get(kunciTerpilih) ?? null) : null;
 
-  async function bukaForm(card: MitraCard | null) {
+  async function bukaForm(card: MitraCard | null, perbaikiAlamat = false) {
     setDetailOpen(false);
-    setForm((f) => ({ card, seri: (f?.seri ?? 0) + 1 }));
+    setForm((f) => ({ card, seri: (f?.seri ?? 0) + 1, perbaikiAlamat }));
   }
 
   async function handleSuspendToggle(card: MitraCard) {
@@ -70,11 +70,12 @@ export function MitraEsBalokHalaman({ kode, cards, aksi }: { kode: string; cards
           setDetailOpen(true);
         }}
         onEdit={(card) => bukaForm(card)}
+        onPerbaikiAlamat={(card) => bukaForm(card, true)}
         onSuspendToggle={handleSuspendToggle}
         onDelete={handleDelete}
       />
 
-      <MitraEsBalokDetailDialog open={detailOpen} onOpenChange={setDetailOpen} kode={kode} data={terpilih} onEdit={(c) => bukaForm(c)} />
+      <MitraEsBalokDetailDialog open={detailOpen} onOpenChange={setDetailOpen} kode={kode} data={terpilih} onEdit={(c) => bukaForm(c)} onPerbaikiAlamat={(c) => bukaForm(c, true)} />
 
       {form && (
         <MitraEsBalokFormDialog
@@ -87,6 +88,7 @@ export function MitraEsBalokHalaman({ kode, cards, aksi }: { kode: string; cards
           card={form.card}
           jumlahKartuAgen={form.card ? (jumlahPerAgen.get(`${form.card.sumber}:${form.card.agenId}`) ?? 1) : 1}
           aksi={aksi}
+          perbaikiAlamat={form.perbaikiAlamat}
           onSelesai={() => {
             setForm(null);
             router.refresh();

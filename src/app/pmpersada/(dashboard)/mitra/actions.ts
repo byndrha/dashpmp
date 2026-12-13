@@ -14,6 +14,7 @@ import {
 } from "@/lib/queries/mitra-es-balok";
 import type { MitraFormKonteksEsBalok, MitraLengkapEsBalokInput } from "@/lib/queries/mitra-es-balok-lokasi";
 import type { BisnisKompetitor, Kompetitor } from "@/lib/queries/kompetitor";
+import { saranAlamatMitraEsBalok, type HasilSaranAlamatMitra } from "@/lib/perbaiki-alamat-server";
 import {
   aksiJadikanLokasiUtamaEsBalok,
   aksiKonteksFormEsBalok,
@@ -109,4 +110,16 @@ export async function deleteMitraAction(sumber: SumberAgen, agenId: string) {
   await gerbang();
   await deleteMitra(KODE, sumber, agenId);
   segarkan(sumber);
+}
+
+// Saran alamat baku (Kabupaten → Kecamatan → Desa) dari Alamat/Kecamatan/
+// Wilayah yang sedang diisi di form. Hanya membaca; simpan tetap lewat form.
+export async function sarankanAlamatEsBalokAction(
+  sumber: SumberAgen,
+  input: { alamat: string | null; kecamatan: string | null; wilayahId: string | null }
+): Promise<ActionResult<HasilSaranAlamatMitra>> {
+  return runAction(async () => {
+    await gerbang();
+    return saranAlamatMitraEsBalok(KODE, sumber, input);
+  });
 }

@@ -28,6 +28,8 @@ import type { MitraCard, SumberAgen, WilayahOption } from "@/lib/queries/mitra-e
 import type { MitraFormKonteksEsBalok, MitraLengkapEsBalokInput } from "@/lib/queries/mitra-es-balok-lokasi";
 import type { BisnisKompetitor, Kompetitor } from "@/lib/queries/kompetitor";
 import { SEGMENTASI_OPTIONS, type Segmentasi } from "@/lib/segmentasi-mitra";
+import { PanelPerbaikiAlamat } from "@/components/dashboard/perbaiki-alamat-panel";
+import type { HasilSaranAlamatMitra } from "@/lib/perbaiki-alamat-server";
 
 // Leaflet menyentuh global browser saat impor — dimuat hanya di client.
 const MitraLocationsMap = dynamic(
@@ -53,6 +55,10 @@ export interface AksiMitraEsBalok {
   tambahKompetitor: (bisnis: BisnisKompetitor, nama: string) => Promise<ActionResult<Kompetitor>>;
   konteks: (sumber: SumberAgen, agenId: string | null) => Promise<ActionResult<MitraFormKonteksEsBalok>>;
   muatKartu: (sumber: SumberAgen, agenId: string, agenDetailId: string | null) => Promise<ActionResult<MitraCard | null>>;
+  sarankanAlamat: (
+    sumber: SumberAgen,
+    input: { alamat: string | null; kecamatan: string | null; wilayahId: string | null }
+  ) => Promise<ActionResult<HasilSaranAlamatMitra>>;
 }
 
 const BERKAS_KOSONG: BerkasIdentitasNilai = { ada: false, namaFile: null, mime: null };
@@ -125,6 +131,7 @@ export function MitraEsBalokFormDialog({
   jumlahKartuAgen = 1,
   aksi,
   onSelesai,
+  perbaikiAlamat = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -136,6 +143,8 @@ export function MitraEsBalokFormDialog({
   jumlahKartuAgen?: number;
   aksi: AksiMitraEsBalok;
   onSelesai: () => void;
+  /** Dibuka dari tombol "Perbaiki alamat": saran alamat langsung dicari. */
+  perbaikiAlamat?: boolean;
 }) {
   const agenId = card?.agenId ?? null;
   const agenDetailId = card?.agenDetailId ?? null;
@@ -425,6 +434,33 @@ export function MitraEsBalokFormDialog({
             adaptorWilayah={adaptorWilayah}
             disabled={memuat}
           />
+          {(() => {
+            // Wilayah/Alamat ERP = lokasi utama: bila lokasi pengiriman berbeda
+            // dicentang, yang dibakukan adalah lokasi utama, bukan alamat mitra.
+            const target = alamat.lokasiBerbeda ? "lokasiUtama" : "alamatMitra";
+            const nilai = alamat[target];
+            return (
+              <PanelPerbaikiAlamat
+                disabled={memuat}
+                mulaiOtomatis={perbaikiAlamat}
+                minta={() => aksi.sarankanAlamat(sumber, { alamat: nilai.alamat, kecamatan: nilai.kecamatan, wilayahId: nilai.wilayah })}
+                onTerapkan={(saran) => {
+                  setAlamat((a) => {
+                    const lama = a[target];
+                    const baru = {
+                      ...lama,
+                      wilayah: saran.wilayahId ?? lama.wilayah,
+                      kecamatan: saran.kecamatan ?? lama.kecamatan,
+                      alamat: saran.alamatBaru ?? lama.alamat,
+                    };
+                    // Tanpa lokasi berbeda, lokasi utama = cermin alamat mitra.
+                    return target === "alamatMitra" ? { ...a, alamatMitra: baru, lokasiUtama: { ...a.lokasiUtama, ...baru } } : { ...a, lokasiUtama: baru };
+                  });
+                  setVersiAlamat((v) => v + 1);
+                }}
+              />
+            );
+          })()}
 
           <div className="flex flex-col gap-1">
             <Label className="text-xs text-muted-foreground">Segmentasi</Label>

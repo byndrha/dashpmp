@@ -10,6 +10,7 @@ import {
   getMitraCardEsBalokAction,
   setMitraSuspendedAction,
   deleteMitraAction,
+  sarankanAlamatEsBalokAction,
 } from "./actions";
 
 const KODE = "pmputra";
@@ -23,6 +24,7 @@ const AKSI: AksiHalamanMitraEsBalok = {
   muatKartu: getMitraCardEsBalokAction,
   setSuspended: setMitraSuspendedAction,
   hapus: deleteMitraAction,
+  sarankanAlamat: sarankanAlamatEsBalokAction,
 };
 
 export function MitraPageClient({ cards }: { cards: MitraCard[] }) {
