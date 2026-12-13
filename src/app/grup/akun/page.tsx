@@ -32,13 +32,13 @@ export default async function AkunPage() {
       <div className="flex items-center justify-between gap-3">
         <h1 className="font-display text-xl font-semibold">Akun</h1>
         <div className="flex items-center gap-2">
-          <Button variant="outline" render={<Link href="/grup/akun/sesi" />}>
+          <Button variant="outline" title="Sesi Login Aktif" className="max-sm:size-8 max-sm:px-0" render={<Link href="/grup/akun/sesi" />}>
             <Monitor className="size-4" />
-            Sesi Login Aktif
+            <span className="max-sm:sr-only">Sesi Login Aktif</span>
           </Button>
-          <Button variant="outline" render={<Link href="/grup/akun/peran" />}>
+          <Button variant="outline" title="Peran & Otoritas" className="max-sm:size-8 max-sm:px-0" render={<Link href="/grup/akun/peran" />}>
             <ShieldCheck className="size-4" />
-            Peran &amp; Otoritas
+            <span className="max-sm:sr-only">Peran &amp; Otoritas</span>
           </Button>
         </div>
       </div>

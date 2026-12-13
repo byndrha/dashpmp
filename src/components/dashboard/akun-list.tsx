@@ -3,7 +3,9 @@
 import { toast } from "sonner";
 import { konfirmasi } from "@/components/konfirmasi";
 import { useMemo, useRef, useState, useTransition } from "react";
-import { Plus, Pencil, KeyRound, Trash2, Phone, Mail, Building2 } from "lucide-react";
+import { Plus, Pencil, KeyRound, Trash2, Phone, Mail, Building2, Search, Truck, UserX } from "lucide-react";
+import { Kosong } from "@/components/ui/kosong";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +23,15 @@ import {
   setAkunCanAksesInventarisAction,
   setAkunNonaktifSejakAction,
 } from "@/app/grup/akun/actions";
+
+// Kolom tabel akun (md+): Akun | PT & kontak | Peran | Login terakhir | Aksi.
+// Di bawah md baris menjadi kartu bertumpuk (grid 2 kolom: isi + aksi).
+const KOLOM_AKUN = "md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_minmax(0,0.9fr)_7.5rem_6.5rem]";
+
+function inisial(nama: string): string {
+  const kata = nama.trim().split(/\s+/).filter(Boolean);
+  return ((kata[0]?.[0] ?? "") + (kata.length > 1 ? kata[kata.length - 1][0] : "")).toUpperCase() || "?";
+}
 
 const DIREKTUR_FILTER = "direktur";
 const ALL_FILTER = "all";
@@ -454,6 +465,7 @@ export function AkunList({
   driverProfiles: DriverProfileRow[];
 }) {
   const [filter, setFilter] = useState<string>(ALL_FILTER);
+  const [cari, setCari] = useState("");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<AkunRow | null>(null);
   const [resetting, setResetting] = useState<AkunRow | null>(null);
@@ -471,10 +483,18 @@ export function AkunList({
   const resettingIdRef = useRef<number | null>(null);
 
   const filtered = useMemo(() => {
-    if (filter === ALL_FILTER) return akunList;
-    if (filter === DIREKTUR_FILTER) return akunList.filter((a) => a.perusahaanId == null);
-    return akunList.filter((a) => a.perusahaanKode === filter);
-  }, [akunList, filter]);
+    const perPT =
+      filter === ALL_FILTER
+        ? akunList
+        : filter === DIREKTUR_FILTER
+          ? akunList.filter((a) => a.perusahaanId == null)
+          : akunList.filter((a) => a.perusahaanKode === filter);
+    const q = cari.trim().toLowerCase();
+    if (!q) return perPT;
+    return perPT.filter((a) =>
+      [a.nama, a.username, a.peranNama, a.email, a.nomorTelepon].some((v) => v?.toLowerCase().includes(q))
+    );
+  }, [akunList, filter, cari]);
 
   function handleCreate(input: CreateAkunInput) {
     setError(null);
@@ -542,7 +562,16 @@ export function AkunList({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-xs text-muted-foreground">{filtered.length} akun.</p>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={cari}
+              onChange={(e) => setCari(e.target.value)}
+              placeholder="Cari nama, username, peran"
+              aria-label="Cari akun"
+              className="h-8 w-60 pl-8 text-xs"
+            />
+          </div>
           <Select value={filter} onValueChange={(v) => setFilter(v ?? ALL_FILTER)}>
             <SelectTrigger className="h-8 w-48 text-xs">
               <SelectValue>
@@ -563,6 +592,9 @@ export function AkunList({
               ))}
             </SelectContent>
           </Select>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {filtered.length} dari {akunList.length} akun
+          </p>
         </div>
         <Button
           onClick={() => {
@@ -576,77 +608,151 @@ export function AkunList({
         </Button>
       </div>
 
-      <div className="flex flex-col divide-y rounded-lg border">
-        {filtered.map((a) => (
-          <div key={a.id} className="flex items-center gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium leading-snug">{a.nama}</p>
-              <p className="font-data text-xs text-muted-foreground">@{a.username}</p>
-            </div>
-
-            <div className="hidden min-w-0 flex-[2] flex-col gap-0.5 text-xs text-muted-foreground sm:flex">
-              <span className="inline-flex items-center gap-1 truncate">
-                <Building2 className="size-3 shrink-0" /> {scopeLabel(a)}
-              </span>
-              <span className="inline-flex items-center gap-1 truncate">
-                <Phone className="size-3 shrink-0" /> {a.nomorTelepon || "-"}
-              </span>
-              <span className="inline-flex items-center gap-1 truncate">
-                <Mail className="size-3 shrink-0" /> {a.email || "-"}
-              </span>
-              {a.salesmanId && (
-                <span className="truncate">
-                  Driver: {driverProfiles.find((d) => d.SalesmanID === a.salesmanId)?.Name ?? a.salesmanId}
-                </span>
-              )}
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <Badge variant={a.peranNama === "Super Administrator" ? "default" : "outline"} className="h-5 px-1.5 text-[10px]">
-                {a.peranNama ?? "Direktur"}
-              </Badge>
-              <Badge variant={a.isActive ? "outline" : "destructive"} className="h-5 px-1.5 text-[10px]">
-                {a.isActive ? "Aktif" : "Nonaktif"}
-              </Badge>
-            </div>
-
-            <div className="hidden shrink-0 text-xs text-muted-foreground lg:block">
-              Login: {a.lastLoginAt ? formatDate(a.lastLoginAt) : "-"}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                onClick={() => {
-                  setError(null);
-                  editingIdRef.current = a.id;
-                  setEditing(a);
-                }}
+      <div className="overflow-hidden rounded-xl border bg-card">
+        <div
+          className={cn(
+            KOLOM_AKUN,
+            "hidden border-b bg-muted/40 px-4 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:grid"
+          )}
+        >
+          <span>Akun</span>
+          <span>PT &amp; kontak</span>
+          <span>Peran</span>
+          <span>Login terakhir</span>
+          <span className="text-right">Aksi</span>
+        </div>
+        <ul className="divide-y">
+          {filtered.map((a) => {
+            const driverNama = a.salesmanId
+              ? (driverProfiles.find((d) => d.SalesmanID === a.salesmanId)?.Name ?? a.salesmanId)
+              : null;
+            return (
+              <li
+                key={a.id}
+                className={cn(
+                  KOLOM_AKUN,
+                  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-muted/40",
+                  !a.isActive && "bg-muted/30"
+                )}
               >
-                <Pencil className="size-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                onClick={() => {
-                  setError(null);
-                  resettingIdRef.current = a.id;
-                  setResetting(a);
-                }}
-              >
-                <KeyRound className="size-3.5" />
-              </Button>
-              <Button variant="ghost" size="icon" className="size-7" disabled={pending} onClick={() => handleDelete(a)}>
-                <Trash2 className="size-3.5 text-destructive" />
-              </Button>
-            </div>
-          </div>
-        ))}
+                {/* Akun */}
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+                      a.isActive ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+                    )}
+                  >
+                    {inisial(a.nama)}
+                  </span>
+                  <div className="min-w-0">
+                    <p className={cn("truncate font-medium leading-snug", !a.isActive && "text-muted-foreground")}>{a.nama}</p>
+                    <p className="truncate font-data text-xs text-muted-foreground">@{a.username}</p>
+                  </div>
+                </div>
+
+                {/* PT & kontak */}
+                <div className="col-span-2 flex min-w-0 flex-col gap-0.5 pl-12 text-xs text-muted-foreground md:col-span-1 md:pl-0">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground/80">
+                    <Building2 className="size-3 shrink-0" />
+                    <span className="truncate">{scopeLabel(a)}</span>
+                  </span>
+                  {(a.nomorTelepon || a.email) && (
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+                      {a.nomorTelepon && (
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <Phone className="size-3 shrink-0" />
+                          <span className="truncate">{a.nomorTelepon}</span>
+                        </span>
+                      )}
+                      {a.email && (
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <Mail className="size-3 shrink-0" />
+                          <span className="truncate">{a.email}</span>
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {driverNama && (
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <Truck className="size-3 shrink-0" />
+                      <span className="truncate">Driver: {driverNama}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Peran + status */}
+                <div className="col-span-2 flex flex-wrap items-center gap-1.5 pl-12 md:col-span-1 md:pl-0">
+                  <Badge variant={a.peranNama === "Super Administrator" ? "default" : "secondary"} className="h-5 max-w-full truncate px-2 text-[11px]">
+                    {a.peranNama ?? "Direktur"}
+                  </Badge>
+                  {!a.isActive && (
+                    <Badge variant="destructive" className="h-5 gap-1 px-2 text-[11px]">
+                      <UserX className="size-3" />
+                      Nonaktif
+                    </Badge>
+                  )}
+                </div>
+
+                {/* Login terakhir */}
+                <div className="col-span-2 pl-12 text-xs text-muted-foreground tabular-nums md:col-span-1 md:pl-0">
+                  <span className="md:hidden">Login terakhir: </span>
+                  {a.lastLoginAt ? formatDate(a.lastLoginAt) : <span className="italic">Belum pernah</span>}
+                </div>
+
+                {/* Aksi */}
+                <div className="col-start-2 row-start-1 flex items-center justify-end gap-0.5 md:col-start-auto md:row-start-auto">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    aria-label={`Ubah akun ${a.nama}`}
+                    title="Ubah akun"
+                    onClick={() => {
+                      setError(null);
+                      editingIdRef.current = a.id;
+                      setEditing(a);
+                    }}
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    aria-label={`Atur ulang password ${a.nama}`}
+                    title="Atur ulang password"
+                    onClick={() => {
+                      setError(null);
+                      resettingIdRef.current = a.id;
+                      setResetting(a);
+                    }}
+                  >
+                    <KeyRound className="size-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    aria-label={`Hapus akun ${a.nama}`}
+                    title="Hapus akun"
+                    disabled={pending}
+                    onClick={() => handleDelete(a)}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
         {filtered.length === 0 && (
-          <p className="py-8 text-center text-sm text-muted-foreground">Tidak ada akun untuk filter ini.</p>
+          <Kosong
+            ikon={Search}
+            judul="Tidak ada akun yang cocok"
+            keterangan={cari ? `Tidak ada akun untuk "${cari}" pada filter ini.` : "Tidak ada akun untuk filter ini."}
+          />
         )}
       </div>
 
