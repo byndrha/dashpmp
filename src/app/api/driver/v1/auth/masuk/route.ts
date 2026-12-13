@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { findAkunByUsername, recordFailedLogin, recordSuccessfulLogin } from "@/lib/queries/akun";
-import { simpanTokenBaru } from "@/lib/queries/driver-app-token";
+import { daftarDriverTambahan, simpanTokenBaru } from "@/lib/queries/driver-app-token";
 import { periksaAkunDriver } from "@/lib/driver-api/periksa-akun";
 import { buatTokenAcak, hashToken } from "@/lib/driver-api/token";
 import { galat, tanganiGalat } from "@/lib/driver-api/handler";
@@ -24,13 +24,14 @@ export async function POST(req: Request) {
     const passwordOk = !!row && row.isActive && !terkunci && (await bcrypt.compare(password, row.passwordHash));
     if (row && row.isActive && !terkunci && !passwordOk) await recordFailedLogin(row.id, row.failedLoginCount);
 
-    const hasil = periksaAkunDriver(row, passwordOk, sekarang, allowedHoldingKodes());
+    const tambahan = row && row.isActive && passwordOk ? await daftarDriverTambahan(row.id) : [];
+    const hasil = periksaAkunDriver(row, passwordOk, sekarang, allowedHoldingKodes(), tambahan);
     if (!hasil.ok) return galat(401, hasil.kode, hasil.pesan);
 
     const akun = row!;
     await recordSuccessfulLogin(akun.id, req.headers.get("x-forwarded-for"));
     const token = buatTokenAcak();
     await simpanTokenBaru(akun.id, hashToken(token), perangkat);
-    return NextResponse.json({ token, nama: akun.nama, salesmanId: akun.salesmanId });
+    return NextResponse.json({ token, nama: akun.nama, salesmanId: hasil.salesmanId });
   });
 }

@@ -137,7 +137,7 @@ export async function getMarketingKPI(): Promise<MarketingKPIRow[]> {
   const monthEnd = monthBoundary(businessToday, 1);
 
   const usersResult = await pgPool.query(
-    `SELECT id, nama FROM akun WHERE peran_id = $1 AND is_active = true ORDER BY nama`,
+    `SELECT a.id, a.nama FROM akun a WHERE (a.peran_id = $1 OR EXISTS (SELECT 1 FROM akun_peran_tambahan t WHERE t.akun_id = a.id AND t.peran_id = $1)) AND is_active = true ORDER BY nama`,
     [MARKETING_ROLE_ID]
   );
   const users = usersResult.rows as { id: number; nama: string }[];

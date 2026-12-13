@@ -28,7 +28,7 @@ export interface MarketingWilayahAssignment {
 export async function getMarketingUsers(): Promise<MarketingUserOption[]> {
   const pool = getPgPool();
   const result = await pool.query(
-    `SELECT a.id, a.nama FROM akun a WHERE a.peran_id = $1 AND a.is_active = true ORDER BY a.nama`,
+    `SELECT a.id, a.nama FROM akun a WHERE (a.peran_id = $1 OR EXISTS (SELECT 1 FROM akun_peran_tambahan t WHERE t.akun_id = a.id AND t.peran_id = $1)) AND a.is_active = true ORDER BY a.nama`,
     [MARKETING_ROLE_ID]
   );
   return (result.rows as { id: number; nama: string }[]).map((r) => ({ UserID: String(r.id), Nama: r.nama }));
@@ -43,7 +43,7 @@ export async function getMarketingUsers(): Promise<MarketingUserOption[]> {
 export async function getDriverUserOptions(): Promise<MarketingUserOption[]> {
   const pool = getPgPool();
   const result = await pool.query(
-    `SELECT a.id, a.nama FROM akun a JOIN peran p ON p.id = a.peran_id WHERE p.is_driver = true AND a.is_active = true ORDER BY a.nama`
+    `SELECT a.id, a.nama FROM akun a WHERE a.is_active = true AND (EXISTS (SELECT 1 FROM peran p WHERE p.id = a.peran_id AND p.is_driver = true) OR EXISTS (SELECT 1 FROM akun_peran_tambahan t JOIN peran p ON p.id = t.peran_id WHERE t.akun_id = a.id AND p.is_driver = true)) ORDER BY a.nama`
   );
   return (result.rows as { id: number; nama: string }[]).map((r) => ({ UserID: String(r.id), Nama: r.nama }));
 }

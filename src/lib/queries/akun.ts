@@ -510,23 +510,34 @@ export async function listPelakuFollowUp(perusahaanKode: string): Promise<Pelaku
       FROM perusahaan p LEFT JOIN holding h ON h.id = p.holding_id
       WHERE p.kode = $1
     )
-    SELECT CASE WHEN a.perusahaan_id IS NULL THEN 'Direktur' ELSE r.nama END AS kelompok,
-           a.nama, a.username
-    FROM akun a
-    CROSS JOIN pt
-    LEFT JOIN peran r ON r.id = a.peran_id
-    LEFT JOIN holding ha ON ha.id = a.holding_id
-    WHERE a.is_active
-      AND (
-        (a.perusahaan_id = pt.id AND r.nama = ANY($2::text[]))
-        OR (a.perusahaan_id IS NULL AND a.peran_id IS NULL AND COALESCE(ha.kode, 'pmp') = pt.holding)
-      )
-    ORDER BY a.nama
+    SELECT DISTINCT ON (x.id) x.kelompok, x.nama, x.username FROM (
+      SELECT a.id, 0 AS urut, CASE WHEN a.perusahaan_id IS NULL THEN 'Direktur' ELSE r.nama END AS kelompok,
+             a.nama, a.username
+      FROM akun a
+      CROSS JOIN pt
+      LEFT JOIN peran r ON r.id = a.peran_id
+      LEFT JOIN holding ha ON ha.id = a.holding_id
+      WHERE a.is_active
+        AND (
+          (a.perusahaan_id = pt.id AND r.nama = ANY($2::text[]))
+          OR (a.perusahaan_id IS NULL AND a.peran_id IS NULL AND COALESCE(ha.kode, 'pmp') = pt.holding)
+        )
+      UNION ALL
+      SELECT a.id, 1, tr.nama, a.nama, a.username
+      FROM akun a
+      JOIN akun_peran_tambahan t ON t.akun_id = a.id
+      JOIN pt ON t.perusahaan_id = pt.id
+      JOIN peran tr ON tr.id = t.peran_id
+      WHERE a.is_active AND tr.nama = ANY($2::text[])
+    ) x
+    ORDER BY x.id, x.urut, x.kelompok
     `,
     [perusahaanKode, KELOMPOK_PELAKU_FOLLOW_UP.filter((k) => k !== "Direktur")]
   );
   const urutan = (k: string) => KELOMPOK_PELAKU_FOLLOW_UP.indexOf(k as (typeof KELOMPOK_PELAKU_FOLLOW_UP)[number]);
-  return (result.rows as PelakuFollowUp[]).sort((a, b) => urutan(a.kelompok) - urutan(b.kelompok));
+  return (result.rows as PelakuFollowUp[]).sort(
+    (a, b) => urutan(a.kelompok) - urutan(b.kelompok) || a.nama.localeCompare(b.nama)
+  );
 }
 
 // PT-scoped: "at least one active superadmin" is now an invariant per
