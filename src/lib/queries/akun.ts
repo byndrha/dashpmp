@@ -261,6 +261,155 @@ async function petaPeranTambahan(): Promise<Map<number, PeranTambahanRow[]>> {
   return peta;
 }
 
+// ---------- Pindah PT / Peran di sesi (jalur login & jwt callback) ----------
+
+/** Satu pasangan PT + Peran yang boleh dipakai akun (utama atau tambahan). */
+export interface PasanganPeran {
+  perusahaanId: number;
+  perusahaanKode: string;
+  perusahaanNama: string;
+  peranId: number;
+  peranNama: string;
+  utama: boolean;
+}
+
+/** Field sesi untuk satu pasangan; dipakai jwt callback saat pindah peran. */
+export interface SesiPeran {
+  perusahaanId: number;
+  perusahaanKode: string;
+  peranId: number;
+  salesmanId: string | null;
+  isSuperAdmin: boolean;
+  isSatpam: boolean;
+  isDriver: boolean;
+  isProduksi: boolean;
+  isOperasional: boolean;
+  bolehGenerateKodeAmbilAlih: boolean;
+}
+
+// Kolom peran yang sama untuk pasangan utama maupun tambahan.
+const KOLOM_SESI_PERAN = `
+  p.id AS perusahaan_id, p.kode AS perusahaan_kode, p.nama AS perusahaan_nama,
+  r.id AS peran_id, r.nama AS peran_nama,
+  COALESCE(r.is_super_admin, false) AS is_super_admin,
+  COALESCE(r.is_satpam, false) AS is_satpam,
+  COALESCE(r.is_driver, false) AS is_driver,
+  COALESCE(r.is_produksi, false) AS is_produksi,
+  COALESCE(r.is_operasional, false) AS is_operasional,
+  COALESCE(r.boleh_generate_kode_ambil_alih, false) AS boleh_generate_kode_ambil_alih`;
+
+// Pasangan utama: akun aktif yang punya PT dan peran.
+const SQL_PASANGAN_UTAMA = `
+  SELECT ${KOLOM_SESI_PERAN}, a.salesman_id
+  FROM akun a
+  JOIN perusahaan p ON p.id = a.perusahaan_id
+  JOIN peran r ON r.id = a.peran_id
+  WHERE a.id = $1 AND a.is_active = true`;
+
+// Pasangan tambahan, dengan pengaman ulang atas aturan saat penyimpanan
+// (validasiPeranTambahan): akun aktif & punya pasangan utama, peran milik PT
+// baris itu, bukan Super Administrator, dan PT satu holding dengan akun.
+// Pengaman ini dipakai juga oleh jwt callback, jadi data yang belakangan
+// berubah (mis. peran dijadikan super admin) tidak bisa dipakai pindah.
+const SQL_PASANGAN_TAMBAHAN = `
+  SELECT ${KOLOM_SESI_PERAN}, t.salesman_id
+  FROM akun_peran_tambahan t
+  JOIN akun a ON a.id = t.akun_id
+  JOIN perusahaan pu ON pu.id = a.perusahaan_id
+  JOIN perusahaan p ON p.id = t.perusahaan_id
+  JOIN peran r ON r.id = t.peran_id AND r.perusahaan_id = t.perusahaan_id
+  LEFT JOIN holding ha ON ha.id = a.holding_id
+  LEFT JOIN holding hpu ON hpu.id = pu.holding_id
+  LEFT JOIN holding hp ON hp.id = p.holding_id
+  WHERE t.akun_id = $1
+    AND a.is_active = true
+    AND a.peran_id IS NOT NULL
+    AND t.peran_id <> a.peran_id
+    AND COALESCE(r.is_super_admin, false) = false
+    AND COALESCE(hp.kode, 'pmp') = COALESCE(ha.kode, hpu.kode, 'pmp')`;
+
+interface BarisSesiPeran {
+  perusahaan_id: number;
+  perusahaan_kode: string;
+  perusahaan_nama: string;
+  peran_id: number;
+  peran_nama: string;
+  is_super_admin: boolean;
+  is_satpam: boolean;
+  is_driver: boolean;
+  is_produksi: boolean;
+  is_operasional: boolean;
+  boleh_generate_kode_ambil_alih: boolean;
+  salesman_id: string | null;
+}
+
+// Baris tambahan; galat apa pun (tabel belum ada, DB tersendat) dianggap
+// tanpa tambahan supaya login dan halaman tetap jalan.
+async function barisPasanganTambahan(akunId: number, peranId?: number): Promise<BarisSesiPeran[]> {
+  try {
+    const sql = peranId == null ? SQL_PASANGAN_TAMBAHAN : `${SQL_PASANGAN_TAMBAHAN} AND t.peran_id = $2`;
+    const params = peranId == null ? [akunId] : [akunId, peranId];
+    const result = await getPgPool().query(sql, params);
+    return result.rows as BarisSesiPeran[];
+  } catch (err) {
+    console.error("[akun] Gagal membaca akun_peran_tambahan, dianggap tanpa tambahan:", err);
+    return [];
+  }
+}
+
+function keSesiPeran(row: BarisSesiPeran): SesiPeran {
+  return {
+    perusahaanId: row.perusahaan_id,
+    perusahaanKode: row.perusahaan_kode,
+    peranId: row.peran_id,
+    salesmanId: row.salesman_id,
+    isSuperAdmin: row.is_super_admin,
+    isSatpam: row.is_satpam,
+    isDriver: row.is_driver,
+    isProduksi: row.is_produksi,
+    isOperasional: row.is_operasional,
+    bolehGenerateKodeAmbilAlih: row.boleh_generate_kode_ambil_alih,
+  };
+}
+
+function kePasangan(row: BarisSesiPeran, utama: boolean): PasanganPeran {
+  return {
+    perusahaanId: row.perusahaan_id,
+    perusahaanKode: row.perusahaan_kode,
+    perusahaanNama: row.perusahaan_nama,
+    peranId: row.peran_id,
+    peranNama: row.peran_nama,
+    utama,
+  };
+}
+
+/** Pasangan utama (bila akun aktif & ber-PT) lalu tambahan, urut PT lalu peran. */
+export async function listPasanganPeran(akunId: number): Promise<PasanganPeran[]> {
+  const utama = await getPgPool().query(SQL_PASANGAN_UTAMA, [akunId]);
+  const barisUtama = utama.rows[0] as BarisSesiPeran | undefined;
+  if (!barisUtama) return [];
+  const tambahan = (await barisPasanganTambahan(akunId))
+    .map((row) => kePasangan(row, false))
+    .sort(
+      (a, b) =>
+        a.perusahaanNama.localeCompare(b.perusahaanNama, "id") || a.peranNama.localeCompare(b.peranNama, "id")
+    );
+  return [kePasangan(barisUtama, true), ...tambahan];
+}
+
+/**
+ * Field sesi untuk pasangan `peranId` milik akun, atau null bila akun
+ * nonaktif atau peran itu bukan peran utama/tambahannya. salesmanId diambil
+ * dari akun untuk peran utama, dari baris tambahan untuk peran tambahan.
+ */
+export async function findSesiPeran(akunId: number, peranId: number): Promise<SesiPeran | null> {
+  const utama = await getPgPool().query(`${SQL_PASANGAN_UTAMA} AND a.peran_id = $2`, [akunId, peranId]);
+  const barisUtama = utama.rows[0] as BarisSesiPeran | undefined;
+  if (barisUtama) return keSesiPeran(barisUtama);
+  const [barisTambahan] = await barisPasanganTambahan(akunId, peranId);
+  return barisTambahan ? keSesiPeran(barisTambahan) : null;
+}
+
 export async function listAkun(): Promise<AkunRow[]> {
   const pool = getPgPool();
   const tambahanPromise = petaPeranTambahan();

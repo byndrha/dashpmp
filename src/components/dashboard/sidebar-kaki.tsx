@@ -3,7 +3,8 @@
 // Kaki sidebar bersama (semua dashboard): kontrol pribadi yang dulu ada di
 // header kanan atas.
 //   baris 1: [ambil-alih] [tampilan] [notifikasi]  — yang tersedia saja
-//   baris 2: [akun ........] [keluar]
+//   baris 2: [PT · Peran ⇄] — hanya bila akun punya peran tambahan
+//   baris 3: [akun ........] [keluar]
 // Di sidebar ciut (mode ikon) semua jadi tumpukan ikon. Lonceng notifikasi
 // di HP ada di area halaman (TombolHalaman) karena sidebar HP tersembunyi di
 // balik ☰ — hanya SATU lonceng yang dipasang pada satu waktu supaya tidak
@@ -19,6 +20,7 @@ import { AppearanceMenu } from "@/components/dashboard/appearance-menu";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
 import { KodeAmbilAlihButton } from "@/components/dashboard/kode-ambil-alih-button";
 import { AccountSettingsDialog, type OwnProfile } from "@/components/dashboard/account-settings-dialog";
+import { GantiPeran } from "@/components/dashboard/ganti-peran";
 
 const TOMBOL_IKON = "h-8 flex-1 rounded-lg text-muted-foreground hover:text-foreground group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:flex-none";
 
@@ -47,6 +49,8 @@ export function KakiSidebar({
         <AppearanceMenu triggerClassName={TOMBOL_IKON} side={sisi} align="end" />
         {notifikasi && !isMobile && <NotificationBell triggerClassName={TOMBOL_IKON} side={sisi} align="end" />}
       </div>
+
+      <GantiPeran varian="sidebar" />
 
       <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
         <button

@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AccountSettingsDialog, type OwnProfile } from "@/components/dashboard/account-settings-dialog";
+import { GantiPeran } from "@/components/dashboard/ganti-peran";
 
 export function UserMenu({ name, profile }: { name: string; profile: OwnProfile | null }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -29,6 +30,7 @@ export function UserMenu({ name, profile }: { name: string; profile: OwnProfile 
           <DropdownMenuGroup>
             <DropdownMenuLabel>{name}</DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <GantiPeran varian="menu" />
             <DropdownMenuItem disabled={!profile} onClick={() => setSettingsOpen(true)}>
               <Settings className="size-4" />
               Pengaturan Akun

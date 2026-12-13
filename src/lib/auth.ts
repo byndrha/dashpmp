@@ -10,6 +10,7 @@ import {
   createAkunSesi,
   checkAkunSesi,
   touchAkunSesiLastSeen,
+  findSesiPeran,
 } from "@/lib/queries/akun";
 import { fullPermissionMap } from "@/lib/permissions";
 import { allowedHoldingKodes, isPmpScope } from "@/lib/tenant";
@@ -36,7 +37,7 @@ interface AuthorizedUser {
   sessionId: string;
 }
 
-export const { handlers, signIn, signOut, auth } = NextAuth({
+export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   ...authConfig,
   providers: [
     Credentials({
@@ -113,7 +114,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     }),
   ],
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
       if (user) {
         const u = user as AuthorizedUser;
         token.id = u.id;
@@ -133,6 +134,37 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         token.holdingKode = u.holdingKode;
         token.sessionId = u.sessionId;
         return token;
+      }
+      // Pindah PT / Peran (gantiPeranAction -> unstable_update). Payload
+      // update bisa juga dikirim langsung dari klien (useSession().update
+      // memanggil endpoint yang sama), jadi peranId TIDAK dipercaya: pasangan
+      // diverifikasi ulang ke DB untuk akun token ini. Tidak sah atau DB
+      // gagal -> token tidak berubah. update() lain (tanpa gantiPeranId,
+      // mis. tombol kode ambil-alih) tidak masuk cabang ini. Cek holding &
+      // revocation di bawah tetap berjalan sesudahnya.
+      const gantiPeranId = (session as { user?: { gantiPeranId?: unknown } } | undefined)?.user?.gantiPeranId;
+      if (trigger === "update" && typeof gantiPeranId === "number" && Number.isInteger(gantiPeranId)) {
+        try {
+          const sesi = await findSesiPeran(Number(token.id), gantiPeranId);
+          if (sesi) {
+            // Izin dibaca dulu supaya galat DB tidak meninggalkan token
+            // setengah berganti.
+            const permissions = sesi.isSuperAdmin ? fullPermissionMap() : await getPermissionMapForPeran(sesi.peranId);
+            token.accountScope = sesi.perusahaanKode as AccountScope;
+            token.perusahaanId = sesi.perusahaanId;
+            token.roleId = sesi.peranId;
+            token.salesmanId = sesi.salesmanId;
+            token.isSuperAdmin = sesi.isSuperAdmin;
+            token.isSatpam = sesi.isSatpam;
+            token.isDriver = sesi.isDriver;
+            token.isProduksi = sesi.isProduksi;
+            token.isOperasional = sesi.isOperasional;
+            token.bolehGenerateKodeAmbilAlih = sesi.bolehGenerateKodeAmbilAlih;
+            token.permissions = permissions;
+          }
+        } catch (err) {
+          console.error("[auth] Pindah peran gagal, sesi tidak diubah:", err);
+        }
       }
       // Batas tenant, sisi token: semua deployment berbagi AUTH_SECRET (ia
       // juga kunci dekripsi kredensial perusahaan_koneksi), jadi JWT yang

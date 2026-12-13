@@ -22,6 +22,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { daftarPeranSayaAction, gantiPeranAction } from "@/lib/ganti-peran-actions";
+import { kelompokkanPerPt } from "@/components/dashboard/ganti-peran";
+import type { PasanganPeran } from "@/lib/queries/akun";
 
 // Kolom isian berikon (ikon di kiri, aksi opsional di kanan).
 const KELAS_ISIAN =
@@ -35,6 +38,10 @@ function LoginForm() {
   // /pmputra, cross-PT accounts -> /grup), so this doesn't need its own
   // role check.
   const callbackUrl = searchParams.get("callbackUrl") ?? "/";
+  // Untuk pindah halaman penuh (window.location) setelah memilih peran: hanya
+  // jalur internal, supaya callbackUrl tidak bisa dipakai mengarahkan ke
+  // situs lain.
+  const tujuanAman = callbackUrl.startsWith("/") && !callbackUrl.startsWith("//") && !callbackUrl.startsWith("/\\") ? callbackUrl : "/";
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -45,6 +52,10 @@ function LoginForm() {
   // terulang walau pesannya sama.
   const [percobaan, setPercobaan] = useState(0);
   const [loading, setLoading] = useState(false);
+  // Akun dengan peran tambahan: pilih pasangan PT + Peran setelah login.
+  const [pilihan, setPilihan] = useState<PasanganPeran[] | null>(null);
+  const [memilih, setMemilih] = useState<number | null>(null);
+  const [galatPilih, setGalatPilih] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -69,10 +80,36 @@ function LoginForm() {
       return;
     }
 
+    // Akun dengan lebih dari satu pasangan PT + Peran memilih dulu; gagal
+    // memuat daftar = alur lama (masuk dengan peran utama).
+    const { daftar } = await daftarPeranSayaAction();
+    if (daftar.length > 1) {
+      setLoading(false);
+      setPilihan(daftar);
+      return;
+    }
+
     // Tetap dalam keadaan memuat sampai halaman tujuan terbuka, supaya
     // tombol tidak bisa ditekan dua kali.
     router.push(callbackUrl);
     router.refresh();
+  }
+
+  async function pilihPasangan(p: PasanganPeran) {
+    if (memilih != null) return;
+    setGalatPilih(null);
+    setMemilih(p.peranId);
+    // Sesi baru login selalu memakai peran utama, jadi utama tidak perlu ganti.
+    if (!p.utama) {
+      const hasil = await gantiPeranAction(p.peranId);
+      if (!hasil.success) {
+        setMemilih(null);
+        setGalatPilih(hasil.error);
+        return;
+      }
+    }
+    // Muat ulang penuh supaya layout server membaca cookie sesi terbaru.
+    window.location.assign(tujuanAman);
   }
 
   function cekCapsLock(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -88,6 +125,10 @@ function LoginForm() {
         alt="PMP Group"
         className="h-12 w-auto self-start lg:hidden dark:brightness-0 dark:invert"
       />
+      {pilihan ? (
+        <PilihPeran daftar={pilihan} memilih={memilih} galat={galatPilih} onPilih={pilihPasangan} />
+      ) : (
+      <>
       <div className="flex flex-col gap-1.5">
         <h1 className="font-display text-2xl font-semibold tracking-tight">Selamat datang kembali</h1>
         <p className="text-sm text-muted-foreground">Masuk dengan akun yang terdaftar untuk membuka dashboard.</p>
@@ -182,7 +223,65 @@ function LoginForm() {
       <p className="text-xs text-muted-foreground">
         Lupa password atau belum punya akun? Hubungi administrator PMP Group.
       </p>
+      </>
+      )}
     </div>
+  );
+}
+
+// Pengganti form login untuk akun dengan peran tambahan: daftar pasangan
+// PT + Peran, dikelompokkan per PT.
+function PilihPeran({
+  daftar,
+  memilih,
+  galat,
+  onPilih,
+}: {
+  daftar: PasanganPeran[];
+  memilih: number | null;
+  galat: string | null;
+  onPilih: (p: PasanganPeran) => void;
+}) {
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <h1 className="font-display text-2xl font-semibold tracking-tight">Masuk sebagai</h1>
+        <p className="text-sm text-muted-foreground">Akun Anda punya lebih dari satu peran. Pilih PT dan peran yang ingin dipakai.</p>
+      </div>
+      <div className="flex flex-col gap-4">
+        {kelompokkanPerPt(daftar).map((g) => (
+          <div key={g.perusahaanId} className="flex flex-col gap-2">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{g.perusahaanNama}</p>
+            {g.pasangan.map((p) => (
+              <button
+                key={p.peranId}
+                type="button"
+                disabled={memilih != null}
+                onClick={() => onPilih(p)}
+                className="flex h-11 w-full items-center gap-3 rounded-xl border bg-background px-3.5 text-left text-sm transition-colors enabled:hover:border-ring enabled:hover:bg-muted disabled:opacity-60"
+              >
+                <span className="min-w-0 flex-1 truncate font-medium">{p.peranNama}</span>
+                {p.utama && <span className="text-xs text-muted-foreground">utama</span>}
+                {memilih === p.peranId ? (
+                  <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                ) : (
+                  <ArrowRight className="size-4 text-muted-foreground" />
+                )}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+      {galat && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <span>{galat}</span>
+        </div>
+      )}
+    </>
   );
 }
 
