@@ -22,4 +22,4 @@ const KELAS_KEPALA_MENEMPEL =
 
 export const KELAS_HALAMAN =
   KELAS_KEPALA_MENEMPEL +
-  " relative [--ruang-tombol:2.75rem] max-md:data-bel:[--ruang-tombol:5.25rem] [&_[data-awal-halaman]]:pl-(--ruang-tombol) [&:not(:has([data-awal-halaman]))_h1:not(.sr-only)]:pl-(--ruang-tombol) [&:not(:has([data-awal-halaman],[data-tanpa-ruang],h1:not(.sr-only)))]:pt-14";
+  " relative motion-safe:[&>*:not([aria-busy])]:animate-[muncul-isi_280ms_ease-out] [--ruang-tombol:2.75rem] max-md:data-bel:[--ruang-tombol:5.25rem] [&_[data-awal-halaman]]:pl-(--ruang-tombol) [&:not(:has([data-awal-halaman]))_h1:not(.sr-only)]:pl-(--ruang-tombol) [&:not(:has([data-awal-halaman],[data-tanpa-ruang],h1:not(.sr-only)))]:pt-14";

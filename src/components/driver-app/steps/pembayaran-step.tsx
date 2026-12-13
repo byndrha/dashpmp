@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LangkahTerhubung } from "@/components/ui/langkah-terhubung";
+import { LANGKAH_STOP } from "@/components/driver-app/langkah-stop";
 import { formatRupiah } from "@/lib/format";
 import { getInvoiceOutstandingAction, recordDriverPaymentAction } from "@/app/mkesindo/driver-app/actions";
 import { QrPaymentPanel } from "@/components/dashboard/qr-payment-panel";
@@ -56,6 +58,7 @@ export function PembayaranStep({
 
   return (
     <div className="flex flex-col gap-4 p-4">
+      <LangkahTerhubung langkah={LANGKAH_STOP} aktif={2} />
       <h1 className="font-display text-lg font-semibold">Pembayaran</h1>
 
       <div className="rounded-lg border border-border p-4 text-center">

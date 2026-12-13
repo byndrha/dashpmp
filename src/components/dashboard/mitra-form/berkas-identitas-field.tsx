@@ -91,7 +91,7 @@ export function BerkasIdentitasField({
   }
 
   async function hapus() {
-    if (!(await konfirmasi(`Hapus ${LABEL[jenis]}? Berkas akan dihapus permanen dari Google Drive.`))) return;
+    if (!(await konfirmasi(`Hapus ${LABEL[jenis]}? Berkas akan dihapus permanen dari Google Drive.`, { tahan: true }))) return;
     setGalat(null);
     setProses("hapus");
     try {

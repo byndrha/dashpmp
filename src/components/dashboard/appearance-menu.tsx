@@ -6,6 +6,7 @@ import { Sun, Moon, Monitor, Palette as PaletteIcon, Check } from "lucide-react"
 import { IkonMorf } from "@/components/ui/ikon-morf";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { jalankanTransisiTampilan, terapkanKelasTema } from "@/lib/transisi-tema";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,7 +52,7 @@ export function AppearanceMenu({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className={cn(triggerClassName)} aria-label="Tampilan" title="Tampilan" />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className={cn(triggerClassName)} aria-label="Tampilan" title="Tampilan" data-pemicu-tampilan />}>
         <IkonMorf kunci={mounted ? (theme ?? "system") : "dark"}>
           <TriggerIcon className="size-4" />
         </IkonMorf>
@@ -60,7 +61,21 @@ export function AppearanceMenu({
         <DropdownMenuGroup>
           <DropdownMenuLabel>Mode Tampilan</DropdownMenuLabel>
           {MODE_OPTIONS.map((opt) => (
-            <DropdownMenuItem key={opt.value} onClick={() => setTheme(opt.value)}>
+            <DropdownMenuItem
+              key={opt.value}
+              onClick={(e) => {
+                if (opt.value === activeMode) return;
+                // Lingkaran tema baru melebar dari tombol Tampilan (menu
+                // sudah tertutup saat animasi berjalan), bukan dari item menu.
+                const pemicu = document.querySelector<HTMLElement>("[data-pemicu-tampilan][aria-expanded='true']");
+                const r = pemicu?.getBoundingClientRect();
+                const asal = r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: e.clientX, y: e.clientY };
+                jalankanTransisiTampilan(asal, () => {
+                  terapkanKelasTema(opt.value);
+                  setTheme(opt.value);
+                });
+              }}
+            >
               <opt.icon className="size-4" />
               {opt.label}
               {activeMode === opt.value && <Check className="ml-auto size-3.5 text-primary" />}
@@ -74,7 +89,16 @@ export function AppearanceMenu({
             Palet Warna
           </DropdownMenuLabel>
           {PALETTES.map((p) => (
-            <DropdownMenuItem key={p} onClick={() => setPalette(p)}>
+            <DropdownMenuItem
+              key={p}
+              onClick={() => {
+                if (p === palette) return;
+                jalankanTransisiTampilan(null, () => {
+                  document.documentElement.setAttribute("data-palette", p);
+                  setPalette(p);
+                });
+              }}
+            >
               <span
                 className="size-3.5 shrink-0 rounded-full ring-1 ring-border"
                 style={{ backgroundColor: PALETTE_SWATCH[p] }}

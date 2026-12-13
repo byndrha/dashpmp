@@ -1,5 +1,7 @@
 "use client";
 
+import { History } from "lucide-react";
+import { Kosong } from "@/components/ui/kosong";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -62,7 +64,7 @@ export function RiwayatView({ initialJadwal, initialDateISO }: { initialJadwal: 
               <DriverJadwalCardItem key={j.JadwalID} jadwal={j} />
             ))}
             {selesai.length === 0 && (
-              <p className="py-8 text-center text-sm text-muted-foreground">Belum ada pengiriman selesai untuk tanggal ini.</p>
+              <Kosong ikon={History} judul="Belum ada riwayat" keterangan="Belum ada pengiriman selesai untuk tanggal ini." />
             )}
           </div>
         )}

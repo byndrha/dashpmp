@@ -202,7 +202,7 @@ export function PengajuanList({
   }
 
   async function handleDelete(row: PengajuanRow) {
-    if (!(await konfirmasi(`Hapus pengajuan "${row.NamaCalon}"? Tindakan ini tidak dapat dibatalkan.`))) return;
+    if (!(await konfirmasi(`Hapus pengajuan "${row.NamaCalon}"? Tindakan ini tidak dapat dibatalkan.`, { tahan: true }))) return;
     startTransition(async () => {
       const result = await deletePengajuanAction(row.PengajuanID);
       if (!result.success) toast.error(result.error);

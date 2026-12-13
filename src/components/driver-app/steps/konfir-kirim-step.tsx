@@ -6,6 +6,11 @@ import { Minus, Plus, MapPin, MessageSquare } from "lucide-react";
 import { LiveCameraCaptureField } from "@/components/dashboard/live-camera-capture-field";
 import { MultiPhotoCaptureField } from "@/components/driver-app/multi-photo-capture-field";
 import { formatRupiah } from "@/lib/format";
+import { LangkahTerhubung } from "@/components/ui/langkah-terhubung";
+import { LANGKAH_STOP } from "@/components/driver-app/langkah-stop";
+import { AngkaBerjalan } from "@/components/dashboard/angka-berjalan";
+import { Melebar } from "@/components/ui/melebar";
+import { cn } from "@/lib/utils";
 import { getStopOrderItemsAction } from "@/app/mkesindo/driver-app/actions";
 import type { KonfirKirimResult } from "@/components/driver-app/stop-flow";
 import type { DriverStopRow, StopOrderItem } from "@/lib/queries/pengiriman-jadwal";
@@ -164,6 +169,7 @@ export function KonfirKirimStep({
 
   return (
     <div className="flex flex-col gap-4 p-4 pb-24">
+      <LangkahTerhubung langkah={LANGKAH_STOP} aktif={0} />
       <h1 className="font-display text-lg font-semibold">Konfirmasi Pengiriman</h1>
 
       <div className="flex flex-col gap-1 rounded-lg border border-border p-3">
@@ -191,7 +197,13 @@ export function KonfirKirimStep({
           const current = qtyDiterima[item.SalesOrderDetailID] ?? item.Qty;
           const retur = item.Qty - current;
           return (
-            <div key={item.SalesOrderDetailID} className="rounded-lg border border-border p-3">
+            <div
+              key={item.SalesOrderDetailID}
+              className={cn(
+                "rounded-lg border p-3 transition-colors duration-200",
+                retur > 0 ? "border-destructive/40" : "border-border"
+              )}
+            >
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-medium">{item.Name}</p>
@@ -203,13 +215,23 @@ export function KonfirKirimStep({
                   <Button variant="outline" size="icon" className="size-7" onClick={() => adjustQty(item.SalesOrderDetailID, -1, item.Qty)}>
                     <Minus className="size-3.5" />
                   </Button>
-                  <span className="w-8 text-center text-sm">{current}</span>
+                  {/* Umpan balik langsung: angka meletup tiap berubah, merah saat ada retur. */}
+                  <span
+                    key={current}
+                    className={cn(
+                      "w-8 text-center text-sm tabular-nums motion-safe:animate-in motion-safe:zoom-in-75 motion-safe:duration-200",
+                      retur > 0 && "font-semibold text-destructive"
+                    )}
+                    aria-live="polite"
+                  >
+                    {current}
+                  </span>
                   <Button variant="outline" size="icon" className="size-7" onClick={() => adjustQty(item.SalesOrderDetailID, 1, item.Qty)}>
                     <Plus className="size-3.5" />
                   </Button>
                 </div>
               </div>
-              {retur > 0 && (
+              <Melebar buka={retur > 0}>
                 <div className="mt-2 flex flex-col gap-2 rounded-md bg-destructive/5 p-2">
                   <div className="flex gap-1.5">
                     <Button
@@ -295,7 +317,7 @@ export function KonfirKirimStep({
                     <p className="text-xs text-muted-foreground">{keteranganRetur[item.SalesOrderDetailID]}</p>
                   )}
                 </div>
-              )}
+              </Melebar>
             </div>
           );
         })}
@@ -303,7 +325,7 @@ export function KonfirKirimStep({
 
       <div className="flex items-center justify-between rounded-lg border border-border p-3">
         <span className="text-sm font-medium">Total Harga</span>
-        <span className="text-sm font-semibold">{formatRupiah(totalHarga)}</span>
+        <AngkaBerjalan teks={formatRupiah(totalHarga)} className="text-sm font-semibold tabular-nums" />
       </div>
 
       <div className="flex items-center justify-between rounded-lg border border-border p-3">

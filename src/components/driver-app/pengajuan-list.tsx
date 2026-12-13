@@ -1,5 +1,7 @@
 "use client";
 
+import { UserPlus } from "lucide-react";
+import { Kosong } from "@/components/ui/kosong";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -91,7 +93,7 @@ export function PengajuanList() {
           </div>
         )}
         {rows?.length === 0 && (
-          <p className="py-6 text-center text-sm text-muted-foreground">Belum ada pengajuan mitra.</p>
+          <Kosong ikon={UserPlus} judul="Belum ada pengajuan mitra" className="py-6" />
         )}
         {rows?.map((r) => {
           const partnerType = classifyPartnerType(r.QtyKantong);

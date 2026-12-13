@@ -16,15 +16,17 @@ import { AlertTriangle, HelpCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { TombolTahan } from "@/components/ui/tombol-tahan";
 
 export interface OpsiKonfirmasi {
   judul?: string;
   keterangan?: string;
   tombol?: string; // label tombol setuju
   bahaya?: boolean; // tombol merah
+  tahan?: boolean; // tombol harus ditahan (tindakan permanen, tak bisa diurungkan)
 }
 
-interface Permintaan extends Required<Pick<OpsiKonfirmasi, "judul" | "tombol" | "bahaya">> {
+interface Permintaan extends Required<Pick<OpsiKonfirmasi, "judul" | "tombol" | "bahaya" | "tahan">> {
   keterangan?: string;
   selesai: (ok: boolean) => void;
 }
@@ -63,6 +65,7 @@ export function konfirmasi(pesan: string, opsi: OpsiKonfirmasi = {}): Promise<bo
       keterangan: opsi.keterangan ?? keterangan,
       tombol: opsi.tombol ?? cocok?.[1] ?? "Lanjutkan",
       bahaya: opsi.bahaya ?? cocok?.[2] ?? false,
+      tahan: opsi.tahan ?? false,
       selesai: (ok) => {
         antrian = null;
         beri();
@@ -112,9 +115,15 @@ export function PenampilKonfirmasi() {
               <Button variant="outline" onClick={() => p.selesai(false)}>
                 Batal
               </Button>
-              <Button variant={p.bahaya ? "destructive" : "default"} onClick={() => p.selesai(true)} autoFocus>
-                {p.tombol}
-              </Button>
+              {p.tahan ? (
+                <TombolTahan variant={p.bahaya ? "destructive" : "default"} onKonfirmasi={() => p.selesai(true)}>
+                  Tahan untuk {p.tombol.toLowerCase()}
+                </TombolTahan>
+              ) : (
+                <Button variant={p.bahaya ? "destructive" : "default"} onClick={() => p.selesai(true)} autoFocus>
+                  {p.tombol}
+                </Button>
+              )}
             </DialogFooter>
           </>
         )}

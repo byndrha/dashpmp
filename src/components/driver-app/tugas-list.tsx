@@ -1,5 +1,7 @@
 "use client";
 
+import { CalendarCheck2 } from "lucide-react";
+import { Kosong } from "@/components/ui/kosong";
 import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { History, ClipboardList, Map } from "lucide-react";
@@ -134,7 +136,7 @@ export function TugasList({
           <DriverJadwalCardItem key={j.JadwalID} jadwal={j} />
         ))}
         {jadwal.length === 0 && (
-          <p className="py-8 text-center text-sm text-muted-foreground">Tidak ada tugas untuk tanggal ini.</p>
+          <Kosong ikon={CalendarCheck2} judul="Tidak ada tugas" keterangan="Belum ada jadwal pengiriman untuk tanggal ini." />
         )}
       </div>
     </div>

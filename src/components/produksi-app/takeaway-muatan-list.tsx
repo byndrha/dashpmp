@@ -1,5 +1,7 @@
 "use client";
 
+import { ShoppingBag } from "lucide-react";
+import { Kosong } from "@/components/ui/kosong";
 import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { Clock, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -68,7 +70,7 @@ export function TakeAwayMuatanList({
     <div className="flex flex-col gap-2 p-4">
       <p className="text-sm font-medium text-muted-foreground">TakeAway — Menunggu/Sedang Dimuat</p>
       {pendingList.length === 0 ? (
-        <p className="text-center text-sm text-muted-foreground">Tidak ada order TakeAway yang menunggu diproses.</p>
+        <Kosong ikon={ShoppingBag} judul="Tidak ada order TakeAway yang menunggu diproses." className="py-6" />
       ) : (
         pendingList.map((row) => (
           <button key={row.takeAwayMuatanId} type="button" onClick={() => setSelected(row)} className="text-left">

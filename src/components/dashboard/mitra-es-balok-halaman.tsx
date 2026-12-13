@@ -50,7 +50,7 @@ export function MitraEsBalokHalaman({ kode, cards, aksi }: { kode: string; cards
   }
 
   async function handleDelete(card: MitraCard) {
-    if (!(await konfirmasi(`Hapus Mitra "${card.nama}"? Tindakan ini tidak bisa dibatalkan lewat aplikasi ini.`))) return;
+    if (!(await konfirmasi(`Hapus Mitra "${card.nama}"? Tindakan ini tidak bisa dibatalkan lewat aplikasi ini.`, { tahan: true }))) return;
     try {
       await aksi.hapus(card.sumber, card.agenId);
       router.refresh();

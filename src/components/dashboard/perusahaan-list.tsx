@@ -95,7 +95,7 @@ export function PerusahaanList({
   }
 
   async function handleDelete(row: PerusahaanRow) {
-    if (!(await konfirmasi(`Hapus PT "${row.Nama}"? Tindakan ini tidak dapat dibatalkan.`))) return;
+    if (!(await konfirmasi(`Hapus PT "${row.Nama}"? Tindakan ini tidak dapat dibatalkan.`, { tahan: true }))) return;
     startTransition(async () => {
       const result = await deletePerusahaanAction(row.PerusahaanID);
       if (!result.success) {

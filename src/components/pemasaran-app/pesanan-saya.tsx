@@ -5,7 +5,9 @@
 // selama masih Belum Dijadwalkan; sesudah dijadwalkan perubahan lewat OO.
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Loader2, RefreshCw, X } from "lucide-react";
+import { ClipboardList, Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { GeserAksi } from "@/components/ui/geser-aksi";
+import { Kosong } from "@/components/ui/kosong";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -94,12 +96,31 @@ export function PesananSaya() {
           <Skeleton className="h-16 w-full rounded-lg" />
         </div>
       ) : rows && rows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          Belum ada pesanan dalam 30 hari terakhir. Buat pesanan dari halaman detail mitra.
-        </p>
+        <Kosong
+          ikon={ClipboardList}
+          judul="Belum ada pesanan"
+          keterangan="Tidak ada pesanan dalam 30 hari terakhir. Buat pesanan dari halaman detail mitra."
+          className="py-6"
+        />
       ) : (
         rows?.map((r) => (
-          <Card key={r.salesOrderId}>
+          <GeserAksi
+            key={r.salesOrderId}
+            aksi={
+              r.tahap === "Belum Dijadwalkan" ? (
+                <button
+                  type="button"
+                  onClick={() => batalkan(r)}
+                  disabled={membatalkan === r.salesOrderId}
+                  className="flex w-full flex-col items-center justify-center gap-1 bg-destructive text-xs font-medium text-white"
+                >
+                  <Trash2 className="size-4" />
+                  Batalkan
+                </button>
+              ) : undefined
+            }
+          >
+          <Card>
             <CardContent className="flex items-start justify-between gap-2 p-3">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <p className="truncate text-sm font-medium">{r.mitraNama}</p>
@@ -127,6 +148,7 @@ export function PesananSaya() {
               </div>
             </CardContent>
           </Card>
+          </GeserAksi>
         ))
       )}
     </section>

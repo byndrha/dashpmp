@@ -529,7 +529,7 @@ export function AkunList({
   }
 
   async function handleDelete(akun: AkunRow) {
-    if (!(await konfirmasi(`Hapus akun "${akun.nama}" (@${akun.username})? Tindakan ini tidak dapat dibatalkan.`))) return;
+    if (!(await konfirmasi(`Hapus akun "${akun.nama}" (@${akun.username})? Tindakan ini tidak dapat dibatalkan.`, { tahan: true }))) return;
     startTransition(async () => {
       const result = await deleteAkunAction(akun.id);
       if (!result.success) {

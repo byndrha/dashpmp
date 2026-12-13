@@ -543,3 +543,35 @@
   }
 }
 
+
+/* Transisi tema (lib/transisi-tema.ts): lingkaran untuk mode, pudar untuk palet. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+:root[data-transisi-tema="lingkaran"]::view-transition-old(root),
+:root[data-transisi-tema="lingkaran"]::view-transition-new(root) {
+  animation: none;
+}
+:root[data-transisi-tema="pudar"]::view-transition-old(root),
+:root[data-transisi-tema="pudar"]::view-transition-new(root) {
+  animation-duration: 320ms;
+}
+
+/* Kerangka → isi: isi halaman yang menggantikan loading.tsx memudar masuk
+   (opacity saja — tanpa transform agar sticky/fixed di dalamnya tidak goyah). */
+@keyframes muncul-isi {
+  from { opacity: 0; }
+}
+
+/* Keadaan kosong (components/ui/kosong.tsx): ikon melayang pelan. */
+@keyframes melayang-kosong {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+/* Indikator langkah terhubung: garis menuju langkah aktif terisi saat mount. */
+@keyframes isi-langkah {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}

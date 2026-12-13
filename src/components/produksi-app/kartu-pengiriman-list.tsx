@@ -1,5 +1,7 @@
 "use client";
 
+import { PackageCheck } from "lucide-react";
+import { Kosong } from "@/components/ui/kosong";
 import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -54,7 +56,7 @@ export function KartuPengirimanList({
   return (
     <div className="flex flex-col gap-2 p-4">
       {jadwalList.length === 0 ? (
-        <p className="text-center text-sm text-muted-foreground">{emptyMessage}</p>
+        <Kosong ikon={PackageCheck} judul={emptyMessage} className="py-6" />
       ) : (
         jadwalList.map((jadwal) => (
           <div key={jadwal.JadwalID} className="relative rounded-lg border border-border p-3">
