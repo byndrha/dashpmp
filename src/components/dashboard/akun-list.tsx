@@ -216,6 +216,10 @@ function ScopeFields({
           {peranOptions.length === 0 && (
             <p className="text-xs text-muted-foreground">Belum ada peran untuk PT ini — buat dulu di halaman Peran &amp; Otoritas.</p>
           )}
+          <p className="text-xs text-muted-foreground">
+            Super Administrator membuka semua PT. Direktur yang hanya boleh melihat sebagian PT perlu peran pimpinan
+            selain Super Administrator.
+          </p>
         </div>
       )}
     </>

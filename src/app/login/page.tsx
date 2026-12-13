@@ -105,7 +105,7 @@ function LoginForm() {
 
     // Tetap dalam keadaan memuat sampai halaman tujuan terbuka, supaya
     // tombol tidak bisa ditekan dua kali.
-    router.push(callbackUrl);
+    router.push(tujuanAman());
     router.refresh();
   }
 
@@ -123,7 +123,9 @@ function LoginForm() {
       }
     }
     // Muat ulang penuh supaya layout server membaca cookie sesi terbaru.
-    window.location.assign(tujuanAman());
+    // Pasangan non-utama pindah PT: callbackUrl milik PT utama, jadi ke "/"
+    // dan middleware mengarahkan ke beranda PT yang baru dipilih.
+    window.location.assign(p.utama ? tujuanAman() : "/");
   }
 
   function cekCapsLock(e: React.KeyboardEvent<HTMLInputElement>) {

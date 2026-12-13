@@ -1,8 +1,9 @@
 "use client";
 
-// Pindah PT / Peran tanpa login ulang. Hanya muncul bila akun punya lebih dari
-// satu pasangan (peran utama + peran tambahan). Data diambil sendiri lewat
-// server action supaya layout yang memasangnya tidak perlu diubah.
+// Pindah PT / Peran tanpa login ulang. Muncul bila akun punya lebih dari satu
+// pasangan (peran utama + peran tambahan), atau peran aktif sesi tak lagi ada
+// di daftar. Data diambil sendiri lewat server action supaya layout yang
+// memasangnya tidak perlu diubah.
 // Setelah pindah, halaman dimuat ulang penuh ke "/" supaya layout server
 // membaca cookie sesi yang baru dan middleware mengarahkan sesuai PT.
 import { useEffect, useState } from "react";
@@ -74,9 +75,13 @@ export function GantiPeran({ varian }: { varian: "sidebar" | "menu" }) {
   const data = useDaftarPeran();
   const [sibuk, setSibuk] = useState(false);
 
-  if (!data || data.daftar.length <= 1) return null;
+  if (!data || data.daftar.length === 0) return null;
   const { aktifPeranId, daftar } = data;
   const aktif = daftar.find((p) => p.peranId === aktifPeranId) ?? null;
+  // Satu pasangan saja biasanya disembunyikan, kecuali peran aktif sesi tidak
+  // ada di daftar (mis. peran tambahannya baru dicabut): tetap tampil supaya
+  // bisa kembali ke peran utama tanpa keluar-masuk.
+  if (daftar.length === 1 && (aktifPeranId == null || aktif != null)) return null;
   const kelompok = kelompokkanPerPt(daftar);
 
   async function pilih(p: PasanganPeran) {
