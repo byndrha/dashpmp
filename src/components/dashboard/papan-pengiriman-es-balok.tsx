@@ -9,6 +9,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, MapPinOff, RefreshCw, Truck } from "lucide-react";
+import { TombolMelebar } from "@/components/ui/tombol-melebar";
+import { AngkaBerjalan } from "@/components/dashboard/angka-berjalan";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -228,16 +230,21 @@ export function PapanPengirimanEsBalok({
                   )}
                 </>
               )}
-              <Button type="button" variant="outline" size="sm" onClick={() => void muat(tanggal)} disabled={memuat}>
-                <RefreshCw className={cn("size-3.5", memuat && "animate-spin")} />
-                Perbarui
-              </Button>
+              <TombolMelebar
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void muat(tanggal)}
+                disabled={memuat}
+                ikon={<RefreshCw className={cn("size-3.5", memuat && "animate-spin")} />}
+                label="Perbarui"
+              />
             </div>
           </div>
           <div className="flex w-full flex-row flex-wrap items-center justify-between gap-2">
             <CardDescription className="tabular-nums">
-              {aktif.length} kendaraan &middot; {jumlahRit} rit &middot; {ribuan(totalSetara)} balok setara &middot;{" "}
-              {ribuan(semuaPesanan.length)} pesanan
+              <AngkaBerjalan teks={String(aktif.length)} /> kendaraan &middot; <AngkaBerjalan teks={String(jumlahRit)} /> rit &middot;{" "}
+              <AngkaBerjalan teks={ribuan(totalSetara)} /> balok setara &middot; <AngkaBerjalan teks={ribuan(semuaPesanan.length)} /> pesanan
               {jumlahPin > 0 && (
                 <>
                   {" "}

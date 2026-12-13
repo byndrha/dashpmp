@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { AngkaBerjalan } from "@/components/dashboard/angka-berjalan";
+import { Sorot } from "@/components/ui/sorot";
 
 const TONE_TEXT: Record<string, string> = {
   default: "text-foreground",
@@ -31,7 +32,8 @@ export function KpiCard({
   tone?: "default" | "positive" | "warning" | "negative";
 }) {
   return (
-    <Card className="gap-3 py-4 transition-shadow duration-200 hover:shadow-md">
+    <Sorot className="h-full rounded-xl">
+    <Card className="h-full gap-3 py-4 transition-shadow duration-200 hover:shadow-md">
       <CardHeader className="flex flex-row items-center justify-between gap-2 px-4">
         <CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {label}
@@ -49,5 +51,6 @@ export function KpiCard({
         {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
       </CardContent>
     </Card>
+    </Sorot>
   );
 }

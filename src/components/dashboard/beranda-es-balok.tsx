@@ -14,6 +14,7 @@ import { KpiCard } from "@/components/dashboard/kpi-card";
 import { GreetingHeader } from "@/components/dashboard/greeting-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Sorot } from "@/components/ui/sorot";
 import { formatRupiah } from "@/lib/format";
 
 function fmtAngka(n: number): string {
@@ -113,7 +114,8 @@ export function BerandaEsBalok({
               className="group/pintasan rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-300 motion-safe:fill-mode-backwards"
               style={{ animationDelay: `${i * 40}ms` }}
             >
-              <Card className="py-3.5 transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:border-primary/40 hover:bg-primary/5 hover:shadow-md motion-safe:hover:-translate-y-0.5">
+              <Sorot className="h-full rounded-xl">
+              <Card className="h-full py-3.5 transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:border-primary/40 hover:bg-primary/5 hover:shadow-md motion-safe:hover:-translate-y-0.5">
                 <CardContent className="flex items-center gap-3 px-4">
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
                     <m.icon className="size-4" />
@@ -125,6 +127,7 @@ export function BerandaEsBalok({
                   <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-hover/pintasan:text-primary motion-safe:group-hover/pintasan:translate-x-0.5" />
                 </CardContent>
               </Card>
+              </Sorot>
             </Link>
           ))}
         </div>

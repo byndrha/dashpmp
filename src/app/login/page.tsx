@@ -3,6 +3,9 @@
 import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
+import { IkonMorf } from "@/components/ui/ikon-morf";
+import { Magnet } from "@/components/ui/magnet";
+import { Sorot } from "@/components/ui/sorot";
 import {
   AlertCircle,
   ArrowRight,
@@ -158,23 +161,22 @@ function LoginForm() {
           </div>
         )}
 
-        <Button
-          type="submit"
-          disabled={loading || !username.trim() || !password}
-          className="group/masuk mt-1 h-11 w-full gap-2 rounded-xl text-sm"
-        >
-          {loading ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              Memproses...
-            </>
-          ) : (
-            <>
-              Masuk
-              <ArrowRight className="size-4 transition-transform duration-200 motion-safe:group-hover/masuk:translate-x-0.5" />
-            </>
-          )}
-        </Button>
+        <Magnet className="mt-1 w-full" kuat={0.15} maks={6}>
+          <Button
+            type="submit"
+            disabled={loading || !username.trim() || !password}
+            className="group/masuk h-11 w-full gap-2 rounded-xl text-sm"
+          >
+            {loading ? "Memproses..." : "Masuk"}
+            <IkonMorf kunci={loading ? "muat" : "panah"}>
+              {loading ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ArrowRight className="size-4 transition-transform duration-200 motion-safe:group-hover/masuk:translate-x-0.5" />
+              )}
+            </IkonMorf>
+          </Button>
+        </Magnet>
       </form>
 
       <p className="text-xs text-muted-foreground">
@@ -194,7 +196,7 @@ const SOROTAN = [
 // pelan sebagai latar — hanya bila pengguna tidak meminta gerak dikurangi.
 function PanelMerek() {
   return (
-    <aside className="relative hidden overflow-hidden bg-primary text-primary-foreground lg:flex lg:flex-col lg:justify-between lg:p-12">
+    <Sorot terang className="relative hidden overflow-hidden bg-primary text-primary-foreground lg:flex lg:flex-col lg:justify-between lg:p-12">
       <div className="crystal-field pointer-events-none absolute -inset-16 opacity-60 mix-blend-overlay motion-safe:animate-[spin_240s_linear_infinite]" />
       <div className="pointer-events-none absolute -right-24 -top-24 size-96 rounded-full bg-white/10 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-32 -left-16 size-96 rounded-full bg-black/10 blur-3xl" />
@@ -234,7 +236,7 @@ function PanelMerek() {
       {/* Sengaja tanpa daftar PT: halaman ini publik dan dipakai bersama
           tenant lain di domain yang sama (lihat lib/tenant.ts). */}
       <KakiKredit className="relative text-primary-foreground/70" />
-    </aside>
+    </Sorot>
   );
 }
 

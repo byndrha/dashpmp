@@ -491,6 +491,45 @@
   }
 }
 
+/* Microinteractions: bilah hitung mundur toast Urungkan. */
+@keyframes susut-urungkan {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* Microinteractions: sorotan kursor (komponen <Sorot>). */
+.sorot {
+  position: relative;
+  isolation: isolate;
+}
+.sorot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 250ms ease-out;
+  background: radial-gradient(
+    260px circle at var(--sx, 50%) var(--sy, 50%),
+    color-mix(in oklch, var(--primary) 14%, transparent),
+    transparent 70%
+  );
+}
+.sorot.sorot-terang::after {
+  background: radial-gradient(
+    420px circle at var(--sx, 50%) var(--sy, 50%),
+    rgb(255 255 255 / 0.16),
+    transparent 70%
+  );
+}
+@media (hover: hover) and (pointer: fine) {
+  .sorot:hover::after {
+    opacity: 1;
+  }
+}
+
 /* Microinteractions: hormati setelan "kurangi gerakan" di perangkat. Transisi
    dipendekkan (bukan dihapus) supaya transitionend tetap terjadi bagi kode yang
    menunggunya (mis. peta Leaflet). Animasi masuk dimatikan per elemen dengan

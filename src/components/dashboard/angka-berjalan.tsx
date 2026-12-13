@@ -28,15 +28,25 @@ function urai(teks: string): { awal: string; nilai: number; desimal: number; akh
 
 export function AngkaBerjalan({ teks, className }: { teks: string; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const sebelumnya = useRef<number | null>(null);
+  // Nilai yang SEDANG tampil (bukan target terakhir): bila nilai berubah di
+  // tengah animasi, hitungan dilanjutkan dari angka di layar — tanpa lompat.
+  const tampil = useRef<number | null>(null);
 
   useEffect(() => {
     const el = ref.current;
     const u = urai(teks);
-    if (!el || !u) return;
-    const dari = sebelumnya.current ?? 0;
-    sebelumnya.current = u.nilai;
-    if (dari === u.nilai || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!el) return;
+    if (!u) {
+      tampil.current = null;
+      el.textContent = teks;
+      return;
+    }
+    const dari = tampil.current ?? 0;
+    if (dari === u.nilai || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      tampil.current = u.nilai;
+      el.textContent = teks;
+      return;
+    }
 
     const fmt = new Intl.NumberFormat("id-ID", { minimumFractionDigits: u.desimal, maximumFractionDigits: u.desimal });
     const mulai = performance.now();
@@ -44,14 +54,15 @@ export function AngkaBerjalan({ teks, className }: { teks: string; className?: s
     const langkah = (t: number) => {
       const p = Math.min(1, (t - mulai) / DURASI_MS);
       const e = 1 - Math.pow(1 - p, 3); // ease-out cubic
-      el.textContent = p < 1 ? u.awal + fmt.format(dari + (u.nilai - dari) * e) + u.akhir : teks;
+      const v = dari + (u.nilai - dari) * e;
+      tampil.current = p < 1 ? v : u.nilai;
+      el.textContent = p < 1 ? u.awal + fmt.format(v) + u.akhir : teks;
       if (p < 1) id = requestAnimationFrame(langkah);
     };
     id = requestAnimationFrame(langkah);
-    return () => {
-      cancelAnimationFrame(id);
-      el.textContent = teks;
-    };
+    // Tanpa menulis ulang teks di sini: animasi berikutnya melanjutkan dari
+    // angka di layar. Saat unmount, elemen ikut hilang.
+    return () => cancelAnimationFrame(id);
   }, [teks]);
 
   return (

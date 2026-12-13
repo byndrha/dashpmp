@@ -41,6 +41,7 @@ import { TombolSamakanQty } from "./samakan-qty";
 import { SelesaiMuatKontrol } from "./selesai-muat";
 import type { Tulis } from "./tulis";
 import { keadaanDariPesanan, susunSimpan, TombolOptimalkan, type KeadaanUrutan } from "./urutan";
+import { toastUrungkan } from "@/components/ui/toast-urungkan";
 
 // Leaflet membuat ikon di tingkat modul → hanya dimuat di klien.
 const PetaValidasiEsBalok = dynamic(() => import("./peta").then((m) => m.PetaValidasiEsBalok), {
@@ -302,10 +303,11 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
   const jumlahBerpin = rit && data ? rit.pesanan.length - rit.pesanan.filter((p) => !p.agenId || !data.pin[p.agenId]).length : 0;
   const memuatUlang = memuat && !!data;
   const terkunciTulis = sibuk || memuatUlang || tumpuk;
-  const simpanUrutan = (k: KeadaanUrutan) => {
+  const simpanUrutan = (k: KeadaanUrutan): Promise<boolean> => {
     setSunting({ dasar: milikRit, k });
-    void tulis(() => actions.simpanUrutanEsBalokAction(ritId, susunSimpan(k))).then((ok) => {
+    return tulis(() => actions.simpanUrutanEsBalokAction(ritId, susunSimpan(k))).then((ok) => {
       if (!ok) setSunting(null);
+      return ok;
     });
   };
   const tanpaPin = rit ? rit.pesanan.filter((p) => !p.agenId || !data?.pin[p.agenId]).length : 0;
@@ -531,6 +533,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                       usulan={(kunciIds) => actions.usulanUrutanEsBalokAction(ritId, kunciIds)}
                       simpan={(u) => actions.simpanUrutanEsBalokAction(ritId, u)}
                       terapkan={(k) => setSunting(k ? { dasar: milikRit, k } : null)}
+                      urungkan={simpanUrutan}
                     />
                   </div>
                   {!bolehIsi && (
@@ -551,7 +554,12 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                     urutan={{
                       keadaan: keadaanUrutan!,
                       aktif: bolehIsi && !terkunciTulis,
-                      onGeser: (ids) => simpanUrutan({ ...keadaanUrutan!, ids, sebelum: new Map() }),
+                      onGeser: (ids) => {
+                        const lama = keadaanUrutan!;
+                        void simpanUrutan({ ...lama, ids, sebelum: new Map() }).then((ok) => {
+                          if (ok) toastUrungkan("Urutan tujuan diubah", () => simpanUrutan(lama));
+                        });
+                      },
                       onKunci: (id) => {
                         const kunci = new Set(keadaanUrutan!.kunci);
                         if (!kunci.delete(id)) kunci.add(id);

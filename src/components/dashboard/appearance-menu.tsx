@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
 import { Sun, Moon, Monitor, Palette as PaletteIcon, Check } from "lucide-react";
+import { IkonMorf } from "@/components/ui/ikon-morf";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -51,7 +52,9 @@ export function AppearanceMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className={cn(triggerClassName)} aria-label="Tampilan" title="Tampilan" />}>
-        <TriggerIcon className="size-4" />
+        <IkonMorf kunci={mounted ? (theme ?? "system") : "dark"}>
+          <TriggerIcon className="size-4" />
+        </IkonMorf>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={side} align={align} sideOffset={8} className="w-52">
         <DropdownMenuGroup>
