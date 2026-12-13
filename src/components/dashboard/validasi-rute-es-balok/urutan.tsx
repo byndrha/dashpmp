@@ -8,7 +8,6 @@ import { Lock, LockOpen, Route as RouteIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { IkonMorf } from "@/components/ui/ikon-morf";
-import { toastUrungkan } from "@/components/ui/toast-urungkan";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/lib/action-result";
 import type { PesananValidasi } from "@/lib/queries/validasi-rute-es-balok";
@@ -29,6 +28,16 @@ export function keadaanDariPesanan(pesanan: PesananValidasi[]): KeadaanUrutan {
     kunci: new Set(pesanan.filter((p) => p.urutan?.terkunci).map((p) => p.id)),
     sebelum: new Map(pesanan.flatMap((p) => (p.urutan?.urutanSebelum != null ? [[p.id, p.urutan.urutanSebelum] as const] : []))),
   };
+}
+
+/** Urutan & gembok sama persis (dipakai memastikan Urungkan masih berlaku). */
+export function samaUrutanKunci(a: KeadaanUrutan, b: KeadaanUrutan): boolean {
+  return (
+    a.ids.length === b.ids.length &&
+    a.ids.every((id, i) => id === b.ids[i]) &&
+    a.kunci.size === b.kunci.size &&
+    [...a.kunci].every((id) => b.kunci.has(id))
+  );
 }
 
 /** Isi simpanUrutan: semua pesanan rit menurut urutan sekarang. */
@@ -122,7 +131,7 @@ export function TombolOptimalkan({
   usulan,
   simpan,
   terapkan,
-  urungkan,
+  tawarkanUrungkan,
 }: {
   keadaan: KeadaanUrutan;
   jumlahBerpin: number;
@@ -133,8 +142,8 @@ export function TombolOptimalkan({
   simpan: (urutan: UrutanSimpan[]) => Promise<ActionResult<unknown>>;
   // Tampilkan urutan baru langsung (sebelum data dimuat ulang); null = batalkan (simpan gagal).
   terapkan: (k: KeadaanUrutan | null) => void;
-  // Kembalikan urutan sebelum optimasi (dari toast Urungkan); true = tersimpan.
-  urungkan?: (k: KeadaanUrutan) => Promise<boolean>;
+  // Tampilkan toast Urungkan: lama = keadaan sebelum optimasi, setelah = hasil optimasi.
+  tawarkanUrungkan?: (pesan: string, lama: KeadaanUrutan, setelah: KeadaanUrutan) => void;
 }) {
   const [menghitung, setMenghitung] = useState(false);
   const alasan = terkunciOlehMuat ? "Selesai Muat mengunci urutan" : jumlahBerpin < 2 ? "Butuh ≥ 2 tujuan berpin" : null;
@@ -170,8 +179,7 @@ export function TombolOptimalkan({
         if (s.success) {
           const pesan =
             hemat.menit > 0 || hemat.km > 0 ? `Hemat ${Math.max(0, hemat.menit)} mnt / ${Math.max(0, hemat.km)} km` : "Urutan dioptimalkan";
-          const lama = keadaan;
-          if (urungkan) toastUrungkan(pesan, () => urungkan(lama));
+          if (tawarkanUrungkan) tawarkanUrungkan(pesan, keadaan, k);
           else toast.success(pesan);
         }
         return s;

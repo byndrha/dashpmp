@@ -40,7 +40,7 @@ import { KruRit } from "./kru";
 import { TombolSamakanQty } from "./samakan-qty";
 import { SelesaiMuatKontrol } from "./selesai-muat";
 import type { Tulis } from "./tulis";
-import { keadaanDariPesanan, susunSimpan, TombolOptimalkan, type KeadaanUrutan } from "./urutan";
+import { keadaanDariPesanan, samaUrutanKunci, susunSimpan, TombolOptimalkan, type KeadaanUrutan } from "./urutan";
 import { toastUrungkan } from "@/components/ui/toast-urungkan";
 
 // Leaflet membuat ikon di tingkat modul → hanya dimuat di klien.
@@ -310,6 +310,42 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
       return ok;
     });
   };
+  // Urungkan urutan: satu slot per rit. Perubahan urutan/gembok yang lebih baru
+  // menutup toast lama; saat diklik, Urungkan hanya jalan bila urutan & gembok
+  // sekarang masih sama dengan hasil perubahan yang dibuat toast itu.
+  const urutanTerbaruRef = useRef<{ ritId: string; k: KeadaanUrutan | null; simpan: typeof simpanUrutan }>({
+    ritId,
+    k: keadaanUrutan,
+    simpan: simpanUrutan,
+  });
+  useEffect(() => {
+    urutanTerbaruRef.current = { ritId, k: keadaanUrutan, simpan: simpanUrutan };
+  });
+  const slotUrungkanRef = useRef(new Map<string, string | number>());
+  const buangUrungkan = (rit: string) => {
+    const id = slotUrungkanRef.current.get(rit);
+    if (id == null) return;
+    toast.dismiss(id);
+    slotUrungkanRef.current.delete(rit);
+  };
+  const tawarkanUrungkan = (pesan: string, lama: KeadaanUrutan, setelah: KeadaanUrutan) => {
+    const rit = ritId;
+    buangUrungkan(rit);
+    const id = toastUrungkan(pesan, async () => {
+      if (slotUrungkanRef.current.get(rit) === id) slotUrungkanRef.current.delete(rit);
+      const kini = urutanTerbaruRef.current;
+      if (kini.ritId !== rit || !kini.k || !samaUrutanKunci(kini.k, setelah)) {
+        toast.error("Urutan sudah berubah, tidak bisa diurungkan");
+        return false;
+      }
+      if (sibukRef.current || tumpukRef.current) {
+        toast.error("Gagal mengurungkan");
+        return false;
+      }
+      return kini.simpan(lama);
+    });
+    slotUrungkanRef.current.set(rit, id);
+  };
   const tanpaPin = rit ? rit.pesanan.filter((p) => !p.agenId || !data?.pin[p.agenId]).length : 0;
 
   const teksRit = useMemo(
@@ -533,7 +569,7 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                       usulan={(kunciIds) => actions.usulanUrutanEsBalokAction(ritId, kunciIds)}
                       simpan={(u) => actions.simpanUrutanEsBalokAction(ritId, u)}
                       terapkan={(k) => setSunting(k ? { dasar: milikRit, k } : null)}
-                      urungkan={simpanUrutan}
+                      tawarkanUrungkan={tawarkanUrungkan}
                     />
                   </div>
                   {!bolehIsi && (
@@ -556,11 +592,14 @@ export function DialogValidasiEsBalok({ buka, onTutup, ritId, lanjutanDari, acti
                       aktif: bolehIsi && !terkunciTulis,
                       onGeser: (ids) => {
                         const lama = keadaanUrutan!;
-                        void simpanUrutan({ ...lama, ids, sebelum: new Map() }).then((ok) => {
-                          if (ok) toastUrungkan("Urutan tujuan diubah", () => simpanUrutan(lama));
+                        const setelah: KeadaanUrutan = { ...lama, ids, sebelum: new Map() };
+                        buangUrungkan(ritId);
+                        void simpanUrutan(setelah).then((ok) => {
+                          if (ok) tawarkanUrungkan("Urutan tujuan diubah", lama, setelah);
                         });
                       },
                       onKunci: (id) => {
+                        buangUrungkan(ritId);
                         const kunci = new Set(keadaanUrutan!.kunci);
                         if (!kunci.delete(id)) kunci.add(id);
                         simpanUrutan({ ...keadaanUrutan!, kunci });

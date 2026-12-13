@@ -769,17 +769,27 @@ export function AkunList({
           : semuaEntri.filter((e) => e.perusahaanKode === filter);
     const q = cari.trim().toLowerCase();
     if (!q) return perPT;
+    // Cocokkan juga nama PT (judul kelompok), label kelompok peran turunan
+    // ("Direktur"/"Tanpa peran"), serta nama peran & PT tambahan milik akun.
     return perPT.filter((e) =>
-      [e.akun.nama, e.akun.username, e.peranNama, e.akun.email, e.akun.nomorTelepon].some((v) =>
-        v?.toLowerCase().includes(q)
-      )
+      [
+        e.akun.nama,
+        e.akun.username,
+        e.akun.email,
+        e.akun.nomorTelepon,
+        scopeLabel(e),
+        e.peranNama ?? (e.perusahaanId == null ? "Direktur" : "Tanpa peran"),
+        ...e.akun.peranTambahan.flatMap((t) => [t.peranNama, t.perusahaanNama]),
+      ].some((v) => v?.toLowerCase().includes(q))
     );
   }, [semuaEntri, filter, cari]);
   // "x dari y akun" menghitung akun unik, bukan baris pasangan PT+Peran.
   const jumlahAkunTersaring = useMemo(() => new Set(filtered.map((e) => e.akun.id)).size, [filtered]);
 
   const kelompok = useMemo(() => kelompokkanAkun(filtered, perusahaanList, peranList), [filtered, perusahaanList, peranList]);
-  // PT yang diringkas. Saat mencari, semua kelompok dibuka agar hasil terlihat.
+  // PT yang diringkas. Saat mencari, semua kelompok dibuka agar hasil terlihat
+  // dan tombol ringkas dinonaktifkan.
+  const mencari = cari.trim() !== "";
   const [ptTertutup, setPtTertutup] = useState<Set<string>>(() => new Set());
   function toggleRingkas(kunci: string) {
     setPtTertutup((lama) => {
@@ -924,14 +934,16 @@ export function AkunList({
         </div>
       ) : (
         kelompok.map((pt) => {
-          const tertutup = !cari && ptTertutup.has(pt.kunci);
+          const tertutup = !mencari && ptTertutup.has(pt.kunci);
           return (
             <section key={pt.kunci} className="overflow-hidden rounded-xl border bg-card">
               <button
                 type="button"
                 onClick={() => toggleRingkas(pt.kunci)}
+                disabled={mencari}
                 aria-expanded={!tertutup}
-                className="flex w-full items-center gap-2.5 border-b bg-muted/40 px-4 py-2.5 text-left transition-colors hover:bg-muted/60"
+                title={mencari ? "Kosongkan pencarian untuk meringkas kelompok" : undefined}
+                className="flex w-full items-center gap-2.5 border-b bg-muted/40 px-4 py-2.5 text-left transition-colors hover:bg-muted/60 disabled:cursor-default disabled:hover:bg-muted/40"
               >
                 <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", tertutup && "-rotate-90")} />
                 <Building2 className="size-4 shrink-0 text-muted-foreground" />
