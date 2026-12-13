@@ -7,6 +7,7 @@
 // Tahap diturunkan dari data ERP (lib/queries/pemesanan-es-balok.ts), sama
 // prinsipnya dengan Papan Pemesanan Es Kristal: tidak ada status manual.
 import { useMemo, useState } from "react";
+import { balokSetara } from "@/lib/balok-setara";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -79,7 +80,7 @@ function ChipQty({ jenis, pesan, real }: { jenis: string; pesan: number; real: n
 }
 
 function KartuPesananBalok({ p }: { p: PesananBalok }) {
-  const retur = p.returKecil + p.returBesar;
+  const retur = balokSetara(p.returKecil, p.returBesar);
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border bg-card p-2.5 text-sm shadow-xs transition-shadow hover:shadow-md">
       <div className="flex items-start justify-between gap-2">
@@ -179,7 +180,8 @@ function PerKendaraan({ rows }: { rows: PesananBalok[] }) {
       {daftar.map(([id, g]) => {
         const kecil = g.rows.reduce((s, r) => s + r.realKecil, 0);
         const besar = g.rows.reduce((s, r) => s + r.realBesar, 0);
-        const total = kecil + besar;
+        // Setara (besar = 2 balok), sama dengan Papan Pengiriman yang membandingkan MaxQty yang sama.
+        const total = balokSetara(kecil, besar);
         const adaMaks = g.maks != null && g.maks > 0;
         const pct = adaMaks ? Math.min(100, (total / (g.maks as number)) * 100) : 0;
         const lebih = adaMaks && total > (g.maks as number);
@@ -200,7 +202,7 @@ function PerKendaraan({ rows }: { rows: PesananBalok[] }) {
                   {g.rows.length} pesanan · Kecil {fmt(kecil)} · Besar {fmt(besar)}
                 </p>
               </div>
-              <span className="font-display text-lg font-semibold tabular-nums">{fmt(total)}</span>
+              <span className="font-display text-lg font-semibold tabular-nums" title="Balok setara: kecil + 2 × besar">{fmt(total)}</span>
             </div>
             {adaMaks && (
               <div className="flex flex-col gap-1">
@@ -211,7 +213,7 @@ function PerKendaraan({ rows }: { rows: PesananBalok[] }) {
                   />
                 </div>
                 <p className={cn("text-[11px] tabular-nums", lebih ? "font-medium text-destructive" : "text-muted-foreground")}>
-                  {fmt(total)} / {fmt(g.maks as number)} balok{lebih ? " — melebihi kapasitas tercatat" : ""}
+                  {fmt(total)} / {fmt(g.maks as number)} balok setara{lebih ? " — melebihi kapasitas tercatat" : ""}
                 </p>
               </div>
             )}
