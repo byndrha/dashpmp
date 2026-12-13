@@ -490,3 +490,17 @@
     animation-timeline: --gulir-mitra;
   }
 }
+
+/* Microinteractions: hormati setelan "kurangi gerakan" di perangkat. Transisi
+   dipendekkan (bukan dihapus) supaya transitionend tetap terjadi bagi kode yang
+   menunggunya (mis. peta Leaflet). Animasi masuk dimatikan per elemen dengan
+   motion-reduce:animate-none; spinner/indikator memuat sengaja dibiarkan. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
