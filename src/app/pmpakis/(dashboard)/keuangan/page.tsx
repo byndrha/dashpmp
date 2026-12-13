@@ -23,7 +23,7 @@ import { CashFlowHarianPanel } from "@/components/dashboard/cash-flow-harian-pan
 import { CashFlowHarianHistoryPanel } from "@/components/dashboard/cash-flow-harian-history-panel";
 import { HPPBersihPanel } from "@/components/dashboard/hpp-bersih-panel";
 import { CostBehaviorEditor } from "@/components/dashboard/cost-behavior-editor";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatRupiah, formatPercent, formatDate } from "@/lib/format";
 import {
   saveCOABudgetPmpakisAction,
@@ -163,11 +163,12 @@ export default async function PmpakisKeuanganPage({
 
       <hr className="border-border" />
 
-      <CostBehaviorEditor rows={costBehaviorRows} onSetCostBehavior={setCostBehaviorPmpakisAction} />
-
       <Card>
         <CardHeader>
           <CardTitle>Break-Even Point (BEP)</CardTitle>
+          <CardAction>
+            <CostBehaviorEditor rows={costBehaviorRows} onSetCostBehavior={setCostBehaviorPmpakisAction} />
+          </CardAction>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-5">

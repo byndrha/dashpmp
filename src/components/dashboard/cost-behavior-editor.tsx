@@ -2,8 +2,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Info } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { useRouter } from "next/navigation";
+import { Info, SlidersHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { CostBehaviorRow } from "@/lib/queries/keuangan-detail-pmputra";
@@ -16,15 +18,71 @@ const OPTIONS: { value: "FIXED" | "VARIABLE" | "MIXED" | "NONE"; label: string }
   { value: "MIXED", label: "Campuran (Mixed)" },
 ];
 
-export function CostBehaviorEditor({
+type SetCostBehavior = (
+  chartOfAccountId: string,
+  costBehavior: "FIXED" | "VARIABLE" | "MIXED" | null
+) => Promise<ActionResult<void>>;
+
+// Tombol di kepala panel Break-Even Point yang membuka Klasifikasi Biaya
+// dalam popup. Angka BEP dihitung di server, jadi setelah ada perubahan
+// halaman dimuat ulang saat popup ditutup.
+export function CostBehaviorEditor({ rows, onSetCostBehavior }: { rows: CostBehaviorRow[]; onSetCostBehavior: SetCostBehavior }) {
+  const router = useRouter();
+  const [buka, setBuka] = useState(false);
+  const [berubah, setBerubah] = useState(false);
+  const [belum, setBelum] = useState(() => rows.filter((r) => !r.CostBehavior).length);
+  return (
+    <Dialog
+      open={buka}
+      onOpenChange={(o) => {
+        setBuka(o);
+        if (!o && berubah) {
+          setBerubah(false);
+          router.refresh();
+        }
+      }}
+    >
+      <Button variant="outline" size="sm" onClick={() => setBuka(true)}>
+        <SlidersHorizontal className="size-3.5" />
+        Klasifikasi Biaya
+        {belum > 0 && (
+          <span className="rounded-full bg-amber-500/15 px-1.5 text-[10px] font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+            {belum}
+          </span>
+        )}
+      </Button>
+      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Klasifikasi Biaya untuk BEP</DialogTitle>
+          <DialogDescription className="flex items-start gap-1.5">
+            <Info className="mt-0.5 size-3.5 shrink-0" />
+            Tandai setiap akun Beban Operasional sebagai Tetap/Variabel/Campuran. Akun yang belum ditandai tidak ikut
+            dihitung di Break-Even Point.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="-mx-1 min-h-0 overflow-y-auto px-1">
+          <TabelKlasifikasi
+            rows={rows}
+            onSetCostBehavior={onSetCostBehavior}
+            onBerubah={(daftar) => {
+              setBerubah(true);
+              setBelum(daftar.filter((r) => !r.CostBehavior).length);
+            }}
+          />
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function TabelKlasifikasi({
   rows,
   onSetCostBehavior,
+  onBerubah,
 }: {
   rows: CostBehaviorRow[];
-  onSetCostBehavior: (
-    chartOfAccountId: string,
-    costBehavior: "FIXED" | "VARIABLE" | "MIXED" | null
-  ) => Promise<ActionResult<void>>;
+  onSetCostBehavior: SetCostBehavior;
+  onBerubah: (rows: CostBehaviorRow[]) => void;
 }) {
   const [localRows, setLocalRows] = useState(rows);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -39,9 +97,9 @@ export function CostBehaviorEditor({
       try {
         const result = await onSetCostBehavior(row.ChartOfAccountID, next);
         if (result.success) {
-          setLocalRows((prev) =>
-            prev.map((r) => (r.ChartOfAccountID === row.ChartOfAccountID ? { ...r, CostBehavior: next } : r))
-          );
+          const baru = localRows.map((r) => (r.ChartOfAccountID === row.ChartOfAccountID ? { ...r, CostBehavior: next } : r));
+          setLocalRows(baru);
+          onBerubah(baru);
         } else {
           setError(result.error);
         }
@@ -52,17 +110,8 @@ export function CostBehaviorEditor({
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Klasifikasi Biaya untuk BEP</CardTitle>
-        <CardDescription className="flex items-start gap-1.5">
-          <Info className="mt-0.5 size-3.5 shrink-0" />
-          Tandai setiap akun Beban Operasional sebagai Tetap/Variabel/Campuran. Akun yang belum ditandai tidak ikut
-          dihitung di Break-Even Point di bawah.
-        </CardDescription>
-        {error && <p className="text-xs text-destructive">{error}</p>}
-      </CardHeader>
-      <CardContent>
+    <>
+      {error && <p className="mb-2 text-xs text-destructive">{error}</p>}
         <Table>
           <TableHeader>
             <TableRow>
@@ -84,7 +133,7 @@ export function CostBehaviorEditor({
                     disabled={pendingId === r.ChartOfAccountID}
                   >
                     <SelectTrigger className="h-8 w-44 text-xs">
-                      <SelectValue />
+                      <SelectValue>{(v: string) => OPTIONS.find((o) => o.value === v)?.label ?? "Belum ditandai"}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {OPTIONS.map((o) => (
@@ -99,7 +148,6 @@ export function CostBehaviorEditor({
             ))}
           </TableBody>
         </Table>
-      </CardContent>
-    </Card>
+    </>
   );
 }
