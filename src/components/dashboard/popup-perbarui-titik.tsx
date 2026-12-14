@@ -84,7 +84,7 @@ export function PopupDugaanDrop({
 }
 
 // Popup titik singgah "Di luar rute": kepala (jarak dari rute rencana, waktu)
-// lalu daftar mitra yang dicurigai — tujuan jadwal urut jarak pin terdekat,
+// lalu daftar "Dicurigai Mitra" — tujuan jadwal urut jarak pin terdekat,
 // tanpa pilihan awal — dan opsi memindahkan titik mitra yang dipilih ke sini.
 export function PopupDiLuarRute({
   lat,
@@ -122,7 +122,7 @@ export function PopupDiLuarRute({
         <Truck className="size-3 shrink-0" aria-label="Armada" />
         singgah <span className="font-mono tabular-nums">{waktu}</span>
       </div>
-      {perbarui && <PilihMitra lat={lat} lng={lng} bawaanId={null} judul="Dicurigai milik" perbarui={perbarui} />}
+      {perbarui && <PilihMitra lat={lat} lng={lng} bawaanId={null} judul="Dicurigai Mitra" perbarui={perbarui} />}
     </div>
   );
 }
