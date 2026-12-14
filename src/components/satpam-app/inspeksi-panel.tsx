@@ -151,7 +151,7 @@ function TombolPosisi({ card, plat }: { card: SatpamInspectionCard; plat: string
       <button
         type="button"
         onClick={buka}
-        className="relative z-10 flex shrink-0 items-center gap-1 rounded-full border bg-card px-2.5 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+        className="relative z-10 flex min-h-10 shrink-0 touch-manipulation items-center gap-1 rounded-full border bg-card px-3 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Navigation className="size-3.5" />
         Posisi
@@ -202,7 +202,9 @@ function TombolPosisi({ card, plat }: { card: SatpamInspectionCard; plat: string
 // Satu kendaraan di antrean, dibuat ringkas (4 baris): plat + waktu, PT +
 // sopir, drop terjauh, lalu chip qty dengan tombol Posisi & Periksa. Area
 // kartu = tombol ke form inspeksi (lapisan penuh di belakang), tombol Posisi
-// berada di atasnya.
+// & Periksa berada di atasnya. Periksa HARUS tombol sungguhan: wadahnya
+// pointer-events-auto (demi Posisi), jadi pil non-tombol di dalamnya
+// menelan ketukan tanpa aksi (keluhan "Periksa sulit diklik", 2026-12-14).
 function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: boolean }) {
   const router = useRouter();
   const [membuka, setMembuka] = useState(false);
@@ -230,7 +232,8 @@ function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: bool
       {siap && (
         <button
           type="button"
-          aria-label={`Periksa ${plat}`}
+          aria-hidden
+          tabIndex={-1}
           disabled={membuka}
           onClick={periksa}
           className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
@@ -292,10 +295,16 @@ function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: bool
           <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
             {card.adaGps && <TombolPosisi card={card} plat={plat} />}
             {siap ? (
-              <span aria-hidden className="pointer-events-none flex items-center rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">
-                {membuka ? <Loader2 className="size-3.5 animate-spin" /> : "Periksa"}
-                {!membuka && <ChevronRight className="-mr-1 size-3.5" />}
-              </span>
+              <button
+                type="button"
+                aria-label={`Periksa ${plat}`}
+                disabled={membuka}
+                onClick={periksa}
+                className="flex min-h-10 touch-manipulation items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-80"
+              >
+                {membuka ? <Loader2 className="size-4 animate-spin" /> : "Periksa"}
+                {!membuka && <ChevronRight className="-mr-1 size-4" />}
+              </button>
             ) : card.hangus ? (
               <span className="flex items-center gap-1 rounded-full bg-destructive/10 px-2.5 py-1.5 text-xs font-medium text-destructive">
                 <Ban className="size-3.5" />
