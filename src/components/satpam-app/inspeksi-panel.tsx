@@ -280,7 +280,7 @@ function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: bool
             )}
           </div>
           <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
-            <TombolPosisi card={card} plat={plat} />
+            {card.adaGps && <TombolPosisi card={card} plat={plat} />}
             {siap ? (
               <span aria-hidden className="pointer-events-none flex items-center rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">
                 {membuka ? <Loader2 className="size-3.5 animate-spin" /> : "Periksa"}

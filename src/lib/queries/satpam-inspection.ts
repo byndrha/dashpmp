@@ -25,6 +25,8 @@ export interface SatpamInspectionCard {
   lokasiTerjauh: { label: string; pasti: boolean } | null;
   /** Sudah berangkat tanpa Cek Berangkat — tidak bisa diinspeksi, tampil di bagian Hangus. */
   hangus: boolean;
+  /** Plat armada ini ada di data GPS (SoloFleet/Hino) — tombol Posisi hanya untuk ini. */
+  adaGps: boolean;
   jadwalId: number;
   armadaNama: string;
   vehicleNo: string | null;
@@ -156,6 +158,7 @@ function toCard(
     tipe,
     hasCheck,
     hangus: tipe === "BERANGKAT" && Boolean(r.Hangus),
+    adaGps: false,
     qtyRetur10KG,
     qtyRetur5KG,
   };

@@ -11,6 +11,9 @@ import { getSatpamInspectionList, getSatpamTimeline, type SatpamInspectionCard, 
 import { getAntreanSatpamBalok, getRiwayatSatpamBalok, teksMuatanFisik } from "@/lib/queries/satpam-inspeksi-balok";
 import { tanggalPapanBawaan } from "@/lib/papan-pengiriman-es-balok-handlers";
 import { NAMA_PT_ESKRISTAL, PT_BALOK_SATPAM } from "@/lib/satpam-lintas-pt";
+import { perusahaanIdDari } from "@/lib/gps-es-balok-handlers";
+import { getLatestVehiclePositions } from "@/lib/queries/armada-gps";
+import { normalizePlate } from "@/lib/gps-providers/types";
 
 export interface AntreanSatpam {
   cards: SatpamInspectionCard[];
@@ -57,7 +60,7 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
       return;
     }
     const [antrean, riwayat] = hasil.value;
-    const dasar = { pt: pt.kode, ptNama: pt.nama, jadwalId: 0, armadaNama: "", vehicleNo: null, qty10KG: 0, qty5KG: 0, qtyRetur10KG: 0, qtyRetur5KG: 0, hasCheck: false };
+    const dasar = { pt: pt.kode, ptNama: pt.nama, jadwalId: 0, armadaNama: "", vehicleNo: null, qty10KG: 0, qty5KG: 0, qtyRetur10KG: 0, qtyRetur5KG: 0, hasCheck: false, adaGps: false };
     for (const r of antrean.berangkat) {
       cards.push({
         ...dasar,
@@ -127,5 +130,25 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
     return waktu(a) - waktu(b);
   });
   timeline.sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
+
+  // Armada ber-GPS: plat ada di posisi GPS tersimpan PT itu (baca Postgres
+  // saja, tanpa sinkron ke provider). Gagal → tombol Posisi disembunyikan.
+  const kodePt = [...new Set(cards.map((c) => c.pt))];
+  const platGps = await Promise.all(
+    kodePt.map(async (kode) => {
+      try {
+        const posisi = await getLatestVehiclePositions(await perusahaanIdDari(kode));
+        return [kode, new Set(posisi.map((p) => normalizePlate(p.plateRaw)))] as const;
+      } catch (err) {
+        console.warn(`[satpam] daftar GPS ${kode} gagal:`, err instanceof Error ? err.message : err);
+        return [kode, new Set<string>()] as const;
+      }
+    })
+  );
+  const gpsPerPt = new Map(platGps);
+  for (const c of cards) {
+    const plat = c.vehicleNo && c.vehicleNo !== c.armadaNama ? c.vehicleNo : c.armadaNama;
+    c.adaGps = gpsPerPt.get(c.pt)?.has(normalizePlate(plat)) ?? false;
+  }
   return { cards, timeline, galat };
 }
