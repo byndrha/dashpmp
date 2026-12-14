@@ -11,6 +11,7 @@ import { CheckSummary } from "@/components/vehicle-check-summary";
 import { getVehicleChecksForJadwalAction } from "@/app/mkesindo/(dashboard)/delivery/actions";
 import { getCekBalokSatpamAction, getPosisiArmadaSatpamAction, type PosisiArmadaSatpam } from "@/app/mkesindo/satpam-app/actions";
 import { cn } from "@/lib/utils";
+import { NAMA_GERBANG_SATPAM } from "@/lib/satpam-lintas-pt";
 import type { VehicleCheckRow } from "@/lib/vehicle-check-types";
 
 type Arah = "BERANGKAT" | "DATANG";
@@ -471,32 +472,37 @@ export function InspeksiPanel({
   return (
     <div className="flex flex-col gap-5 bg-background px-4 pb-6">
       {/* Panel kontrol menempel di atas saat digulir. Baris pertama memberi
-          ruang kanan (pr-24) untuk tombol Tampilan & Akun yang melayang. */}
+          ruang kanan (pr-28) untuk tombol Tampilan & Akun yang melayang. */}
       <div className="sticky top-0 z-20 -mx-4 flex flex-col gap-2.5 border-b bg-background/95 px-4 pt-3 pb-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        {daftarPt.length > 1 ? (
-          <div className="-ml-4 flex h-9 items-center overflow-hidden pr-24">
-            <div role="radiogroup" aria-label="Saring PT" className="flex gap-1.5 overflow-x-auto pl-4 [scrollbar-width:none]">
-              {[["", "Semua PT"] as const, ...daftarPt].map(([kode, nama]) => (
-                <button
-                  key={kode || "semua"}
-                  type="button"
-                  role="radio"
-                  aria-checked={ptSaring === kode}
-                  onClick={() => setPtSaring(kode)}
-                  className={cn(
-                    "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                    ptSaring === kode ? "border-foreground bg-foreground text-background" : "bg-card hover:bg-muted"
-                  )}
-                >
-                  {kode && <span className={cn("size-2 rounded-full", kode === ptUtama ? "bg-primary" : "bg-sky-500")} aria-hidden />}
-                  {nama}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="h-9" aria-hidden />
-        )}
+        <div className="flex h-9 items-center pr-28">
+          {daftarPt.length > 1 ? (
+            <label className="relative flex min-w-0 items-center">
+              <span className="sr-only">Saring PT</span>
+              <span
+                aria-hidden
+                className={cn(
+                  "pointer-events-none absolute left-3 size-2 rounded-full",
+                  !ptSaring ? "bg-foreground" : ptSaring === ptUtama ? "bg-primary" : "bg-sky-500"
+                )}
+              />
+              <select
+                value={ptSaring}
+                onChange={(e) => setPtSaring(e.target.value)}
+                className="h-9 min-w-0 max-w-full appearance-none truncate rounded-full border bg-card pr-8 pl-7 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <option value="">{NAMA_GERBANG_SATPAM[ptUtama] ?? "Semua PT"}</option>
+                {daftarPt.map(([kode, nama]) => (
+                  <option key={kode} value={kode}>
+                    {nama}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown aria-hidden className="pointer-events-none absolute right-3 size-4 text-muted-foreground" />
+            </label>
+          ) : (
+            <span className="truncate text-sm font-medium">{NAMA_GERBANG_SATPAM[ptUtama] ?? daftarPt[0]?.[1] ?? ""}</span>
+          )}
+        </div>
         <PilihArah arah={arah} onChange={setArah} jumlah={jumlah} />
       </div>
 

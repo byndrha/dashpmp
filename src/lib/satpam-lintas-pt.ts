@@ -12,6 +12,10 @@ export function ptBalokSatpam(kode: string): (typeof PT_BALOK_SATPAM)[number] | 
 
 // Nama PT Es Kristal (pemilik akun Satpam) di label kartu. Nama lengkap
 // sesuai tabel perusahaan (Postgres) — user minta tidak disingkat.
+// Label pilihan "semua PT" di filter antrean = nama lokasi gerbang yang
+// dijaga akun satpam tenant itu (user 2026-12-14: "PMP Group Ponorogo").
+export const NAMA_GERBANG_SATPAM: Record<string, string> = { mkesindo: "PMP Group Ponorogo" };
+
 export const NAMA_PT_ESKRISTAL: Record<string, string> = {
   mkesindo: "PT Mitra Kelola Esindo",
   demokristal: "PT Demo Es Kristal",

@@ -65,7 +65,7 @@ export function SatpamTabShell({
     <div className="flex h-dvh flex-col bg-background">
       {/* Tanpa top bar: tombol Tampilan & Akun melayang di pojok kanan atas.
           Panel tiap tab menyisakan ruang kanan/atas untuk keduanya. */}
-      <div className="pointer-events-none fixed top-3 right-3 z-30 flex items-center gap-1.5">
+      <div className="pointer-events-none fixed top-3 right-5 z-30 flex items-center gap-1.5">
         <div className="pointer-events-auto">
           <AppearanceMenu triggerClassName={TOMBOL_MELAYANG} />
         </div>
