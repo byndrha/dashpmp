@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { IkonMorf } from "@/components/ui/ikon-morf";
 import { Magnet } from "@/components/ui/magnet";
@@ -32,7 +32,6 @@ const KELAS_ISIAN =
   "h-11 w-full rounded-xl border bg-background pl-10 pr-3 text-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 aria-invalid:border-destructive";
 
 function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   // Always safe to default to "/" — middleware.ts dispatches bare "/" by
   // accountScope right after login (mkesindo -> /mkesindo, pmputra ->
@@ -104,9 +103,11 @@ function LoginForm() {
     }
 
     // Tetap dalam keadaan memuat sampai halaman tujuan terbuka, supaya
-    // tombol tidak bisa ditekan dua kali.
-    router.push(tujuanAman());
-    router.refresh();
+    // tombol tidak bisa ditekan dua kali. Muat penuh (bukan router.push):
+    // navigasi lunak dari /login ke aplikasi peran (Produksi, dst.) yang
+    // melewati redirect bisa tidak pernah selesai — tombol macet di
+    // "Memproses..." (terbukti 2026-12-14). Sama dengan pilihPasangan.
+    window.location.assign(tujuanAman());
   }
 
   async function pilihPasangan(p: PasanganPeran) {

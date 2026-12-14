@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { authConfig } from "@/lib/auth.config";
 import { isPmpDeployment, isPmpScope, tenantEskristalKodes } from "@/lib/tenant";
+import { halamanPeranEsKristal } from "@/lib/halaman-peran";
 
 // This file MUST be named middleware.ts, not proxy.ts. Next.js's own
 // vendored docs (node_modules/next/dist/docs/01-app/01-getting-started/
@@ -143,6 +144,13 @@ export const middleware = auth((req) => {
     : null;
   if (!home) {
     return NextResponse.redirect(new URL("/akses-ditolak", req.nextUrl));
+  }
+  // Peran yang terkurung di aplikasinya (Satpam/Marketing/Driver/Produksi)
+  // dialihkan di sini, sebelum halaman apa pun dirender -- lihat
+  // lib/halaman-peran.ts untuk insiden login macet yang memicu ini.
+  if (home === "/mkesindo") {
+    const tujuanPeran = halamanPeranEsKristal(req.auth?.user ?? {}, path);
+    if (tujuanPeran) return NextResponse.redirect(new URL(tujuanPeran, req.nextUrl));
   }
   if (!path.startsWith(home)) {
     return NextResponse.redirect(new URL(home, req.nextUrl));
