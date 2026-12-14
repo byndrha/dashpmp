@@ -14,7 +14,7 @@ import type { KelompokMitra } from "@/lib/kesimpulan/penjualan";
 // Hanya tipe (tanpa impor runtime) supaya tidak ada siklus dengan panel Kesimpulan.
 import type { PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
 import { PopupPenandaPenjualan } from "@/components/dashboard/popup-penanda-penjualan";
-import { PilihMitraTitik, type PerbaruiTitikMitra } from "@/components/dashboard/popup-perbarui-titik";
+import { PopupDugaanDrop, type PerbaruiTitikMitra } from "@/components/dashboard/popup-perbarui-titik";
 import {
   WARNA_JENIS_BERHENTI,
   LABEL_JENIS_BERHENTI,
@@ -611,20 +611,25 @@ export function RouteMap({
                   fillOpacity: 0.95,
                 }}
               >
-                <Popup>
-                  <strong style={{ color: warna }}>
-                    {dropUntuk ? `Dugaan lokasi drop #${dropUntuk.nomor} ${dropUntuk.nama}` : LABEL_JENIS_BERHENTI[b.jenis]}
-                  </strong>
-                  <br />
-                  {formatTime(b.mulai)}–{formatTime(b.selesai)} · {b.menit} menit
-                  <br />
-                  <span style={{ color: "#6b7280" }}>
-                    {dropUntuk
-                      ? `Tidak singgah di titik mitra; ${formatJarakM(jarakSederhanaM(b, dropUntuk))} dari pin. Periksa & perbarui titik mitra.`
-                      : keteranganBerhenti(b)}
-                  </span>
-                  {dropUntuk && perbaruiTitik && (
-                    <PilihMitraTitik lat={b.lat} lng={b.lng} bawaanId={dropUntuk.id} warna={warna} perbarui={perbaruiTitik} />
+                <Popup minWidth={256}>
+                  {dropUntuk ? (
+                    <PopupDugaanDrop
+                      lat={b.lat}
+                      lng={b.lng}
+                      waktu={`${formatTime(b.mulai)}–${formatTime(b.selesai)} · ${b.menit} mnt`}
+                      dugaan={dropUntuk}
+                      jarakPinM={jarakSederhanaM(b, dropUntuk)}
+                      warna={warna}
+                      perbarui={perbaruiTitik}
+                    />
+                  ) : (
+                    <>
+                      <strong style={{ color: warna }}>{LABEL_JENIS_BERHENTI[b.jenis]}</strong>
+                      <br />
+                      {formatTime(b.mulai)}–{formatTime(b.selesai)} · {b.menit} menit
+                      <br />
+                      <span style={{ color: "#6b7280" }}>{keteranganBerhenti(b)}</span>
+                    </>
                   )}
                 </Popup>
               </CircleMarker>

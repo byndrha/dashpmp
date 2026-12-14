@@ -228,6 +228,12 @@ export async function getRiwayatTitik(bpId: string, limit = 50): Promise<Riwayat
  * tujuan + koordinat. Snapshot alamat DO (Kirim*) sengaja tidak diubah:
  * pengiriman yang sudah jalan tetap tercatat dengan titik saat DO dibuat.
  */
+function pastikanKoordinat(lat: number, lng: number): void {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new AppError("Koordinat tidak valid.");
+  }
+}
+
 export async function ubahTitikDariValidasiRute(input: {
   jadwalDetailId: number;
   lat: number;
@@ -235,9 +241,7 @@ export async function ubahTitikDariValidasiRute(input: {
   akunId: string;
 }): Promise<{ nama: string; lama: Koordinat | null }> {
   const { jadwalDetailId, lat, lng } = input;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-    throw new AppError("Koordinat tidak valid.");
-  }
+  pastikanKoordinat(lat, lng);
   const pool = await getPool();
   const r = await pool.request().input("id", sql.Int, jadwalDetailId).query<{
     BusinessPartnerID: string;
@@ -264,6 +268,77 @@ export async function ubahTitikDariValidasiRute(input: {
     sumber: "VALIDASI_RUTE",
     akunId: input.akunId,
     jadwalDetailId,
+  });
+  return { nama: row.Nama, lama };
+}
+
+export interface MitraUntukTitik {
+  id: string; // BusinessPartnerID
+  nama: string;
+  wilayah: string | null;
+  lat: number | null;
+  lng: number | null;
+}
+
+/** Cari mitra (nama memuat `kata`) untuk pilihan "Mitra lain" di popup Validasi Rute. */
+export async function cariMitraUntukTitik(kata: string, batas = 8): Promise<MitraUntukTitik[]> {
+  const bersih = kata.trim().slice(0, 60);
+  if (bersih.length < 2) return [];
+  const pola = `%${bersih.replace(/[[\]%_]/g, "[$&]")}%`;
+  const pool = await getPool();
+  const r = await pool
+    .request()
+    .input("pola", sql.NVarChar(80), pola)
+    .input("batas", sql.Int, batas).query<{
+      BusinessPartnerID: string;
+      Name: string;
+      Wilayah: string | null;
+      Latitude: number | null;
+      Longitude: number | null;
+    }>(`
+      SELECT TOP (@batas) bp.BusinessPartnerID, bp.Name, NULLIF(LTRIM(RTRIM(bp.NPWPName)), '') AS Wilayah,
+             ml.Latitude, ml.Longitude
+      FROM BusinessPartner bp
+      LEFT JOIN DashboardMitraLocation ml ON ml.BusinessPartnerID = bp.BusinessPartnerID
+      WHERE ISNULL(bp.IsDeleted, 0) = 0
+        AND bp.Name LIKE @pola
+        AND NOT EXISTS (SELECT 1 FROM DashboardMitraCadangan mc WHERE mc.BusinessPartnerID = bp.BusinessPartnerID)
+      ORDER BY CASE WHEN bp.Name LIKE SUBSTRING(@pola, 2, 80) THEN 0 ELSE 1 END, bp.Name
+    `);
+  return r.recordset.map((x) => ({
+    id: x.BusinessPartnerID,
+    nama: x.Name,
+    wilayah: x.Wilayah,
+    lat: x.Latitude != null ? Number(x.Latitude) : null,
+    lng: x.Longitude != null ? Number(x.Longitude) : null,
+  }));
+}
+
+/** Popup Validasi Rute, pilihan "Mitra lain": pindahkan titik UTAMA mitra di luar jadwal. */
+export async function ubahTitikMitraLainDariValidasiRute(input: {
+  businessPartnerId: string;
+  lat: number;
+  lng: number;
+  akunId: string;
+}): Promise<{ nama: string; lama: Koordinat | null }> {
+  pastikanKoordinat(input.lat, input.lng);
+  const pool = await getPool();
+  const r = await pool.request().input("id", sql.VarChar(16), input.businessPartnerId).query<{ Nama: string; Cadangan: number }>(`
+    SELECT bp.Name AS Nama,
+           CASE WHEN EXISTS (SELECT 1 FROM DashboardMitraCadangan mc WHERE mc.BusinessPartnerID = bp.BusinessPartnerID) THEN 1 ELSE 0 END AS Cadangan
+    FROM BusinessPartner bp
+    WHERE bp.BusinessPartnerID = @id AND ISNULL(bp.IsDeleted, 0) = 0
+  `);
+  const row = r.recordset[0];
+  if (!row) throw new AppError("Mitra tidak ditemukan.");
+  if (row.Cadangan) throw new AppError("Mitra Cadangan tidak memakai titik lokasi.");
+  const { lama } = await ubahTitikMitra({
+    businessPartnerId: input.businessPartnerId,
+    lokasiPengirimanId: null,
+    lat: input.lat,
+    lng: input.lng,
+    sumber: "VALIDASI_RUTE",
+    akunId: input.akunId,
   });
   return { nama: row.Nama, lama };
 }

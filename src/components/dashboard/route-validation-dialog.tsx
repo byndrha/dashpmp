@@ -54,6 +54,8 @@ import {
   updateJadwalUrutanAction,
   setJadwalDetailLokasiAction,
   perbaruiTitikMitraDariRuteAction,
+  perbaruiTitikMitraLainDariRuteAction,
+  cariMitraUntukTitikAction,
   updateJadwalDriverTimeAction,
   addSalesOrdersToJadwalAction,
   removeSalesOrderFromJadwalAction,
@@ -1690,6 +1692,22 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
           const rows = await getJadwalDetailAction(targetId);
           if (jadwalIdRef.current === targetId) setOrder(rows);
         }
+        return true;
+      },
+      cariMitra: async (kata) => {
+        const hasil = await cariMitraUntukTitikAction(kata);
+        return hasil.success ? hasil.data : [];
+      },
+      simpanMitraLain: async (businessPartnerId, lat, lng) => {
+        const hasil = await perbaruiTitikMitraLainDariRuteAction(businessPartnerId, lat, lng);
+        if (!hasil.success) {
+          toast.error(hasil.error);
+          return false;
+        }
+        const { nama, jarakM } = hasil.data;
+        toast.success(`Titik ${nama} diperbarui`, {
+          description: jarakM != null ? `Titik utama pindah ${jarakM.toLocaleString("id-ID")} m dari titik lama.` : "Sebelumnya belum punya titik.",
+        });
         return true;
       },
     }),
