@@ -3,6 +3,15 @@ import type { VehicleCheckTipe } from "@/lib/vehicle-check-types";
 import { JADWAL_KANTONG_10KG_EXPR, JADWAL_KANTONG_5KG_EXPR } from "@/lib/queries/pengiriman-jadwal";
 
 export interface SatpamInspectionCard {
+  // Antrean gabungan lintas PT (lihat satpam-antrean-gabungan.ts): PT
+  // pemilik kendaraan. Es Kristal = jadwalId; Es Balok = ritId (jadwalId 0).
+  pt: string;
+  ptNama: string;
+  ritId: string | null;
+  /** Es Balok: rit ERP tanpa jam berangkat terjadwal. */
+  tanpaJam: boolean;
+  /** Es Balok: teks muatan siap tampil (mis. "120 kecil + 30 besar balok"). */
+  teksQty: string | null;
   jadwalId: number;
   armadaNama: string;
   vehicleNo: string | null;
@@ -111,6 +120,11 @@ function toCard(
   qtyRetur5KG: number
 ): SatpamInspectionCard {
   return {
+    pt: "",
+    ptNama: "",
+    ritId: null,
+    tanpaJam: false,
+    teksQty: null,
     jadwalId: r.JadwalID,
     armadaNama: r.ArmadaNama,
     vehicleNo: r.VehicleNo,
@@ -188,6 +202,9 @@ export async function getSatpamInspectionList(businessDate: string): Promise<Sat
 }
 
 export interface SatpamTimelineEntry {
+  pt: string;
+  ptNama: string;
+  ritId: string | null;
   vehicleCheckId: number;
   jadwalId: number;
   tipe: VehicleCheckTipe;
@@ -240,6 +257,9 @@ export async function getSatpamTimeline(businessDateISO: string): Promise<Satpam
   }[];
 
   return rows.map((r) => ({
+    pt: "",
+    ptNama: "",
+    ritId: null,
     vehicleCheckId: r.VehicleCheckID,
     jadwalId: r.JadwalID,
     tipe: r.Tipe,

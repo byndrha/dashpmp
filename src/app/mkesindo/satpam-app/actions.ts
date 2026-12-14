@@ -14,6 +14,18 @@ import {
   type PatroliSesiRingkas,
 } from "@/lib/queries/satpam-patroli";
 import { getSatpamOnDutyNowAction } from "@/app/mkesindo/(dashboard)/keamanan/actions";
+import { ptBalokUntukSatpam } from "@/lib/satpam-antrean-gabungan";
+import { getCekBalok, getKepalaRitBalok, simpanCekBalok } from "@/lib/queries/satpam-inspeksi-balok";
+import {
+  jenisFotoWajib,
+  PSI_MAKS,
+  PSI_MIN,
+  type FuelBar,
+  type TekananBan,
+  type VehicleCheckPhoto,
+  type VehicleCheckRow,
+  type VehicleCheckTipe,
+} from "@/lib/vehicle-check-types";
 import {
   getTamuDiDalam,
   getTamuRiwayat,
@@ -163,5 +175,80 @@ export async function recordTamuKeluarAction(input: {
     await requireSatpam();
     await recordTamuKeluar(input.kunjunganId, input.fotoPath, input.latitude, input.longitude);
     revalidatePath("/mkesindo/satpam-app/tamu");
+  });
+}
+
+// ---- Inspeksi kendaraan Es Balok (antrean gabungan lintas PT) ----
+// PT hanya boleh salah satu PT_BALOK_SATPAM yang dijaga tenant ini — tidak
+// bisa dipilih bebas dari klien.
+async function ptBalokSah(pt: string) {
+  const daftar = await ptBalokUntukSatpam();
+  const cocok = daftar.find((p) => p.kode === pt);
+  if (!cocok) throw new AppError("PT ini tidak termasuk gerbang yang dijaga Satpam.");
+  return cocok.kode;
+}
+
+export async function createVehicleCheckBalokAction(
+  pt: string,
+  input: {
+    ritId: string;
+    tipe: VehicleCheckTipe;
+    odometerKM: number;
+    fuelBar: FuelBar;
+    muatanQty: number;
+    remark: string | null;
+    photos: VehicleCheckPhoto[];
+    tekananBan?: TekananBan[];
+  }
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const session = await requireSatpam();
+    const kode = await ptBalokSah(pt);
+    const fotoWajib = jenisFotoWajib(input.tipe);
+    const fotoMasuk = new Set(input.photos.map((p) => p.jenisFoto));
+    if (input.photos.length !== fotoWajib.length || fotoWajib.some((j) => !fotoMasuk.has(j))) {
+      throw new AppError(
+        input.tipe === "BERANGKAT" ? "Semua 6 foto kendaraan dan foto tekanan ban wajib diisi." : "Semua 6 foto kendaraan wajib diisi."
+      );
+    }
+    if (!(input.odometerKM > 0)) throw new AppError("Odometer wajib diisi dengan angka yang valid.");
+    if (!(Number.isInteger(input.fuelBar) && input.fuelBar >= 0 && input.fuelBar <= 4)) throw new AppError("Fuel Meter wajib diisi.");
+    if (!(input.muatanQty >= 0)) throw new AppError("Jumlah muatan wajib diisi dengan angka 0 atau lebih.");
+    const ban = input.tipe === "BERANGKAT" ? (input.tekananBan ?? []) : [];
+    if (input.tipe === "BERANGKAT" && (ban.length === 0 || ban.some((b) => !(b.psi >= PSI_MIN && b.psi <= PSI_MAKS)))) {
+      throw new AppError(`Tekanan semua ban wajib diisi (${PSI_MIN}–${PSI_MAKS} PSI).`);
+    }
+
+    const rit = await getKepalaRitBalok(kode, input.ritId);
+    if (!rit) throw new AppError("Rit tidak ditemukan atau sudah dihapus di ERP.");
+    if (rit.sudahCek.includes(input.tipe)) {
+      throw new AppError(input.tipe === "BERANGKAT" ? "Cek Berangkat rit ini sudah dicatat." : "Cek Datang rit ini sudah dicatat.");
+    }
+    if (input.tipe === "DATANG" && !rit.sudahCek.includes("BERANGKAT")) {
+      throw new AppError("Cek Datang hanya bisa setelah Cek Berangkat.");
+    }
+    try {
+      await simpanCekBalok(kode, {
+        ...input,
+        kendaraanId: rit.kendaraanId || null,
+        tekananBan: ban,
+        userId: String(session.user.id),
+        userNama: session.user.name ?? session.user.username ?? null,
+      });
+    } catch (err) {
+      // Dua satpam menyimpan bersamaan → UNIQUE (PenjadwalanID, Tipe).
+      if (err instanceof Error && /UQ_DashboardVehicleCheckBalok/.test(err.message)) {
+        throw new AppError("Cek ini baru saja dicatat oleh satpam lain.");
+      }
+      throw err;
+    }
+    revalidatePath("/mkesindo/satpam-app");
+  });
+}
+
+export async function getCekBalokSatpamAction(pt: string, vehicleCheckId: number): Promise<ActionResult<VehicleCheckRow | null>> {
+  return runAction(async () => {
+    await requireSatpam();
+    return getCekBalok(await ptBalokSah(pt), vehicleCheckId);
   });
 }

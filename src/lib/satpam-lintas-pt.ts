@@ -1,0 +1,14 @@
+// PT yang kendaraannya ikut diinspeksi Satpam MKEsindo di gerbang yang sama
+// (antrean gabungan aplikasi satpam, keputusan user 2026-12-14). Client-safe.
+// Menambah PT Es Balok lain: tambahkan di sini lalu jalankan
+// scripts/create-satpam-inspeksi-balok-schema.ts <kode>.
+export const PT_BALOK_SATPAM = [{ kode: "pmputra", nama: "PMPutra" }] as const;
+
+export type KodeBalokSatpam = (typeof PT_BALOK_SATPAM)[number]["kode"];
+
+export function ptBalokSatpam(kode: string): (typeof PT_BALOK_SATPAM)[number] | null {
+  return PT_BALOK_SATPAM.find((p) => p.kode === kode) ?? null;
+}
+
+// Nama pendek PT Es Kristal (pemilik akun Satpam) di label kartu.
+export const NAMA_PT_ESKRISTAL: Record<string, string> = { mkesindo: "MKEsindo", demokristal: "Demo" };

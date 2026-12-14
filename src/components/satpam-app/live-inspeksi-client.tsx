@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { AppearanceMenu } from "@/components/dashboard/appearance-menu";
 import { useLiveCameraCapture } from "@/hooks/use-live-camera-capture";
 import { createVehicleCheckAction } from "@/app/mkesindo/(dashboard)/delivery/actions";
+import { createVehicleCheckBalokAction } from "@/app/mkesindo/satpam-app/actions";
 import {
   JENIS_FOTO_LABEL,
   FUEL_BAR_MAX,
@@ -31,11 +32,13 @@ import {
 
 const TIPE_LABEL: Record<VehicleCheckTipe, string> = { BERANGKAT: "Kendaraan Berangkat", DATANG: "Kendaraan Tiba" };
 
-async function uploadPhoto(file: File, jenisFoto: JenisFotoKendaraan, armadaId: number): Promise<string> {
+async function uploadPhoto(file: File, jenisFoto: JenisFotoKendaraan, armadaId: number | string, pt: string | null): Promise<string> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("armadaId", String(armadaId));
   formData.append("jenisFoto", jenisFoto);
+  // Kendaraan PT lain (Es Balok): foto disimpan di Drive PT itu.
+  if (pt) formData.append("pt", pt);
   const res = await fetch("/api/mkesindo/upload/satpam-check", { method: "POST", body: formData });
   const data = (await res.json()) as { path?: string; error?: string };
   if (!res.ok || !data.path) throw new Error(data.error ?? "Gagal mengunggah foto.");
@@ -236,9 +239,12 @@ export function LiveInspeksiClient({
   driverName,
   expectedMuatanQty,
   jumlahBan,
+  balok,
 }: {
   jadwalId: number;
-  armadaId: number;
+  armadaId: number | string;
+  /** Rit Es Balok (antrean gabungan): disimpan ke PT ini, bukan jadwal Es Kristal. */
+  balok?: { pt: string; ptNama: string; ritId: string; rincianMuatan: string };
   // Jumlah ban armada — menentukan posisi input tekanan ban (Cek Berangkat).
   jumlahBan: JumlahBan;
   tipe: VehicleCheckTipe;
@@ -308,7 +314,7 @@ export function LiveInspeksiClient({
       return { ...prev, [jenisFoto]: localUrl };
     });
     try {
-      const path = await uploadPhoto(file, jenisFoto, armadaId);
+      const path = await uploadPhoto(file, jenisFoto, armadaId, balok?.pt ?? null);
       setPhotos((prev) => ({ ...prev, [jenisFoto]: path }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal mengunggah foto.");
@@ -328,8 +334,7 @@ export function LiveInspeksiClient({
         jenisFoto,
         filePath: photos[jenisFoto] as string,
       }));
-      const result = await createVehicleCheckAction({
-        jadwalId,
+      const isian = {
         tipe,
         odometerKM: Number(odometerKM),
         fuelBar,
@@ -337,7 +342,10 @@ export function LiveInspeksiClient({
         remark: tipe === "DATANG" && remark.trim() ? remark.trim() : null,
         photos: photoList,
         tekananBan: catatBan ? posisiBan.map((p) => ({ posisi: p, psi: Number(tekananBan[p]) })) : undefined,
-      });
+      };
+      const result = balok
+        ? await createVehicleCheckBalokAction(balok.pt, { ...isian, ritId: balok.ritId })
+        : await createVehicleCheckAction({ ...isian, jadwalId });
       if (!result.success) {
         setError(result.error);
         return;
@@ -403,7 +411,9 @@ export function LiveInspeksiClient({
               {armadaNama}
               {vehicleNo && vehicleNo !== armadaNama ? ` - ${vehicleNo}` : ""}
             </p>
-            <p className="text-xs text-muted-foreground">Driver: {driverName ?? "-"}</p>
+            <p className="text-xs text-muted-foreground">
+              {balok ? `${balok.ptNama} · ` : ""}Driver: {driverName ?? "-"}
+            </p>
           </div>
           <AppearanceMenu triggerClassName="rounded-full bg-black/40 text-foreground hover:bg-black/60" />
         </div>
@@ -525,7 +535,8 @@ export function LiveInspeksiClient({
             <DialogTitle>Muatan sudah sesuai?</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            Total muatan seharusnya: <strong>{expectedMuatanQty}</strong> kantong es kristal.
+            Total muatan seharusnya: <strong>{expectedMuatanQty}</strong> {balok ? "balok (fisik)" : "kantong es kristal"}.
+            {balok && <span className="mt-1 block text-xs">{balok.rincianMuatan}</span>}
           </p>
           {muatanStep === "manual" && (
             <Input
@@ -533,7 +544,7 @@ export function LiveInspeksiClient({
               inputMode="numeric"
               min={0}
               autoFocus
-              placeholder="Jumlah kantong es kristal sebenarnya"
+              placeholder={balok ? "Jumlah balok sebenarnya" : "Jumlah kantong es kristal sebenarnya"}
               value={manualMuatanInput}
               onChange={(e) => setManualMuatanInput(e.target.value)}
             />

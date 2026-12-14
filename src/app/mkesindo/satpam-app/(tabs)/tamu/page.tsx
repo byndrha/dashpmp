@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { requireSatpam } from "@/lib/require-access";
-import { getSatpamInspectionList, getSatpamTimeline } from "@/lib/queries/satpam-inspection";
+import { getAntreanSatpam } from "@/lib/satpam-antrean-gabungan";
 import { getBusinessDateISO } from "@/lib/business-date";
 import { getUserById } from "@/lib/queries/akun";
 import { SatpamTabShell } from "@/components/satpam-app/satpam-tab-shell";
@@ -16,10 +16,9 @@ export const metadata: Metadata = { title: "Tamu" };
 export default async function SatpamTamuPage() {
   const session = await requireSatpam();
   const businessDateISO = getBusinessDateISO();
-  const [cards, timeline, profile, activePatroliResult, patroliRiwayatResult, tamuDiDalamResult, tamuRiwayatResult] =
+  const [antrean, profile, activePatroliResult, patroliRiwayatResult, tamuDiDalamResult, tamuRiwayatResult] =
     await Promise.all([
-      getSatpamInspectionList(businessDateISO),
-      getSatpamTimeline(businessDateISO),
+      getAntreanSatpam(businessDateISO),
       getUserById(Number(session.user.id)),
       getActivePatroliSesiAction(),
       getPatroliRiwayatAction(),
@@ -36,8 +35,9 @@ export default async function SatpamTamuPage() {
       initialTab="tamu"
       userName={session.user.name ?? session.user.username}
       profile={profile}
-      initialCards={cards}
-      initialTimeline={timeline}
+      initialCards={antrean.cards}
+      initialTimeline={antrean.timeline}
+      galatAntrean={antrean.galat}
       initialActivePatroliSesi={activePatroliSesi}
       initialPatroliRiwayat={patroliRiwayat}
       initialTamuDiDalam={tamuDiDalam}

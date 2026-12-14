@@ -4,6 +4,7 @@ import { requireModuleAccess } from "@/lib/require-access";
 import { auth } from "@/lib/auth";
 import { JENIS_FOTO_BERANGKAT, type JenisFotoKendaraan } from "@/lib/queries/vehicle-check";
 import { currentEskristalKode } from "@/lib/tenant-request";
+import { ptBalokUntukSatpam } from "@/lib/satpam-antrean-gabungan";
 
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_SIZE_BYTES = 5 * 1024 * 1024;
@@ -23,6 +24,15 @@ export async function POST(req: NextRequest) {
   const file = formData.get("file");
   const armadaId = formData.get("armadaId");
   const jenisFoto = formData.get("jenisFoto");
+  // Kendaraan PT Es Balok di antrean gabungan: foto ke Drive PT itu. Hanya
+  // PT yang memang dijaga satpam tenant ini.
+  const ptForm = formData.get("pt");
+  let ptTujuan: string | null = null;
+  if (typeof ptForm === "string" && ptForm) {
+    const sah = (await ptBalokUntukSatpam()).find((p) => p.kode === ptForm);
+    if (!sah) return NextResponse.json({ error: "PT tidak dikenal" }, { status: 400 });
+    ptTujuan = sah.kode;
+  }
 
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "File tidak ditemukan" }, { status: 400 });
@@ -56,7 +66,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const bytes = await file.arrayBuffer();
-    const uploaded = await uploadFile(await currentEskristalKode(), ["satpam-check", safeArmadaId], fileName, Buffer.from(bytes), file.type);
+    const uploaded = ptTujuan
+      ? await uploadFile(ptTujuan, ["satpam-check-balok", safeArmadaId], fileName, Buffer.from(bytes), file.type)
+      : await uploadFile(await currentEskristalKode(), ["satpam-check", safeArmadaId], fileName, Buffer.from(bytes), file.type);
     return NextResponse.json({ path: uploaded.publicPath });
   } catch (err) {
     console.error("[upload/satpam-check] gagal mengunggah ke Google Drive:", err);
