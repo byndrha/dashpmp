@@ -13,6 +13,9 @@ import type { SatpamInspectionCard, SatpamTimelineEntry } from "@/lib/queries/sa
 import type { PatroliSesiDetail, PatroliSesiRingkas } from "@/lib/queries/satpam-patroli";
 import type { TamuKunjunganRow } from "@/lib/queries/satpam-tamu";
 
+const TOMBOL_MELAYANG =
+  "size-9 rounded-full border border-border bg-card/90 shadow-md backdrop-blur hover:bg-muted";
+
 export type SatpamTabKey = "inspeksi" | "patroli" | "tamu";
 
 const TAB_PATHS: Record<SatpamTabKey, string> = {
@@ -60,13 +63,16 @@ export function SatpamTabShell({
 
   return (
     <div className="flex h-dvh flex-col bg-background">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b bg-background px-4 py-2.5">
-        <h1 className="font-display text-base font-semibold">Aplikasi Satpam</h1>
-        <div className="flex min-w-0 items-center gap-1">
-          <AppearanceMenu />
-          <UserMenu name={userName} profile={profile} />
+      {/* Tanpa top bar: tombol Tampilan & Akun melayang di pojok kanan atas.
+          Panel tiap tab menyisakan ruang kanan/atas untuk keduanya. */}
+      <div className="pointer-events-none fixed top-3 right-3 z-30 flex items-center gap-1.5">
+        <div className="pointer-events-auto">
+          <AppearanceMenu triggerClassName={TOMBOL_MELAYANG} />
         </div>
-      </header>
+        <div className="pointer-events-auto">
+          <UserMenu name={userName} profile={profile} triggerClassName={TOMBOL_MELAYANG} />
+        </div>
+      </div>
       <div className="relative min-h-0 flex-1">
         {visited.has("inspeksi") && (
           <div className={cn("h-full overflow-y-auto", activeTab !== "inspeksi" && "hidden")}>
@@ -74,12 +80,12 @@ export function SatpamTabShell({
           </div>
         )}
         {visited.has("patroli") && (
-          <div className={cn("h-full overflow-y-auto", activeTab !== "patroli" && "hidden")}>
+          <div className={cn("h-full overflow-y-auto pt-12", activeTab !== "patroli" && "hidden")}>
             <PatroliPanel initialActiveSesi={initialActivePatroliSesi} initialRiwayat={initialPatroliRiwayat} />
           </div>
         )}
         {visited.has("tamu") && (
-          <div className={cn("h-full overflow-y-auto", activeTab !== "tamu" && "hidden")}>
+          <div className={cn("h-full overflow-y-auto pt-12", activeTab !== "tamu" && "hidden")}>
             <TamuPanel initialDiDalam={initialTamuDiDalam} initialRiwayat={initialTamuRiwayat} />
           </div>
         )}

@@ -16,16 +16,32 @@ import {
 import { AccountSettingsDialog, type OwnProfile } from "@/components/dashboard/account-settings-dialog";
 import { GantiPeran } from "@/components/dashboard/ganti-peran";
 
-export function UserMenu({ name, profile }: { name: string; profile: OwnProfile | null }) {
+// triggerClassName diisi = tombol ikon bulat tanpa label (mis. tombol
+// melayang Aplikasi Satpam); nama tetap ada di judul menu & aria-label.
+export function UserMenu({
+  name,
+  profile,
+  triggerClassName,
+}: {
+  name: string;
+  profile: OwnProfile | null;
+  triggerClassName?: string;
+}) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="gap-2" />}>
-          <User className="size-4" />
-          {name}
-        </DropdownMenuTrigger>
+        {triggerClassName ? (
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className={triggerClassName} aria-label={`Akun ${name}`} title={name} />}>
+            <User className="size-4" />
+          </DropdownMenuTrigger>
+        ) : (
+          <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="gap-2" />}>
+            <User className="size-4" />
+            {name}
+          </DropdownMenuTrigger>
+        )}
         <DropdownMenuContent align="end">
           <DropdownMenuGroup>
             <DropdownMenuLabel>{name}</DropdownMenuLabel>
