@@ -1,10 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { ArrowDownLeft, ArrowUpRight, Ban, ChevronDown, ChevronRight, Loader2, MapPin, Navigation, User } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Ban, Building2, Check, ChevronDown, ChevronRight, Loader2, MapPin, Navigation, User } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { formatTime } from "@/lib/format";
 import type { SatpamInspectionCard, SatpamTimelineEntry } from "@/lib/queries/satpam-inspection";
 import { CheckSummary } from "@/components/vehicle-check-summary";
@@ -418,6 +427,73 @@ function PilihArah({ arah, onChange, jumlah }: { arah: Arah; onChange: (a: Arah)
   );
 }
 
+// Pemilih PT antrean: tombol pil (titik warna + nama) dan menu berisi
+// semua PT dengan jumlah kendaraan yang menunggu diperiksa. Pilihan pertama =
+// lokasi gerbang (semua PT).
+function PilihPt({
+  nilai,
+  onChange,
+  semua,
+  daftar,
+}: {
+  nilai: string;
+  onChange: (kode: string) => void;
+  semua: string;
+  daftar: { kode: string; nama: string; tamu: boolean; menunggu: number }[];
+}) {
+  const aktif = daftar.find((d) => d.kode === nilai);
+  const opsi = [
+    { kode: "", nama: semua, sub: `${daftar.length} PT`, warna: "bg-foreground", menunggu: daftar.reduce((n, d) => n + d.menunggu, 0) },
+    ...daftar.map((d) => ({ kode: d.kode, nama: d.nama, sub: null, warna: d.tamu ? "bg-sky-500" : "bg-primary", menunggu: d.menunggu })),
+  ];
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label="Saring PT"
+            className="group flex h-9 min-w-0 max-w-full items-center gap-2 rounded-full border bg-card pr-2.5 pl-3 text-sm font-medium shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-expanded:bg-muted"
+          />
+        }
+      >
+        {aktif ? (
+          <span className={cn("size-2 shrink-0 rounded-full", aktif.tamu ? "bg-sky-500" : "bg-primary")} aria-hidden />
+        ) : (
+          <Building2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        )}
+        <span className="truncate">{aktif?.nama ?? semua}</span>
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={6} className="w-72">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Tampilkan antrean</DropdownMenuLabel>
+          {opsi.map((o, i) => (
+            <Fragment key={o.kode || "semua"}>
+              {i === 1 && <DropdownMenuSeparator />}
+              <DropdownMenuItem onClick={() => onChange(o.kode)} className="gap-2.5 py-2">
+                {o.kode ? (
+                  <span className={cn("ml-1 size-2 shrink-0 rounded-full", o.warna)} aria-hidden />
+                ) : (
+                  <Building2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                )}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{o.nama}</span>
+                  {o.sub && <span className="text-xs text-muted-foreground">Semua PT · {o.sub}</span>}
+                </span>
+                <span className="rounded-full bg-muted px-1.5 font-mono text-xs tabular-nums text-muted-foreground" title="Menunggu diperiksa">
+                  {o.menunggu}
+                </span>
+                <Check className={cn("size-4 shrink-0 text-primary", nilai !== o.kode && "invisible")} />
+              </DropdownMenuItem>
+            </Fragment>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function JudulBagian({ children, jumlah }: { children: React.ReactNode; jumlah: number }) {
   return (
     <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -472,33 +548,21 @@ export function InspeksiPanel({
   return (
     <div className="flex flex-col gap-5 bg-background px-4 pb-6">
       {/* Panel kontrol menempel di atas saat digulir. Baris pertama memberi
-          ruang kanan (pr-28) untuk tombol Tampilan & Akun yang melayang. */}
+          ruang kanan untuk tombol Tampilan & Akun yang melayang. */}
       <div className="sticky top-0 z-20 -mx-4 flex flex-col gap-2.5 border-b bg-background/95 px-4 pt-3 pb-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="flex h-9 items-center pr-28">
+        <div className="flex h-9 items-center pr-[6.25rem]">
           {daftarPt.length > 1 ? (
-            <label className="relative flex min-w-0 items-center">
-              <span className="sr-only">Saring PT</span>
-              <span
-                aria-hidden
-                className={cn(
-                  "pointer-events-none absolute left-3 size-2 rounded-full",
-                  !ptSaring ? "bg-foreground" : ptSaring === ptUtama ? "bg-primary" : "bg-sky-500"
-                )}
-              />
-              <select
-                value={ptSaring}
-                onChange={(e) => setPtSaring(e.target.value)}
-                className="h-9 min-w-0 max-w-full appearance-none truncate rounded-full border bg-card pr-8 pl-7 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <option value="">{NAMA_GERBANG_SATPAM[ptUtama] ?? "Semua PT"}</option>
-                {daftarPt.map(([kode, nama]) => (
-                  <option key={kode} value={kode}>
-                    {nama}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown aria-hidden className="pointer-events-none absolute right-3 size-4 text-muted-foreground" />
-            </label>
+            <PilihPt
+              nilai={ptSaring}
+              onChange={setPtSaring}
+              semua={NAMA_GERBANG_SATPAM[ptUtama] ?? "Semua PT"}
+              daftar={daftarPt.map(([kode, nama]) => ({
+                kode,
+                nama,
+                tamu: kode !== ptUtama,
+                menunggu: cards.filter((c) => c.pt === kode && !c.hangus).length,
+              }))}
+            />
           ) : (
             <span className="truncate text-sm font-medium">{NAMA_GERBANG_SATPAM[ptUtama] ?? daftarPt[0]?.[1] ?? ""}</span>
           )}
