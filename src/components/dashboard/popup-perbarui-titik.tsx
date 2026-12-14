@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Loader2, MapPinOff, MapPinned, Search } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatJarakM } from "@/lib/klasifikasi-berhenti";
 import { jarakMeter } from "@/lib/titik-mitra";
@@ -28,7 +28,8 @@ export interface PerbaruiTitikMitra {
 const BATAS_CARI = 7;
 
 // Popup Leaflet selalu berlatar putih (tidak ikut tema), jadi warna di sini
-// sengaja netral terang (gray-*), bukan token tema seperti bg-muted.
+// sengaja netral terang (gray-*), bukan token tema seperti bg-muted. Gaya
+// sengaja polos (teks, garis tipis) mengikuti popup peta lainnya.
 //
 // Popup titik singgah "Dugaan lokasi drop": kepala (chip + waktu, tujuan
 // dugaan, jarak ke pin) lalu — bila `perbarui` ada — pilih tujuan mana yang
@@ -53,22 +54,18 @@ export function PopupDugaanDrop({
   perbarui?: PerbaruiTitikMitra;
 }) {
   return (
-    <div className="w-64 text-gray-800">
-      <span
-        className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-        style={{ background: `${warna}18`, color: warna }}
-      >
-        <MapPinOff className="size-3" aria-hidden />
-        Dugaan lokasi drop
-      </span>
-      <p className="mt-1.5 pr-3 text-[15px] font-semibold leading-snug">
-        <span className="font-mono text-gray-400">#{dugaan.nomor}</span> {dugaan.nama}
-      </p>
-      <p className="mt-0.5 text-[12px] text-gray-500">
-        <span className="font-mono tabular-nums">{waktu}</span> · singgah{" "}
-        <strong className="font-semibold text-gray-700">{formatJarakM(jarakPinM)}</strong> dari pin
-      </p>
-      {perbarui && <PilihMitra lat={lat} lng={lng} bawaanId={dugaan.id} warna={warna} perbarui={perbarui} />}
+    <div className="w-64 text-[12px] leading-snug text-gray-800">
+      <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
+        <span aria-hidden className="size-2 rounded-full" style={{ background: warna }} />
+        Dugaan lokasi drop · <span className="tabular-nums">{waktu}</span>
+      </div>
+      <div className="mt-0.5 pr-3 text-[14px] font-semibold">
+        {dugaan.nomor}. {dugaan.nama}
+      </div>
+      <div className="text-gray-600">
+        Armada singgah <span className="tabular-nums">{formatJarakM(jarakPinM)}</span> dari pin mitra.
+      </div>
+      {perbarui && <PilihMitra lat={lat} lng={lng} bawaanId={dugaan.id} perbarui={perbarui} />}
     </div>
   );
 }
@@ -87,13 +84,11 @@ function PilihMitra({
   lat,
   lng,
   bawaanId,
-  warna,
   perbarui,
 }: {
   lat: number;
   lng: number;
   bawaanId: number;
-  warna: string;
   perbarui: PerbaruiTitikMitra;
 }) {
   const [mode, setMode] = useState<"jadwal" | "lain">("jadwal");
@@ -150,13 +145,8 @@ function PilihMitra({
 
   if (tersimpan != null) {
     return (
-      <div className="mt-3 flex items-start gap-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[12px] text-emerald-800">
-        <span className="mt-px flex size-4 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-          <Check className="size-3" aria-hidden />
-        </span>
-        <span>
-          Titik <strong>{tersimpan}</strong> dipindah ke sini. Berlaku mulai pengiriman berikutnya.
-        </span>
+      <div className="mt-2 border-t border-gray-200 pt-2 text-emerald-700">
+        Titik <span className="font-semibold">{tersimpan}</span> sudah dipindah ke sini. Berlaku mulai pengiriman berikutnya.
       </div>
     );
   }
@@ -168,56 +158,51 @@ function PilihMitra({
   };
 
   return (
-    <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50/70">
-      <div className="px-2.5 pt-2 text-[11px] font-semibold text-gray-600">Sebenarnya ini lokasi mitra</div>
-      <div role="tablist" aria-label="Sumber daftar mitra" className="mx-2 mt-1.5 grid grid-cols-2 gap-0.5 rounded-md bg-gray-200/70 p-0.5">
-        {(
-          [
-            ["jadwal", `Di pengiriman ini · ${daftarJadwal.length}`],
-            ["lain", "Mitra lain"],
-          ] as const
-        ).map(([m, label]) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={mode === m}
-            disabled={menyimpan}
-            onClick={() => gantiMode(m)}
-            className={cn(
-              "rounded px-1.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-violet-500",
-              mode === m ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-800"
-            )}
-          >
-            {label}
-          </button>
-        ))}
+    <div className="mt-2 border-t border-gray-200 pt-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-medium">Titik ini milik</span>
+        <span role="tablist" aria-label="Sumber daftar mitra" className="flex gap-2 text-[11px]">
+          {(
+            [
+              ["jadwal", "Pengiriman ini"],
+              ["lain", "Mitra lain"],
+            ] as const
+          ).map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              disabled={menyimpan}
+              onClick={() => gantiMode(m)}
+              className={cn(
+                "underline-offset-2 focus-visible:outline-2 focus-visible:outline-gray-400",
+                mode === m ? "font-semibold text-gray-900 underline decoration-2" : "text-gray-500 hover:text-gray-800 hover:underline"
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
       </div>
       {(mode === "lain" || daftarJadwal.length >= BATAS_CARI) && (
-        <label className="mx-2 mt-1.5 flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2 focus-within:border-violet-400">
-          {memuatLain ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-gray-400" aria-hidden />
-          ) : (
-            <Search className="size-3.5 shrink-0 text-gray-400" aria-hidden />
-          )}
-          <span className="sr-only">Cari mitra</span>
-          <input
-            key={mode}
-            autoFocus={mode === "lain"}
-            value={cari}
-            onChange={(e) => setCari(e.target.value)}
-            placeholder={mode === "jadwal" ? `Cari di ${daftarJadwal.length} tujuan…` : "Ketik nama mitra…"}
-            className="h-7 min-w-0 flex-1 bg-transparent text-[12px] text-gray-800 outline-none placeholder:text-gray-400"
-          />
-        </label>
+        <input
+          key={mode}
+          autoFocus={mode === "lain"}
+          value={cari}
+          onChange={(e) => setCari(e.target.value)}
+          aria-label="Cari mitra"
+          placeholder={mode === "jadwal" ? `Cari di ${daftarJadwal.length} tujuan` : "Ketik nama mitra"}
+          className="mt-1.5 h-7 w-full rounded-sm border border-gray-300 bg-white px-2 text-[12px] text-gray-800 outline-none placeholder:text-gray-400 focus:border-gray-500"
+        />
       )}
-      <div role="radiogroup" aria-label="Pilih mitra untuk titik ini" className="mt-1 max-h-36 min-h-12 overflow-y-auto px-1 pb-1">
+      <div role="radiogroup" aria-label="Pilih mitra untuk titik ini" className="mt-1 max-h-36 overflow-y-auto border-y border-gray-200">
         {baris.length === 0 && (
-          <p className="px-2 py-3 text-center text-[11px] text-gray-400">
+          <p className="py-2.5 text-center text-[11px] text-gray-400">
             {mode === "jadwal"
               ? "Tidak ada tujuan yang cocok."
               : kata.length < 2
-                ? "Ketik minimal 2 huruf nama mitra."
+                ? "Ketik minimal 2 huruf."
                 : memuatLain
                   ? "Mencari…"
                   : "Mitra tidak ditemukan."}
@@ -233,54 +218,43 @@ function PilihMitra({
               aria-checked={aktif}
               disabled={menyimpan}
               onClick={() => setPilih(mode === "jadwal" ? { jenis: "jadwal", id: Number(t.kunci) } : { jenis: "lain", id: t.kunci })}
-              className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12px] transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-violet-500"
-              style={aktif ? { background: "white", boxShadow: `inset 0 0 0 1px ${warna}55` } : undefined}
+              className={cn(
+                "flex w-full items-baseline gap-1.5 border-b border-gray-100 px-1 py-1 text-left last:border-b-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-gray-400",
+                aktif ? "bg-gray-100" : "hover:bg-gray-50"
+              )}
             >
-              <span
-                aria-hidden
-                className="flex size-3.5 shrink-0 items-center justify-center rounded-full border-2 bg-white"
-                style={{ borderColor: aktif ? warna : "#d1d5db" }}
-              >
-                {aktif && <span className="size-1.5 rounded-full" style={{ background: warna }} />}
+              <span className="w-3 shrink-0 text-center text-gray-900">{aktif ? <Check className="inline size-3" aria-hidden /> : null}</span>
+              {t.nomor != null && <span className="w-5 shrink-0 text-right tabular-nums text-gray-400">{t.nomor}.</span>}
+              <span className="min-w-0 flex-1 truncate">
+                <span className={aktif ? "font-semibold text-gray-900" : "text-gray-700"}>{t.nama}</span>
+                {t.sub && <span className="text-gray-400"> · {t.sub}</span>}
               </span>
-              {t.nomor != null && <span className="w-6 shrink-0 font-mono text-[11px] tabular-nums text-gray-400">#{t.nomor}</span>}
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className={cn("truncate", aktif ? "font-semibold" : "text-gray-700")} style={aktif ? { color: warna } : undefined}>
-                  {t.nama}
-                </span>
-                {t.sub && <span className="truncate text-[10px] text-gray-400">{t.sub}</span>}
-              </span>
-              <span className={cn("shrink-0 font-mono text-[11px] tabular-nums", t.jarak == null ? "italic text-gray-400" : "text-gray-500")}>
-                {t.jarak != null ? formatJarakM(t.jarak) : "tanpa pin"}
+              <span className={cn("shrink-0 tabular-nums", t.jarak == null ? "text-gray-400" : "text-gray-500")}>
+                {t.jarak != null ? formatJarakM(t.jarak) : "—"}
               </span>
             </button>
           );
         })}
       </div>
-      <div className="border-t border-gray-200 p-2">
-        <button
-          type="button"
-          disabled={menyimpan || !siapSimpan}
-          onClick={async () => {
-            if (!siapSimpan || namaPilih == null) return;
-            setMenyimpan(true);
-            const ok =
-              pilih.jenis === "jadwal" ? await perbarui.simpan(pilih.id, lat, lng) : await perbarui.simpanMitraLain(pilih.id, lat, lng);
-            setMenyimpan(false);
-            if (ok) setTersimpan(namaPilih);
-          }}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] font-semibold text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500"
-          style={{ background: warna }}
-        >
-          {menyimpan ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <MapPinned className="size-3.5" aria-hidden />}
-          <span className="truncate">
-            {menyimpan ? "Menyimpan…" : siapSimpan ? "Pindahkan titik ke sini" : "Pilih mitra dulu"}
-          </span>
-        </button>
-        <p className="mt-1 text-center text-[10px] text-gray-400">
-          {pilih.jenis === "lain" && mode === "lain" ? "Titik utama mitra · tercatat di riwayat titik" : "Tercatat di riwayat titik mitra"}
-        </p>
-      </div>
+      <button
+        type="button"
+        disabled={menyimpan || !siapSimpan}
+        onClick={async () => {
+          if (!siapSimpan || namaPilih == null) return;
+          setMenyimpan(true);
+          const ok =
+            pilih.jenis === "jadwal" ? await perbarui.simpan(pilih.id, lat, lng) : await perbarui.simpanMitraLain(pilih.id, lat, lng);
+          setMenyimpan(false);
+          if (ok) setTersimpan(namaPilih);
+        }}
+        className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-sm bg-gray-900 px-2 text-[12px] font-medium text-white hover:bg-gray-700 disabled:bg-gray-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500"
+      >
+        {menyimpan && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+        <span className="truncate">{menyimpan ? "Menyimpan…" : siapSimpan ? `Pindahkan titik ${namaPilih} ke sini` : "Pilih mitra"}</span>
+      </button>
+      <p className="mt-1 text-[10px] text-gray-400">
+        {pilih.jenis === "lain" && mode === "lain" ? "Mengganti titik utama mitra. " : ""}Perubahan tercatat di riwayat titik mitra.
+      </p>
     </div>
   );
 }
