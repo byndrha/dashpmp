@@ -16,6 +16,7 @@ import {
   type VehicleCheckRow,
 } from "@/lib/vehicle-check-types";
 import { AppError } from "@/lib/action-result";
+import { JADWAL_SUDAH_JALAN_SQL } from "@/lib/queries/jadwal-sudah-jalan";
 import { SUMBER_TIBA_SQL, catatTibaOtomatisSebelumnya } from "@/lib/queries/pengiriman-tiba";
 
 // Re-exported so existing server-side importers (upload route, server
@@ -126,6 +127,15 @@ export async function createVehicleCheck(input: {
     const jadwalStatus = (jadwal.recordset[0] as { Status: string } | undefined)?.Status;
     if (jadwalStatus !== "Terbit") {
       throw new AppError("Cek kendaraan hanya dapat diisi untuk keberangkatan yang sudah Terbit.");
+    }
+
+    if (input.tipe === "BERANGKAT") {
+      const jalan = await new sql.Request(transaction)
+        .input("jadwalId", sql.Int, input.jadwalId)
+        .query(`SELECT 1 AS Ya FROM DashboardPengirimanJadwal j WHERE j.JadwalID = @jadwalId AND ${JADWAL_SUDAH_JALAN_SQL}`);
+      if (jalan.recordset.length > 0) {
+        throw new AppError("Armada pengiriman ini sudah berangkat tanpa inspeksi — inspeksi dianggap hangus.");
+      }
     }
 
     const existing = await new sql.Request(transaction)

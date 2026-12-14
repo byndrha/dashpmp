@@ -4,6 +4,7 @@ import { requireSatpam } from "@/lib/require-access";
 import { ptBalokUntukSatpam } from "@/lib/satpam-antrean-gabungan";
 import { getKepalaRitBalok, teksMuatanFisik } from "@/lib/queries/satpam-inspeksi-balok";
 import { LiveInspeksiClient } from "@/components/satpam-app/live-inspeksi-client";
+import { InspeksiHangus } from "@/components/satpam-app/inspeksi-hangus";
 import type { VehicleCheckTipe } from "@/lib/vehicle-check-types";
 
 export const metadata: Metadata = { title: "Inspeksi" };
@@ -28,6 +29,7 @@ export default async function InspeksiBalokPage({
 
   const rit = await getKepalaRitBalok(ptSah.kode, ritId);
   if (!rit) notFound();
+  if (tipe === "BERANGKAT" && rit.hangus) return <InspeksiHangus plat={rit.plat} />;
   // Kedatangan dibandingkan dengan jumlah yang tercatat saat berangkat.
   const fisik = rit.muatan.kecil + rit.muatan.besar; // fisik-sengaja
   const harap = tipe === "DATANG" ? (rit.muatanBerangkat ?? fisik) : fisik;

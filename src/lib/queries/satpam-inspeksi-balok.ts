@@ -54,6 +54,8 @@ export interface RitSatpamBalok {
   muatan: MuatanFisik;
   /** Drop terjauh dari pabrik; `pasti` false = belum ada pin, hanya wilayah tujuan. */
   lokasiTerjauh: { label: string; pasti: boolean } | null;
+  /** Berangkat: sudah jalan tanpa Cek Berangkat (inspeksi hangus). */
+  hangus: boolean;
   /** Kedatangan: jumlah balok fisik yang dicatat saat Cek Berangkat. */
   muatanTercatat: number | null;
   selesaiMuat: boolean;
@@ -99,6 +101,7 @@ function keRit(
   lokasiTerjauh: RitSatpamBalok["lokasiTerjauh"] = null
 ): RitSatpamBalok {
   return {
+    hangus: false,
     lokasiTerjauh,
     ritId: r.id,
     nomor: r.nomor,
@@ -117,6 +120,17 @@ function keRit(
 // 21.00 WIB) yang belum Cek Berangkat. Kedatangan: sudah Cek Berangkat dalam
 // 3 hari terakhir, belum Cek Datang (lokasi pabrik Es Balok belum tersimpan,
 // jadi tiba di pabrik belum bisa dideteksi otomatis).
+// Rit yang sudah jalan TANPA Cek Berangkat = inspeksi hangus (keputusan user
+// 2026-12-14): tidak masuk antrean dan tidak bisa diinspeksi lagi. Bukti
+// sudah jalan: retur rit itu sudah dicatat di ERP (truk sudah kembali), atau
+// rit berikutnya kendaraan yang sama sudah Cek Berangkat. Status 3 ERP BUKAN
+// bukti — terverifikasi 2026-12-14 diisi malam sebelumnya saat jadwal
+// disusun, jauh sebelum truk berangkat.
+function ritSudahJalan(rit: RitBalok, ritKendaraan: RitBalok[], sudahBerangkat: (id: string) => boolean): boolean {
+  if (rit.pesanan.some((p) => p.returKecil + p.returBesar > 0)) return true;
+  return ritKendaraan.some((r) => r.id !== rit.id && r.nomor > rit.nomor && sudahBerangkat(r.id));
+}
+
 export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: string): Promise<AntreanBalok> {
   const pool = await getCompanyPool(kode, "utama");
   const sejak = new Date(Date.now() - 3 * 24 * 3600_000);
@@ -149,7 +163,9 @@ export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: strin
     if (/ambil\s*sendiri/i.test(k.nama)) continue;
     for (const r of k.rit) {
       if (cek.get(r.id)?.berangkat) continue;
-      berangkat.push(keRit(r, k.id, k.nama, selesaiMuat.has(r.id), null, dropTerjauh(r.pesanan, papan.pin, pabrik)));
+      const rit = keRit(r, k.id, k.nama, selesaiMuat.has(r.id), null, dropTerjauh(r.pesanan, papan.pin, pabrik));
+      rit.hangus = ritSudahJalan(r, k.rit, (id) => !!cek.get(id)?.berangkat);
+      berangkat.push(rit);
     }
   }
   berangkat.sort((a, b) => Number(b.selesaiMuat) - Number(a.selesaiMuat) || a.nomor.localeCompare(b.nomor));
@@ -183,6 +199,7 @@ export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: strin
         kernet: typeof j.Kernet === "string" ? j.Kernet.trim() || null : null,
         muatan: { kecil: 0, besar: 0 },
         lokasiTerjauh: null,
+        hangus: false,
         muatanTercatat: cek.get(id)!.muatan ?? null,
         selesaiMuat: true,
         berangkatPada: cek.get(id)!.berangkat!.toISOString(),
@@ -238,6 +255,8 @@ export interface KepalaRitBalok {
   muatan: MuatanFisik;
   muatanBerangkat: number | null;
   sudahCek: VehicleCheckTipe[];
+  /** Sudah jalan tanpa Cek Berangkat → inspeksi hangus, tidak bisa diisi. */
+  hangus: boolean;
 }
 
 // Kepala halaman inspeksi satu rit + muatan fisiknya (detail pesanan).
@@ -256,12 +275,19 @@ export async function getKepalaRitBalok(kode: KodeEsBalok, ritId: string): Promi
   if (!j) return null;
   const tanggal = (j.Tanggal as Date).toISOString().slice(0, 10);
   const papan = await getPapanBalok(kode, tanggal);
-  const rit = papan.kendaraan.flatMap((k) => k.rit).find((r) => r.id === ritId);
-  const cek = await pool
-    .request()
-    .input("id", sql.VarChar(16), ritId)
-    .query(`SELECT Tipe, MuatanQty FROM DashboardVehicleCheckBalok WHERE PenjadwalanID = @id`);
-  const baris = cek.recordset as { Tipe: VehicleCheckTipe; MuatanQty: number }[];
+  const kendaraan = papan.kendaraan.find((k) => k.rit.some((r) => r.id === ritId));
+  const rit = kendaraan?.rit.find((r) => r.id === ritId);
+  const idRit = kendaraan?.rit.map((r) => r.id) ?? [ritId];
+  const reqCek = pool.request();
+  const param = idRit.map((id, i) => {
+    reqCek.input(`r${i}`, sql.VarChar(16), id);
+    return `@r${i}`;
+  });
+  const cekSemua = (
+    await reqCek.query(`SELECT PenjadwalanID, Tipe, MuatanQty FROM DashboardVehicleCheckBalok WHERE PenjadwalanID IN (${param.join(",")})`)
+  ).recordset as { PenjadwalanID: string; Tipe: VehicleCheckTipe; MuatanQty: number }[];
+  const baris = cekSemua.filter((b) => b.PenjadwalanID === ritId);
+  const sudahBerangkat = (id: string) => cekSemua.some((b) => b.PenjadwalanID === id && b.Tipe === "BERANGKAT");
   const noDokumen = String(j.NoDokumen ?? "");
   return {
     ritId,
@@ -272,6 +298,7 @@ export async function getKepalaRitBalok(kode: KodeEsBalok, ritId: string): Promi
     muatan: rit ? muatanFisikRit(rit.pesanan) : { kecil: 0, besar: 0 },
     muatanBerangkat: baris.find((b) => b.Tipe === "BERANGKAT")?.MuatanQty ?? null,
     sudahCek: baris.map((b) => b.Tipe),
+    hangus: !sudahBerangkat(ritId) && !!rit && !!kendaraan && ritSudahJalan(rit, kendaraan.rit, sudahBerangkat),
   };
 }
 

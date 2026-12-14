@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Loader2, MapPin, Navigation, User } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Ban, ChevronDown, ChevronRight, Loader2, MapPin, Navigation, User } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatTime } from "@/lib/format";
 import type { SatpamInspectionCard, SatpamTimelineEntry } from "@/lib/queries/satpam-inspection";
@@ -159,7 +159,12 @@ function TombolPosisi({ card, plat }: { card: SatpamInspectionCard; plat: string
           {pesan && <p className="text-sm text-muted-foreground">{pesan}</p>}
           {posisi && (
             <div className="flex flex-col gap-3">
-              <PetaPosisiArmada lat={posisi.latitude} lng={posisi.longitude} />
+              <PetaPosisiArmada
+                lat={posisi.latitude}
+                lng={posisi.longitude}
+                heading={posisi.heading}
+                usang={posisi.usang}
+              />
               <div className="space-y-1 text-sm">
                 <p className="font-medium">{posisi.lokasi ?? `${posisi.latitude.toFixed(5)}, ${posisi.longitude.toFixed(5)}`}</p>
                 <p className="text-muted-foreground">
@@ -191,7 +196,7 @@ function TombolPosisi({ card, plat }: { card: SatpamInspectionCard; plat: string
 function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: boolean }) {
   const router = useRouter();
   const [membuka, setMembuka] = useState(false);
-  const siap = card.status === "Terbit";
+  const siap = card.status === "Terbit" && !card.hangus;
   const plat = card.vehicleNo && card.vehicleNo !== card.armadaNama ? card.vehicleNo : card.armadaNama;
   const julukan = plat !== card.armadaNama ? card.armadaNama : null;
   const waktu = card.tipe === "DATANG" && card.jamEstimasiKedatangan ? card.jamEstimasiKedatangan : card.jamJadwal;
@@ -280,6 +285,11 @@ function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: bool
               <span aria-hidden className="pointer-events-none flex items-center rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">
                 {membuka ? <Loader2 className="size-3.5 animate-spin" /> : "Periksa"}
                 {!membuka && <ChevronRight className="-mr-1 size-3.5" />}
+              </span>
+            ) : card.hangus ? (
+              <span className="flex items-center gap-1 rounded-full bg-destructive/10 px-2.5 py-1.5 text-xs font-medium text-destructive">
+                <Ban className="size-3.5" />
+                Hangus
               </span>
             ) : (
               <span className="rounded-full border px-2.5 py-1.5 text-xs font-medium text-muted-foreground">Masih dimuat</span>
@@ -449,12 +459,13 @@ export function InspeksiPanel({
   const cocokPt = (pt: string) => !ptSaring || pt === ptSaring;
   const tampil = cards.filter((c) => cocokPt(c.pt));
   const jumlah: Record<Arah, number> = {
-    BERANGKAT: tampil.filter((c) => c.tipe === "BERANGKAT").length,
-    DATANG: tampil.filter((c) => c.tipe === "DATANG").length,
+    BERANGKAT: tampil.filter((c) => c.tipe === "BERANGKAT" && !c.hangus).length,
+    DATANG: tampil.filter((c) => c.tipe === "DATANG" && !c.hangus).length,
   };
   const diArah = tampil.filter((c) => c.tipe === arah);
-  const siap = diArah.filter((c) => c.status === "Terbit");
-  const dimuat = diArah.filter((c) => c.status !== "Terbit");
+  const siap = diArah.filter((c) => c.status === "Terbit" && !c.hangus);
+  const dimuat = diArah.filter((c) => c.status !== "Terbit" && !c.hangus);
+  const hangus = diArah.filter((c) => c.hangus);
   const riwayat = timeline.filter((t) => cocokPt(t.pt));
 
   return (
@@ -508,6 +519,23 @@ export function InspeksiPanel({
             <KartuKendaraan key={`${c.pt}-${c.ritId ?? c.jadwalId}-${c.tipe}`} card={c} tamu={c.pt !== ptUtama} />
           ))}
         </section>
+      )}
+
+      {hangus.length > 0 && (
+        // Berangkat tanpa Cek Berangkat: tetap terlihat, dilipat secara bawaan.
+        <details className="group flex flex-col">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <ChevronDown className="size-3.5 -rotate-90 transition-transform group-open:rotate-0 motion-reduce:transition-none" />
+            Hangus · berangkat tanpa inspeksi
+            <span className="font-mono tabular-nums">{hangus.length}</span>
+            <span className="h-px flex-1 bg-border" aria-hidden />
+          </summary>
+          <div className="mt-2.5 flex flex-col gap-2.5">
+            {hangus.map((c) => (
+              <KartuKendaraan key={`${c.pt}-${c.ritId ?? c.jadwalId}-${c.tipe}`} card={c} tamu={c.pt !== ptUtama} />
+            ))}
+          </div>
+        </details>
       )}
 
       <section className="flex flex-col gap-1" aria-label="Riwayat hari ini">

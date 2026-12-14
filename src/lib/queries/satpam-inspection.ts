@@ -2,6 +2,7 @@ import { getPool, sql } from "@/lib/db";
 import type { VehicleCheckTipe } from "@/lib/vehicle-check-types";
 import { JADWAL_KANTONG_10KG_EXPR, JADWAL_KANTONG_5KG_EXPR, estimateTravelMinutesForJadwal } from "@/lib/queries/pengiriman-jadwal";
 import { getPabrikLocation } from "@/lib/queries/pabrik-location";
+import { JADWAL_SUDAH_JALAN_SQL } from "@/lib/queries/jadwal-sudah-jalan";
 
 export interface SatpamInspectionCard {
   // Antrean gabungan lintas PT (lihat satpam-antrean-gabungan.ts): PT
@@ -22,6 +23,8 @@ export interface SatpamInspectionCard {
    * belum ada pin lokasi mitra, label berisi wilayah tujuan saja.
    */
   lokasiTerjauh: { label: string; pasti: boolean } | null;
+  /** Sudah berangkat tanpa Cek Berangkat — tidak bisa diinspeksi, tampil di bagian Hangus. */
+  hangus: boolean;
   jadwalId: number;
   armadaNama: string;
   vehicleNo: string | null;
@@ -63,6 +66,7 @@ interface RawInspectionRow {
   JamAktualBerangkat: Date | null;
   DurasiMenit: number | null;
   Status: "Draft" | "Terbit";
+  Hangus: boolean;
   Qty10KG: number;
   Qty5KG: number;
   QtyRetur10KG: number;
@@ -112,7 +116,9 @@ const INSPECTION_ROW_SELECT = `
       WHERE jd.JadwalID = j.JadwalID AND jd.IsDeleted = 0
     ) AS QtyRetur5KG,
     vcb.VehicleCheckID AS BerangkatCheckID,
-    vcd.VehicleCheckID AS DatangCheckID
+    vcd.VehicleCheckID AS DatangCheckID,
+    -- Sudah jalan tanpa Cek Berangkat = inspeksi hangus (lihat jadwal-sudah-jalan.ts).
+    CAST(CASE WHEN vcb.VehicleCheckID IS NULL AND ${JADWAL_SUDAH_JALAN_SQL} THEN 1 ELSE 0 END AS bit) AS Hangus
   FROM DashboardPengirimanJadwal j
   JOIN DashboardArmada a ON a.ArmadaID = j.ArmadaID AND a.IsDeleted = 0
   LEFT JOIN ExpeditionDetail ed ON ed.ExpeditionDetailID = a.ExpeditionDetailID AND ed.IsDeleted = 0
@@ -149,6 +155,7 @@ function toCard(
     status: r.Status,
     tipe,
     hasCheck,
+    hangus: tipe === "BERANGKAT" && Boolean(r.Hangus),
     qtyRetur10KG,
     qtyRetur5KG,
   };

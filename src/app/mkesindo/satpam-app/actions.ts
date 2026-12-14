@@ -230,6 +230,9 @@ export async function createVehicleCheckBalokAction(
     if (rit.sudahCek.includes(input.tipe)) {
       throw new AppError(input.tipe === "BERANGKAT" ? "Cek Berangkat rit ini sudah dicatat." : "Cek Datang rit ini sudah dicatat.");
     }
+    if (input.tipe === "BERANGKAT" && rit.hangus) {
+      throw new AppError("Armada pengiriman ini sudah berangkat tanpa inspeksi — inspeksi dianggap hangus.");
+    }
     if (input.tipe === "DATANG" && !rit.sudahCek.includes("BERANGKAT")) {
       throw new AppError("Cek Datang hanya bisa setelah Cek Berangkat.");
     }
@@ -268,6 +271,9 @@ export interface PosisiArmadaSatpam {
   longitude: number;
   recordedAt: string;
   speedKmh: number | null;
+  heading: number | null;
+  /** Posisi terakhir lebih dari 15 menit lalu (ikon armada abu-abu). */
+  usang: boolean;
   lokasi: string | null;
   mesin: boolean | null;
 }
@@ -300,6 +306,8 @@ export async function getPosisiArmadaSatpamAction(pt: string, plat: string): Pro
       longitude: v.longitude,
       recordedAt: v.recordedAt,
       speedKmh: v.speedKmh,
+      heading: v.heading,
+      usang: Date.now() - Date.parse(v.recordedAt) > 15 * 60_000,
       lokasi: v.rincian.lokasi,
       mesin: v.rincian.mesin,
     };
