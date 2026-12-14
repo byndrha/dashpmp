@@ -8,6 +8,7 @@
 import { sql } from "@/lib/db";
 import { getCompanyPool } from "@/lib/db-company";
 import { getPapanBalok, type RitBalok } from "@/lib/queries/papan-pengiriman-es-balok";
+import { muatPapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
 import type { KodeEsBalok, PesananBalok } from "@/lib/queries/pemesanan-es-balok";
 import { getPabrikLocation } from "@/lib/queries/pabrik-location";
 import { haversineKm } from "@/lib/route-estimate";
@@ -121,21 +122,42 @@ function keRit(
 // 3 hari terakhir, belum Cek Datang (lokasi pabrik Es Balok belum tersimpan,
 // jadi tiba di pabrik belum bisa dideteksi otomatis).
 // Rit yang sudah jalan TANPA Cek Berangkat = inspeksi hangus (keputusan user
-// 2026-12-14): tidak masuk antrean dan tidak bisa diinspeksi lagi. Bukti
-// sudah jalan: retur rit itu sudah dicatat di ERP (truk sudah kembali), atau
-// rit berikutnya kendaraan yang sama sudah Cek Berangkat. Status 3 ERP BUKAN
-// bukti — terverifikasi 2026-12-14 diisi malam sebelumnya saat jadwal
-// disusun, jauh sebelum truk berangkat.
-function ritSudahJalan(rit: RitBalok, ritKendaraan: RitBalok[], sudahBerangkat: (id: string) => boolean): boolean {
+// 2026-12-14): tidak bisa diinspeksi lagi, tampil di bagian Hangus. Bukti
+// sudah jalan (salah satu):
+//  - GPS: truk sudah keluar pabrik untuk rit ini. Rit ke-n kendaraan itu
+//    dipasangkan dengan perjalanan keluar-pabrik ke-n tanggal itu — aturan
+//    yang sama dengan timeline Papan Pengiriman (susunBlok).
+//  - retur rit itu sudah dicatat di ERP (truk sudah kembali);
+//  - rit berikutnya kendaraan yang sama sudah Cek Berangkat.
+// Status 3 ERP BUKAN bukti — terverifikasi 2026-12-14 diisi malam sebelumnya
+// saat jadwal disusun, jauh sebelum truk berangkat.
+function ritSudahJalan(
+  rit: RitBalok,
+  ritKendaraan: RitBalok[],
+  jumlahKeluarGps: number,
+  sudahBerangkat: (id: string) => boolean
+): boolean {
+  if (ritKendaraan.indexOf(rit) < jumlahKeluarGps) return true;
   if (rit.pesanan.some((p) => p.returKecil + p.returBesar > 0)) return true;
   return ritKendaraan.some((r) => r.id !== rit.id && r.nomor > rit.nomor && sudahBerangkat(r.id));
+}
+
+// Papan + perjalanan GPS keluar-pabrik per kendaraan. GPS gagal → papan
+// tanpa perjalanan (aturan hangus GPS tidak berlaku, tidak salah hangus).
+async function papanDenganPerjalanan(kode: KodeEsBalok, tanggalISO: string) {
+  try {
+    return await muatPapanEsBalok(kode, tanggalISO, true, false);
+  } catch (err) {
+    console.warn(`[satpam] jejak GPS ${kode} gagal:`, err instanceof Error ? err.message : err);
+    return { ...(await getPapanBalok(kode, tanggalISO)), perjalanan: {} as Record<string, unknown[]> };
+  }
 }
 
 export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: string): Promise<AntreanBalok> {
   const pool = await getCompanyPool(kode, "utama");
   const sejak = new Date(Date.now() - 3 * 24 * 3600_000);
   const [papan, cekRes, muatRes, pabrikLok] = await Promise.all([
-    getPapanBalok(kode, tanggalISO),
+    papanDenganPerjalanan(kode, tanggalISO),
     pool
       .request()
       .input("sejak", sql.DateTime, sejak)
@@ -164,7 +186,7 @@ export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: strin
     for (const r of k.rit) {
       if (cek.get(r.id)?.berangkat) continue;
       const rit = keRit(r, k.id, k.nama, selesaiMuat.has(r.id), null, dropTerjauh(r.pesanan, papan.pin, pabrik));
-      rit.hangus = ritSudahJalan(r, k.rit, (id) => !!cek.get(id)?.berangkat);
+      rit.hangus = ritSudahJalan(r, k.rit, papan.perjalanan[k.id]?.length ?? 0, (id) => !!cek.get(id)?.berangkat);
       berangkat.push(rit);
     }
   }
@@ -274,7 +296,7 @@ export async function getKepalaRitBalok(kode: KodeEsBalok, ritId: string): Promi
   const j = kepala.recordset[0] as Record<string, unknown> | undefined;
   if (!j) return null;
   const tanggal = (j.Tanggal as Date).toISOString().slice(0, 10);
-  const papan = await getPapanBalok(kode, tanggal);
+  const papan = await papanDenganPerjalanan(kode, tanggal);
   const kendaraan = papan.kendaraan.find((k) => k.rit.some((r) => r.id === ritId));
   const rit = kendaraan?.rit.find((r) => r.id === ritId);
   const idRit = kendaraan?.rit.map((r) => r.id) ?? [ritId];
@@ -298,7 +320,11 @@ export async function getKepalaRitBalok(kode: KodeEsBalok, ritId: string): Promi
     muatan: rit ? muatanFisikRit(rit.pesanan) : { kecil: 0, besar: 0 },
     muatanBerangkat: baris.find((b) => b.Tipe === "BERANGKAT")?.MuatanQty ?? null,
     sudahCek: baris.map((b) => b.Tipe),
-    hangus: !sudahBerangkat(ritId) && !!rit && !!kendaraan && ritSudahJalan(rit, kendaraan.rit, sudahBerangkat),
+    hangus:
+      !sudahBerangkat(ritId) &&
+      !!rit &&
+      !!kendaraan &&
+      ritSudahJalan(rit, kendaraan.rit, papan.perjalanan[kendaraan.id]?.length ?? 0, sudahBerangkat),
   };
 }
 

@@ -19,7 +19,7 @@ import { currentEskristalKode } from "@/lib/tenant-request";
 import { eskristalKode } from "@/lib/tenant";
 import { perusahaanIdDari } from "@/lib/gps-es-balok-handlers";
 import { syncEsBalokGps, syncVehicleGpsPositions } from "@/lib/gps-providers/sync";
-import { normalizePlate } from "@/lib/gps-providers/types";
+import { intiPlat } from "@/lib/papan-pengiriman-es-balok-handlers";
 import { getLatestVehiclePositions } from "@/lib/queries/armada-gps";
 import { getCekBalok, getKepalaRitBalok, simpanCekBalok } from "@/lib/queries/satpam-inspeksi-balok";
 import {
@@ -298,8 +298,8 @@ export async function getPosisiArmadaSatpamAction(pt: string, plat: string): Pro
     } catch (err) {
       console.warn("[satpam] sinkron GPS gagal:", err instanceof Error ? err.message : err);
     }
-    const kunci = normalizePlate(plat);
-    const v = (await getLatestVehiclePositions(perusahaanId)).find((p) => normalizePlate(p.plateRaw) === kunci);
+    const kunci = intiPlat(plat);
+    const v = (await getLatestVehiclePositions(perusahaanId)).find((p) => intiPlat(p.plateRaw) === kunci);
     if (!v) return null;
     return {
       latitude: v.latitude,

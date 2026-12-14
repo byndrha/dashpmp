@@ -9,11 +9,10 @@ import { currentEskristalKode } from "@/lib/tenant-request";
 import { eskristalKode } from "@/lib/tenant";
 import { getSatpamInspectionList, getSatpamTimeline, type SatpamInspectionCard, type SatpamTimelineEntry } from "@/lib/queries/satpam-inspection";
 import { getAntreanSatpamBalok, getRiwayatSatpamBalok, teksMuatanFisik } from "@/lib/queries/satpam-inspeksi-balok";
-import { tanggalPapanBawaan } from "@/lib/papan-pengiriman-es-balok-handlers";
+import { intiPlat, tanggalPapanBawaan } from "@/lib/papan-pengiriman-es-balok-handlers";
 import { NAMA_PT_ESKRISTAL, PT_BALOK_SATPAM } from "@/lib/satpam-lintas-pt";
 import { perusahaanIdDari } from "@/lib/gps-es-balok-handlers";
 import { getLatestVehiclePositions } from "@/lib/queries/armada-gps";
-import { normalizePlate } from "@/lib/gps-providers/types";
 
 export interface AntreanSatpam {
   cards: SatpamInspectionCard[];
@@ -132,13 +131,14 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
   timeline.sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
 
   // Armada ber-GPS: plat ada di posisi GPS tersimpan PT itu (baca Postgres
-  // saja, tanpa sinkron ke provider). Gagal → tombol Posisi disembunyikan.
+  // saja, tanpa sinkron ke provider). intiPlat: alias SoloFleet sering diberi
+  // catatan ("AE 9791 US (sblmnya 9802)"). Gagal → tombol Posisi disembunyikan.
   const kodePt = [...new Set(cards.map((c) => c.pt))];
   const platGps = await Promise.all(
     kodePt.map(async (kode) => {
       try {
         const posisi = await getLatestVehiclePositions(await perusahaanIdDari(kode));
-        return [kode, new Set(posisi.map((p) => normalizePlate(p.plateRaw)))] as const;
+        return [kode, new Set(posisi.map((p) => intiPlat(p.plateRaw)))] as const;
       } catch (err) {
         console.warn(`[satpam] daftar GPS ${kode} gagal:`, err instanceof Error ? err.message : err);
         return [kode, new Set<string>()] as const;
@@ -148,7 +148,7 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
   const gpsPerPt = new Map(platGps);
   for (const c of cards) {
     const plat = c.vehicleNo && c.vehicleNo !== c.armadaNama ? c.vehicleNo : c.armadaNama;
-    c.adaGps = gpsPerPt.get(c.pt)?.has(normalizePlate(plat)) ?? false;
+    c.adaGps = gpsPerPt.get(c.pt)?.has(intiPlat(plat)) ?? false;
   }
   return { cards, timeline, galat };
 }

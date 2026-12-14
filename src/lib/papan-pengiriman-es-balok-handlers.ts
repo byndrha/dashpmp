@@ -107,7 +107,14 @@ export async function jejakDiperluas(
   return [...sebelum, ...urut, ...sesudah];
 }
 
-export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denganJejak = true): Promise<PapanEsBalok> {
+// simpanSalinan=false: pembaca berkala (antrean Aplikasi Satpam, polling 30
+// detik) tidak perlu ikut menyimpan salinan qty pesanan tiap kali.
+export async function muatPapanEsBalok(
+  kode: KodeEsBalok,
+  tanggal: string,
+  denganJejak = true,
+  simpanSalinan = true
+): Promise<PapanEsBalok> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || Number.isNaN(Date.parse(tanggal))) throw new AppError("Tanggal tidak valid");
   const tanggalKemarin = shiftDateISO(tanggal, -1);
   const [papan, perusahaanId, papanKemarin] = await Promise.all([
@@ -118,7 +125,7 @@ export async function muatPapanEsBalok(kode: KodeEsBalok, tanggal: string, denga
   ]);
   // Salinan qty pesanan asli (best-effort, tidak ditunggu): gagal hanya
   // diberi peringatan, papan tidak pernah menunggu salinan.
-  void simpanSalinanPesanan(kode, [
+  if (simpanSalinan) void simpanSalinanPesanan(kode, [
     ...papan.kendaraan.flatMap((k) => k.rit.flatMap((r) => r.pesanan.map((p) => p.id))),
     ...papan.belumTerjadwal.map((p) => p.id),
   ]).catch((err) => {
