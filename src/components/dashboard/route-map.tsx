@@ -14,7 +14,7 @@ import type { KelompokMitra } from "@/lib/kesimpulan/penjualan";
 // Hanya tipe (tanpa impor runtime) supaya tidak ada siklus dengan panel Kesimpulan.
 import type { PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
 import { PopupPenandaPenjualan } from "@/components/dashboard/popup-penanda-penjualan";
-import { PopupDugaanDrop, type PerbaruiTitikMitra } from "@/components/dashboard/popup-perbarui-titik";
+import { PopupDiLuarRute, PopupDugaanDrop, type PerbaruiTitikMitra } from "@/components/dashboard/popup-perbarui-titik";
 import {
   WARNA_JENIS_BERHENTI,
   LABEL_JENIS_BERHENTI,
@@ -611,7 +611,7 @@ export function RouteMap({
                   fillOpacity: 0.95,
                 }}
               >
-                <Popup minWidth={256} className={dropUntuk ? "popup-dash" : undefined}>
+                <Popup minWidth={256} className={dropUntuk || b.jenis === "menyimpang" ? "popup-dash" : undefined}>
                   {dropUntuk ? (
                     <PopupDugaanDrop
                       lat={b.lat}
@@ -619,6 +619,15 @@ export function RouteMap({
                       waktu={`${formatTime(b.mulai)}–${formatTime(b.selesai)} · ${b.menit} mnt`}
                       dugaan={dropUntuk}
                       jarakPinM={jarakSederhanaM(b, dropUntuk)}
+                      warna={warna}
+                      perbarui={perbaruiTitik}
+                    />
+                  ) : b.jenis === "menyimpang" ? (
+                    <PopupDiLuarRute
+                      lat={b.lat}
+                      lng={b.lng}
+                      waktu={`${formatTime(b.mulai)}–${formatTime(b.selesai)} · ${b.menit} mnt`}
+                      jarakRencanaM={b.jarakRencanaM}
                       warna={warna}
                       perbarui={perbaruiTitik}
                     />

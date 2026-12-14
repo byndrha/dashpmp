@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Loader2, MapPinOff, MapPinned, Search, Store, Truck } from "lucide-react";
+import { CheckCircle2, Loader2, MapPinOff, MapPinned, RouteOff, Search, Store, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -78,7 +78,51 @@ export function PopupDugaanDrop({
         <span className="rounded bg-foreground/10 px-1 py-px font-medium tabular-nums text-foreground">{formatJarakM(jarakPinM)}</span>
         dari pin
       </div>
-      {perbarui && <PilihMitra lat={lat} lng={lng} bawaanId={dugaan.id} perbarui={perbarui} />}
+      {perbarui && <PilihMitra lat={lat} lng={lng} bawaanId={dugaan.id} judul="Titik ini milik" perbarui={perbarui} />}
+    </div>
+  );
+}
+
+// Popup titik singgah "Di luar rute": kepala (jarak dari rute rencana, waktu)
+// lalu daftar mitra yang dicurigai — tujuan jadwal urut jarak pin terdekat,
+// tanpa pilihan awal — dan opsi memindahkan titik mitra yang dipilih ke sini.
+export function PopupDiLuarRute({
+  lat,
+  lng,
+  waktu,
+  jarakRencanaM,
+  warna,
+  perbarui,
+}: {
+  lat: number;
+  lng: number;
+  waktu: string;
+  jarakRencanaM: number | null;
+  warna: string;
+  perbarui?: PerbaruiTitikMitra;
+}) {
+  return (
+    <div className="w-64">
+      <div className="flex items-center gap-1.5 pr-5 text-[11px]">
+        <RouteOff className="size-3.5 shrink-0" style={{ color: warna }} aria-hidden />
+        <span className="whitespace-nowrap font-semibold" style={{ color: warna }}>
+          Di luar rute
+        </span>
+      </div>
+      <div className="mt-1.5 text-sm font-semibold">
+        {jarakRencanaM != null ? (
+          <>
+            <span className="tabular-nums">{formatJarakM(jarakRencanaM)}</span> dari rute rencana
+          </>
+        ) : (
+          "Singgah di luar rute rencana"
+        )}
+      </div>
+      <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+        <Truck className="size-3 shrink-0" aria-label="Armada" />
+        singgah <span className="font-mono tabular-nums">{waktu}</span>
+      </div>
+      {perbarui && <PilihMitra lat={lat} lng={lng} bawaanId={null} judul="Dicurigai milik" perbarui={perbarui} />}
     </div>
   );
 }
@@ -97,15 +141,17 @@ function PilihMitra({
   lat,
   lng,
   bawaanId,
+  judul,
   perbarui,
 }: {
   lat: number;
   lng: number;
-  bawaanId: number;
+  bawaanId: number | null;
+  judul: string;
   perbarui: PerbaruiTitikMitra;
 }) {
   const [mode, setMode] = useState<"jadwal" | "lain">("jadwal");
-  const [pilih, setPilih] = useState<Pilihan>({ jenis: "jadwal", id: bawaanId });
+  const [pilih, setPilih] = useState<Pilihan | null>(bawaanId != null ? { jenis: "jadwal", id: bawaanId } : null);
   const [cari, setCari] = useState("");
   const [menyimpan, setMenyimpan] = useState(false);
   const [tersimpan, setTersimpan] = useState<string | null>(null);
@@ -149,11 +195,13 @@ function PilihMitra({
       : kata.length >= 2 && hasilLain?.kata === kata
         ? hasilLain.data.map((m) => ({ kunci: m.id, nomor: null, nama: m.nama, sub: m.wilayah, jarak: jarakKe(m) }))
         : [];
-  const kunciPilih = pilih.jenis === mode ? String(pilih.id) : null;
+  const kunciPilih = pilih && pilih.jenis === mode ? String(pilih.id) : null;
   const namaPilih =
-    pilih.jenis === "jadwal"
-      ? daftarJadwal.find((t) => t.id === pilih.id)?.nama
-      : hasilLain?.data.find((m) => m.id === pilih.id)?.nama;
+    pilih == null
+      ? undefined
+      : pilih.jenis === "jadwal"
+        ? daftarJadwal.find((t) => t.id === pilih.id)?.nama
+        : hasilLain?.data.find((m) => m.id === pilih.id)?.nama;
   const siapSimpan = kunciPilih != null && namaPilih != null;
 
   if (tersimpan != null) {
@@ -170,7 +218,7 @@ function PilihMitra({
 
   return (
     <div className="mt-3 border-t pt-2.5">
-      <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">Titik ini milik</div>
+      <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">{judul}</div>
       <Tabs
         value={mode}
         onValueChange={(v) => {
@@ -269,7 +317,7 @@ function PilihMitra({
         className="mt-2 w-full"
         disabled={menyimpan || !siapSimpan}
         onClick={async () => {
-          if (!siapSimpan || namaPilih == null) return;
+          if (!siapSimpan || namaPilih == null || pilih == null) return;
           setMenyimpan(true);
           const ok =
             pilih.jenis === "jadwal" ? await perbarui.simpan(pilih.id, lat, lng) : await perbarui.simpanMitraLain(pilih.id, lat, lng);
@@ -281,7 +329,7 @@ function PilihMitra({
         <span className="truncate">{menyimpan ? "Menyimpan…" : siapSimpan ? "Pindahkan titik ke sini" : "Pilih mitra"}</span>
       </Button>
       <p className="mt-1.5 text-center text-[10px] text-muted-foreground">
-        {pilih.jenis === "lain" && mode === "lain" ? "Mengganti titik utama mitra · " : ""}Tercatat di riwayat titik mitra
+        {pilih?.jenis === "lain" && mode === "lain" ? "Mengganti titik utama mitra · " : ""}Tercatat di riwayat titik mitra
       </p>
     </div>
   );
