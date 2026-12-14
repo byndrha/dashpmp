@@ -580,3 +580,31 @@
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+
+/* Popup Leaflet bergaya dashpmp (ikut tema terang/gelap & palet) — pasang
+   lewat <Popup className="popup-dash">. Popup lain tetap gaya bawaan. */
+.popup-dash .leaflet-popup-content-wrapper {
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.45);
+  font-family: var(--font-sans);
+}
+.popup-dash .leaflet-popup-content {
+  margin: 12px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.popup-dash .leaflet-popup-tip {
+  background: var(--popover);
+  border: 1px solid var(--border);
+}
+.popup-dash a.leaflet-popup-close-button {
+  color: var(--muted-foreground);
+  top: 6px;
+  right: 6px;
+}
+.popup-dash a.leaflet-popup-close-button:hover {
+  color: var(--foreground);
+}

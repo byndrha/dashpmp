@@ -611,7 +611,7 @@ export function RouteMap({
                   fillOpacity: 0.95,
                 }}
               >
-                <Popup minWidth={256}>
+                <Popup minWidth={256} className={dropUntuk ? "popup-dash" : undefined}>
                   {dropUntuk ? (
                     <PopupDugaanDrop
                       lat={b.lat}
