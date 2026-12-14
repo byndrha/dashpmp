@@ -7,7 +7,7 @@ import { SortableContext, useSortable, arrayMove, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound, Lock, LockOpen, ListCollapse, TrendingUp } from "lucide-react";
+import { GripVertical, MapPin, Route as RouteIcon, Fuel, Clock, Plus, Printer, X, Share2, Truck, Package, Image as ImageIcon, List, ChevronDown, History, Gauge, CheckCircle2, UserRound, Lock, LockOpen, ListCollapse, TrendingUp, Search } from "lucide-react";
 import { SerahEsKristal } from "@/components/icons/serah-barang";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1695,6 +1695,9 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // Harga pesanan tiap mitra — dimuat setelah Selesai Muat (DO/SI sudah ada),
   // dimuat ulang bila daftar tujuan berubah.
   const selesaiMuatIso = jadwal?.JamSelesaiMuat != null ? String(jadwal.JamSelesaiMuat) : null;
+  // Kunci stabil: `order` bisa berganti referensi tiap render ulang, yang
+  // membatalkan pemuatan sebelum sempat selesai.
+  const kunciOrder = order.map((o) => o.JadwalDetailID).join(",");
   const [hargaPesanan, setHargaPesanan] = useState<{ jadwalId: number; data: Record<number, HargaPesananStop> } | null>(null);
   useEffect(() => {
     if (jadwalId == null || selesaiMuatIso == null) return;
@@ -1705,7 +1708,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
     return () => {
       batal = true;
     };
-  }, [jadwalId, selesaiMuatIso, order]);
+  }, [jadwalId, selesaiMuatIso, kunciOrder]);
 
   // Popup "Dugaan lokasi drop" di peta: pindahkan titik mitra tujuan terpilih
   // ke titik singgah. Daftar stop dimuat ulang (snapshot DO tetap; titik
@@ -1893,6 +1896,20 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
     else ids.add(id);
     setKunciRute({ jadwalId, ids });
   }
+  // Cari mitra di daftar tujuan — hanya setelah Selesai Muat, tidak ikut
+  // gambar Bagikan. Disaring di render (indeks asli dipertahankan untuk nomor).
+  const [cariTujuan, setCariTujuan] = useState("");
+  const [cariTujuanUntuk, setCariTujuanUntuk] = useState(jadwalId);
+  if (cariTujuanUntuk !== jadwalId) {
+    setCariTujuanUntuk(jadwalId);
+    setCariTujuan("");
+  }
+  const bisaCariTujuan = selesaiMuatIso != null && !capturing;
+  const kataTujuan = bisaCariTujuan ? cariTujuan.trim().toLowerCase() : "";
+  const cocokTujuan = (d: { CustomerName: string; Wilayah?: string | null; Kecamatan?: string | null }) =>
+    kataTujuan === "" ||
+    `${d.CustomerName} ${d.Wilayah ?? ""} ${d.Kecamatan ?? ""}`.toLowerCase().includes(kataTujuan);
+  const jumlahCocok = kataTujuan === "" ? tujuan.length : tujuan.filter(cocokTujuan).length;
   const barisSisipan = (kunci: number | "awal") =>
     (sisipan.get(kunci) ?? []).map((c) => (
       <BarisCatatan key={`${c.jenis}-${c.mulai}`} c={c} onPilih={fokuskan} />
@@ -1989,11 +2006,35 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
               {!loading && order.length > 0 && (
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
                   <SortableContext items={tujuan.map((o) => o.JadwalDetailID)} strategy={verticalListSortingStrategy}>
-                    {analisis?.urutanAktual && <BarisUrutan urutan={analisis.urutanAktual} />}
+                    {(analisis?.urutanAktual || bisaCariTujuan) && (
+                      <div className={cn("sticky top-0 z-20 flex flex-col gap-1 bg-popover", modeApung ? "rounded-lg shadow-[0_-8px_0_var(--popover)]" : "border-b p-1.5")}>
+                        {analisis?.urutanAktual && <BarisUrutan urutan={analisis.urutanAktual} />}
+                        {bisaCariTujuan && (
+                          <div className="relative">
+                            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                            <Input
+                              value={cariTujuan}
+                              onChange={(e) => setCariTujuan(e.target.value)}
+                              aria-label="Cari mitra di pengiriman ini"
+                              placeholder={`Cari di ${tujuan.length} mitra…`}
+                              className="h-8 pr-16 pl-8 text-xs"
+                            />
+                            {kataTujuan !== "" && (
+                              <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[11px] tabular-nums text-muted-foreground">
+                                {jumlahCocok}/{tujuan.length}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {kataTujuan !== "" && jumlahCocok === 0 && (
+                      <p className="py-4 text-center text-xs text-muted-foreground">Tidak ada mitra yang cocok.</p>
+                    )}
                     {/* Hanya sebelum Mulai Muat: setelah itu urutan muat di bak
                         sudah mengikuti urutan rute. */}
-                    {barisSisipan("awal")}
-                    {tujuan.map((d, i) => (
+                    {kataTujuan === "" && barisSisipan("awal")}
+                    {tujuan.map((d, i) => !cocokTujuan(d) ? null : (
                       <Fragment key={d.JadwalDetailID}>
                         <SortableStopRow
                           detail={d}
@@ -2015,7 +2056,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                           onUbahKunci={bisaOptimasi ? () => ubahKunciRute(d.JadwalDetailID) : undefined}
                           harga={hargaPesanan?.jadwalId === jadwalId ? hargaPesanan.data[d.JadwalDetailID] : undefined}
                         />
-                        {barisSisipan(d.JadwalDetailID)}
+                        {kataTujuan === "" && barisSisipan(d.JadwalDetailID)}
                       </Fragment>
                     ))}
                   </SortableContext>

@@ -378,7 +378,20 @@ function TooltipSinggah({ singgah }: { singgah: BerhentiTerklasifikasi[] }) {
 export function BarisUrutan({ urutan }: { urutan: TujuanRute[] }) {
   return (
     <Baris warna="#0284c7" ikon={ArrowDownUp} label="Urutan kunjungan berbeda dari rencana">
-      Aktual: {urutan.map((t) => `#${t.nomor}`).join(" → ")}
+      <span className="flex flex-wrap items-center gap-x-0.5 gap-y-1 pt-0.5">
+        <span className="mr-1">Aktual:</span>
+        {urutan.map((t, i) => (
+          <span key={`${t.nomor}-${i}`} className="inline-flex items-center">
+            <span
+              title={t.nama}
+              className="flex size-[18px] items-center justify-center rounded-full bg-[#0284c7]/20 text-[10px] font-semibold tabular-nums text-sky-700 dark:text-sky-300"
+            >
+              {t.nomor}
+            </span>
+            {i < urutan.length - 1 && <span aria-hidden>,</span>}
+          </span>
+        ))}
+      </span>
     </Baris>
   );
 }
