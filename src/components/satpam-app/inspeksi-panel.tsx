@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Loader2, Package, User } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Loader2, MapPin, Package, User } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatTime, formatDate, formatKemasanQty } from "@/lib/format";
 import type { SatpamInspectionCard, SatpamTimelineEntry } from "@/lib/queries/satpam-inspection";
@@ -144,6 +144,17 @@ function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: bool
           <span className="shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium text-muted-foreground">Masih dimuat</span>
         )}
       </div>
+      {card.lokasiTerjauh && (
+        <p className="mt-2.5 flex items-start gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 text-sm">
+          <MapPin className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <span>
+            <span className="text-xs text-muted-foreground">
+              {card.lokasiTerjauh.pasti ? "Drop terjauh" : "Tujuan (titik mitra belum ada)"}
+            </span>
+            <span className="block font-medium leading-snug">{card.lokasiTerjauh.label}</span>
+          </span>
+        </p>
+      )}
     </>
   );
 
@@ -338,7 +349,7 @@ export function InspeksiPanel({
       <div className="flex flex-col gap-3">
         <PilihArah arah={arah} onChange={setArah} jumlah={jumlah} />
         {daftarPt.length > 1 && (
-          <div role="radiogroup" aria-label="Saring PT" className="-mx-4 flex gap-1.5 overflow-x-auto px-4">
+          <div role="radiogroup" aria-label="Saring PT" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
             {[["", "Semua PT"] as const, ...daftarPt].map(([kode, nama]) => (
               <button
                 key={kode || "semua"}

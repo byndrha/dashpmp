@@ -70,6 +70,7 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
         tanpaJam: true,
         teksQty: teksMuatanFisik(r.muatan),
         nomorRit: r.nomor,
+        lokasiTerjauh: r.lokasiTerjauh,
         // Es Balok tidak punya status Draft/Terbit; selalu bisa diinspeksi.
         status: "Terbit",
         tipe: "BERANGKAT",
@@ -86,6 +87,7 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
         tanpaJam: false,
         teksQty: r.muatanTercatat != null ? `${formatAngka(r.muatanTercatat)} balok saat berangkat` : "Muatan berangkat tidak tercatat",
         nomorRit: r.nomor,
+        lokasiTerjauh: r.lokasiTerjauh,
         status: "Terbit",
         tipe: "DATANG",
       });

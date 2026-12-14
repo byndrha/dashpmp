@@ -1,6 +1,7 @@
 import { getPool, sql } from "@/lib/db";
 import type { VehicleCheckTipe } from "@/lib/vehicle-check-types";
-import { JADWAL_KANTONG_10KG_EXPR, JADWAL_KANTONG_5KG_EXPR } from "@/lib/queries/pengiriman-jadwal";
+import { JADWAL_KANTONG_10KG_EXPR, JADWAL_KANTONG_5KG_EXPR, estimateTravelMinutesForJadwal } from "@/lib/queries/pengiriman-jadwal";
+import { getPabrikLocation } from "@/lib/queries/pabrik-location";
 
 export interface SatpamInspectionCard {
   // Antrean gabungan lintas PT (lihat satpam-antrean-gabungan.ts): PT
@@ -14,6 +15,11 @@ export interface SatpamInspectionCard {
   teksQty: string | null;
   /** Es Balok: nomor rit (potongan NoDokumen, mis. "000190"). */
   nomorRit: string | null;
+  /**
+   * Lokasi drop terjauh dari pabrik ("Wilayah, Kecamatan"). `pasti` false =
+   * belum ada pin lokasi mitra, label berisi wilayah tujuan saja.
+   */
+  lokasiTerjauh: { label: string; pasti: boolean } | null;
   jadwalId: number;
   armadaNama: string;
   vehicleNo: string | null;
@@ -128,6 +134,7 @@ function toCard(
     tanpaJam: false,
     teksQty: null,
     nomorRit: null,
+    lokasiTerjauh: null,
     jadwalId: r.JadwalID,
     armadaNama: r.ArmadaNama,
     vehicleNo: r.VehicleNo,
@@ -199,6 +206,23 @@ export async function getSatpamInspectionList(businessDate: string): Promise<Sat
     // shape matches toCard's signature and the final filter below stays a
     // no-op safety net rather than load-bearing for this half.
     cards.push(toCard(r, "DATANG", r.DatangCheckID != null, jamEstimasiKedatangan, r.QtyRetur10KG, r.QtyRetur5KG));
+  }
+
+  // Lokasi drop terjauh — helper yang sama dengan Papan Kendaraan. Gagal →
+  // antrean tetap tampil tanpa label.
+  const semua = [...(berangkatResult.recordset as RawInspectionRow[]), ...(datangResult.recordset as RawInspectionRow[])];
+  try {
+    const { farthestByJadwalId } = await estimateTravelMinutesForJadwal(
+      pool,
+      await getPabrikLocation(),
+      semua.map((r) => ({ JadwalID: r.JadwalID, DurasiMenit: r.DurasiMenit }))
+    );
+    for (const c of cards) {
+      const f = farthestByJadwalId.get(c.jadwalId);
+      if (f) c.lokasiTerjauh = { label: f.Kecamatan ? `${f.Wilayah}, ${f.Kecamatan}` : f.Wilayah, pasti: true };
+    }
+  } catch (err) {
+    console.error("getSatpamInspectionList: lokasi terjauh", err);
   }
 
   return cards.filter((c) => !c.hasCheck);

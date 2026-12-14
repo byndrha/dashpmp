@@ -9,6 +9,8 @@ import { sql } from "@/lib/db";
 import { getCompanyPool } from "@/lib/db-company";
 import { getPapanBalok, type RitBalok } from "@/lib/queries/papan-pengiriman-es-balok";
 import type { KodeEsBalok, PesananBalok } from "@/lib/queries/pemesanan-es-balok";
+import { getPabrikLocation } from "@/lib/queries/pabrik-location";
+import { haversineKm } from "@/lib/route-estimate";
 const formatAngka = (n: number) => n.toLocaleString("id-ID");
 import type {
   FuelBar,
@@ -50,6 +52,8 @@ export interface RitSatpamBalok {
   sopir: string | null;
   kernet: string | null;
   muatan: MuatanFisik;
+  /** Drop terjauh dari pabrik; `pasti` false = belum ada pin, hanya wilayah tujuan. */
+  lokasiTerjauh: { label: string; pasti: boolean } | null;
   /** Kedatangan: jumlah balok fisik yang dicatat saat Cek Berangkat. */
   muatanTercatat: number | null;
   selesaiMuat: boolean;
@@ -62,8 +66,40 @@ export interface AntreanBalok {
   datang: RitSatpamBalok[];
 }
 
-function keRit(r: RitBalok, kendaraanId: string, plat: string, selesaiMuat: boolean, berangkatPada: string | null): RitSatpamBalok {
+// Drop terjauh dari pabrik (garis lurus) di antara pesanan yang punya pin
+// lokasi mitra. Gerbang satpam sama dengan pabrik Es Kristal, jadi titik
+// asal = lokasi pabrik tenant itu. Tanpa pin sama sekali → wilayah tujuan
+// (dibakukan seadanya, tanpa klaim terjauh).
+function dropTerjauh(
+  pesanan: PesananBalok[],
+  pin: Record<string, { lat: number; lng: number }>,
+  pabrik: { lat: number; lng: number } | null
+): RitSatpamBalok["lokasiTerjauh"] {
+  let terjauh: { km: number; p: PesananBalok } | null = null;
+  if (pabrik) {
+    for (const p of pesanan) {
+      const titik = p.agenId ? pin[p.agenId] : undefined;
+      if (!titik) continue;
+      const km = haversineKm(pabrik, titik);
+      if (!terjauh || km > terjauh.km) terjauh = { km, p };
+    }
+  }
+  if (terjauh) return { label: [terjauh.p.wilayah, terjauh.p.agen].filter(Boolean).join(" · "), pasti: true };
+  const wilayah = [...new Set(pesanan.map((p) => p.wilayah?.trim()).filter((w): w is string => !!w))];
+  if (!wilayah.length) return null;
+  return { label: wilayah.join(", "), pasti: false };
+}
+
+function keRit(
+  r: RitBalok,
+  kendaraanId: string,
+  plat: string,
+  selesaiMuat: boolean,
+  berangkatPada: string | null,
+  lokasiTerjauh: RitSatpamBalok["lokasiTerjauh"] = null
+): RitSatpamBalok {
   return {
+    lokasiTerjauh,
     ritId: r.id,
     nomor: r.nomor,
     kendaraanId,
@@ -84,14 +120,16 @@ function keRit(r: RitBalok, kendaraanId: string, plat: string, selesaiMuat: bool
 export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: string): Promise<AntreanBalok> {
   const pool = await getCompanyPool(kode, "utama");
   const sejak = new Date(Date.now() - 3 * 24 * 3600_000);
-  const [papan, cekRes, muatRes] = await Promise.all([
+  const [papan, cekRes, muatRes, pabrikLok] = await Promise.all([
     getPapanBalok(kode, tanggalISO),
     pool
       .request()
       .input("sejak", sql.DateTime, sejak)
       .query(`SELECT PenjadwalanID, Tipe, CheckedAt, MuatanQty FROM DashboardVehicleCheckBalok WHERE CheckedAt >= @sejak OR Tipe = 'BERANGKAT'`),
     pool.request().query(`SELECT PenjadwalanID FROM DashboardPengirimanSelesaiMuatBalok WHERE DibatalkanPada IS NULL`),
+    getPabrikLocation().catch(() => null),
   ]);
+  const pabrik = pabrikLok ? { lat: pabrikLok.latitude, lng: pabrikLok.longitude } : null;
   const cek = new Map<string, { berangkat?: Date; muatan?: number; datang?: boolean }>();
   for (const c of cekRes.recordset as { PenjadwalanID: string; Tipe: VehicleCheckTipe; CheckedAt: Date; MuatanQty: number }[]) {
     const v = cek.get(c.PenjadwalanID) ?? {};
@@ -111,7 +149,7 @@ export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: strin
     if (/ambil\s*sendiri/i.test(k.nama)) continue;
     for (const r of k.rit) {
       if (cek.get(r.id)?.berangkat) continue;
-      berangkat.push(keRit(r, k.id, k.nama, selesaiMuat.has(r.id), null));
+      berangkat.push(keRit(r, k.id, k.nama, selesaiMuat.has(r.id), null, dropTerjauh(r.pesanan, papan.pin, pabrik)));
     }
   }
   berangkat.sort((a, b) => Number(b.selesaiMuat) - Number(a.selesaiMuat) || a.nomor.localeCompare(b.nomor));
@@ -144,6 +182,7 @@ export async function getAntreanSatpamBalok(kode: KodeEsBalok, tanggalISO: strin
         sopir: typeof j.Sopir === "string" ? j.Sopir.trim() || null : null,
         kernet: typeof j.Kernet === "string" ? j.Kernet.trim() || null : null,
         muatan: { kecil: 0, besar: 0 },
+        lokasiTerjauh: null,
         muatanTercatat: cek.get(id)!.muatan ?? null,
         selesaiMuat: true,
         berangkatPada: cek.get(id)!.berangkat!.toISOString(),
