@@ -22,7 +22,8 @@ export type SumberTitik =
   | "LOKASI_PENGIRIMAN"
   | "JADIKAN_UTAMA"
   | "CADANGAN"
-  | "PENGAJUAN";
+  | "PENGAJUAN"
+  | "VALIDASI_RUTE";
 
 export const LABEL_SUMBER_TITIK: Record<SumberTitik, string> = {
   DRIVER_DROP: "Drop driver",
@@ -33,6 +34,7 @@ export const LABEL_SUMBER_TITIK: Record<SumberTitik, string> = {
   JADIKAN_UTAMA: "Jadikan utama",
   CADANGAN: "Stok cadangan",
   PENGAJUAN: "Pengajuan",
+  VALIDASI_RUTE: "Validasi Rute",
 };
 
 export interface Koordinat {

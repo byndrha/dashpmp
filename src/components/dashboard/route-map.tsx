@@ -14,6 +14,7 @@ import type { KelompokMitra } from "@/lib/kesimpulan/penjualan";
 // Hanya tipe (tanpa impor runtime) supaya tidak ada siklus dengan panel Kesimpulan.
 import type { PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
 import { PopupPenandaPenjualan } from "@/components/dashboard/popup-penanda-penjualan";
+import { PilihMitraTitik, type PerbaruiTitikMitra } from "@/components/dashboard/popup-perbarui-titik";
 import {
   WARNA_JENIS_BERHENTI,
   LABEL_JENIS_BERHENTI,
@@ -392,6 +393,7 @@ export function RouteMap({
   fokusBerhenti = null,
   analisis = null,
   penandaPenjualan,
+  perbaruiTitik,
 }: {
   pabrik: { latitude: number; longitude: number };
   stops: (JadwalDetailRow & { Latitude: number; Longitude: number })[];
@@ -432,6 +434,9 @@ export function RouteMap({
   // Peluang penjualan dari panel Kesimpulan Pengiriman (mitra sekitar
   // belum pesan & calon mitra Overture).
   penandaPenjualan?: PenandaPenjualan[];
+  // Popup "Dugaan lokasi drop" bisa memindahkan titik mitra tujuan yang
+  // dipilih ke titik singgah itu. Tanpa prop ini popup hanya informasi.
+  perbaruiTitik?: PerbaruiTitikMitra;
 }) {
   const jejakAda = jejak?.keadaan === "siap" && jejak.data.status === "ada" ? jejak.data : null;
   // Sakelar legenda — keduanya tampil secara bawaan.
@@ -618,6 +623,9 @@ export function RouteMap({
                       ? `Tidak singgah di titik mitra; ${formatJarakM(jarakSederhanaM(b, dropUntuk))} dari pin. Periksa & perbarui titik mitra.`
                       : keteranganBerhenti(b)}
                   </span>
+                  {dropUntuk && perbaruiTitik && (
+                    <PilihMitraTitik lat={b.lat} lng={b.lng} bawaanId={dropUntuk.id} warna={warna} perbarui={perbaruiTitik} />
+                  )}
                 </Popup>
               </CircleMarker>
             );

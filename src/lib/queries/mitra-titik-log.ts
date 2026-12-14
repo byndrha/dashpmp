@@ -220,3 +220,50 @@ export async function getRiwayatTitik(bpId: string, limit = 50): Promise<Riwayat
     pada: new Date(r.Pada).toISOString(),
   }));
 }
+
+/**
+ * Validasi Rute: titik singgah armada (dugaan lokasi drop) dijadikan titik
+ * mitra salah satu tujuan jadwal. Mitra & lokasi (utama / lokasi pengiriman
+ * terpilih) diambil dari JadwalDetail di server — klien hanya mengirim ID
+ * tujuan + koordinat. Snapshot alamat DO (Kirim*) sengaja tidak diubah:
+ * pengiriman yang sudah jalan tetap tercatat dengan titik saat DO dibuat.
+ */
+export async function ubahTitikDariValidasiRute(input: {
+  jadwalDetailId: number;
+  lat: number;
+  lng: number;
+  akunId: string;
+}): Promise<{ nama: string; lama: Koordinat | null }> {
+  const { jadwalDetailId, lat, lng } = input;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new AppError("Koordinat tidak valid.");
+  }
+  const pool = await getPool();
+  const r = await pool.request().input("id", sql.Int, jadwalDetailId).query<{
+    BusinessPartnerID: string;
+    LokasiPengirimanID: number | null;
+    Nama: string;
+    Cadangan: number;
+  }>(`
+    SELECT so.BusinessPartnerID, jd.LokasiPengirimanID, bp.Name AS Nama,
+           CASE WHEN mc.BusinessPartnerID IS NULL THEN 0 ELSE 1 END AS Cadangan
+    FROM DashboardPengirimanJadwalDetail jd
+    JOIN SalesOrder so ON so.SalesOrderID = jd.SalesOrderID
+    JOIN BusinessPartner bp ON bp.BusinessPartnerID = so.BusinessPartnerID
+    LEFT JOIN DashboardMitraCadangan mc ON mc.BusinessPartnerID = so.BusinessPartnerID
+    WHERE jd.JadwalDetailID = @id
+  `);
+  const row = r.recordset[0];
+  if (!row) throw new AppError("Tujuan pengiriman tidak ditemukan.");
+  if (row.Cadangan) throw new AppError("Mitra Cadangan tidak memakai titik lokasi.");
+  const { lama } = await ubahTitikMitra({
+    businessPartnerId: row.BusinessPartnerID,
+    lokasiPengirimanId: row.LokasiPengirimanID,
+    lat,
+    lng,
+    sumber: "VALIDASI_RUTE",
+    akunId: input.akunId,
+    jadwalDetailId,
+  });
+  return { nama: row.Nama, lama };
+}

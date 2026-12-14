@@ -95,6 +95,8 @@ import {
   type SisaReturRow,
 } from "@/lib/queries/retur-resale";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
+import { ubahTitikDariValidasiRute } from "@/lib/queries/mitra-titik-log";
+import { jarakMeter } from "@/lib/titik-mitra";
 import { ambilJejakPerangkat, JAM_JEJAK } from "@/lib/jejak-perangkat";
 import { verifikasiDanPakaiKodeAmbilAlih } from "@/lib/queries/kode-ambil-alih";
 import {
@@ -187,6 +189,23 @@ export async function setJadwalDetailLokasiAction(
     await requireModuleAccess("delivery");
     await setJadwalDetailLokasi(jadwalDetailId, lokasiPengirimanId);
     revalidatePath("/mkesindo/delivery");
+  });
+}
+
+// Popup "Dugaan lokasi drop" di peta Validasi Rute: titik singgah armada
+// dijadikan titik mitra tujuan yang dipilih (tercatat di log titik, sumber
+// VALIDASI_RUTE).
+export async function perbaruiTitikMitraDariRuteAction(
+  jadwalDetailId: number,
+  lat: number,
+  lng: number
+): Promise<ActionResult<{ nama: string; jarakM: number | null }>> {
+  return runAction(async () => {
+    const session = await requireModuleAccess("delivery");
+    const { nama, lama } = await ubahTitikDariValidasiRute({ jadwalDetailId, lat, lng, akunId: String(session.user.id) });
+    revalidatePath("/mkesindo/delivery");
+    revalidatePath("/mkesindo/mitra");
+    return { nama, jarakM: lama ? Math.round(jarakMeter(lama, { lat, lng })) : null };
   });
 }
 

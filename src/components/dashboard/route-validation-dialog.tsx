@@ -53,6 +53,7 @@ import {
   getJadwalDetailAction,
   updateJadwalUrutanAction,
   setJadwalDetailLokasiAction,
+  perbaruiTitikMitraDariRuteAction,
   updateJadwalDriverTimeAction,
   addSalesOrdersToJadwalAction,
   removeSalesOrderFromJadwalAction,
@@ -88,6 +89,7 @@ import { analisisJejak, tempatkanCatatan, type CatatanPerjalanan, type MasalahTu
 import type { BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
 import { RingkasTiba, TombolTiba, muatPengirimanTiba } from "@/components/dashboard/tiba-pengiriman";
 import { TombolOptimasiRute } from "@/components/dashboard/optimasi-rute";
+import type { PerbaruiTitikMitra } from "@/components/dashboard/popup-perbarui-titik";
 import type { PengirimanTiba } from "@/lib/queries/pengiriman-tiba";
 import { KesimpulanPengiriman } from "@/components/dashboard/kesimpulan-pengiriman";
 import { PenjualanPengiriman, type PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
@@ -1667,6 +1669,33 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // Log Pergerakan: analisis jejak GPS terhadap rencana (src/lib/
   // analisis-jejak.ts) — hasil yang sama dipakai daftar tujuan & RouteMap.
   const jejakData = jejak?.keadaan === "siap" && jejak.data.status === "ada" ? jejak.data : null;
+  // Popup "Dugaan lokasi drop" di peta: pindahkan titik mitra tujuan terpilih
+  // ke titik singgah. Daftar stop dimuat ulang (snapshot DO tetap; titik
+  // baru berlaku untuk pengiriman berikutnya).
+  const perbaruiTitik = useMemo<PerbaruiTitikMitra>(
+    () => ({
+      tujuan: tujuan.map((o, i) => ({ id: o.JadwalDetailID, nomor: i + 1, nama: o.CustomerName, lat: o.Latitude, lng: o.Longitude })),
+      simpan: async (jadwalDetailId, lat, lng) => {
+        const targetId = jadwalId;
+        const hasil = await perbaruiTitikMitraDariRuteAction(jadwalDetailId, lat, lng);
+        if (!hasil.success) {
+          toast.error(hasil.error);
+          return false;
+        }
+        const { nama, jarakM } = hasil.data;
+        toast.success(`Titik ${nama} diperbarui`, {
+          description: jarakM != null ? `Pindah ${jarakM.toLocaleString("id-ID")} m dari titik lama.` : "Sebelumnya belum punya titik.",
+        });
+        if (targetId != null) {
+          const rows = await getJadwalDetailAction(targetId);
+          if (jadwalIdRef.current === targetId) setOrder(rows);
+        }
+        return true;
+      },
+    }),
+    [tujuan, jadwalId]
+  );
+
   const analisis = useMemo(() => {
     if (!jejakData || !pabrik) return null;
     return analisisJejak({
@@ -2308,6 +2337,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
         jejak={jejak}
         analisis={analisis}
         penandaPenjualan={isDraft ? undefined : penandaPenjualan}
+        perbaruiTitik={perbaruiTitik}
         fokusBerhenti={apung ? fokusBerhenti : null}
         ruangKiri={apung ? LEBAR_PANEL_APUNG + 16 : 0}
         ruangBawahKanan={apung && route ? 56 : 0}
