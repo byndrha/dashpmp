@@ -68,7 +68,8 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
         jamJadwal: `${tanggalBalok}T00:00:00+07:00`,
         jamEstimasiKedatangan: null,
         tanpaJam: true,
-        teksQty: `Rit ${r.nomor} · ${teksMuatanFisik(r.muatan)}`,
+        teksQty: teksMuatanFisik(r.muatan),
+        nomorRit: r.nomor,
         // Es Balok tidak punya status Draft/Terbit; selalu bisa diinspeksi.
         status: "Terbit",
         tipe: "BERANGKAT",
@@ -83,7 +84,8 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
         jamJadwal: r.berangkatPada ?? new Date().toISOString(),
         jamEstimasiKedatangan: null,
         tanpaJam: false,
-        teksQty: `Rit ${r.nomor} · berangkat ${r.muatanTercatat != null ? `${formatAngka(r.muatanTercatat)} balok` : "—"}`,
+        teksQty: r.muatanTercatat != null ? `${formatAngka(r.muatanTercatat)} balok saat berangkat` : "Muatan berangkat tidak tercatat",
+        nomorRit: r.nomor,
         status: "Terbit",
         tipe: "DATANG",
       });

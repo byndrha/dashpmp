@@ -12,6 +12,8 @@ export interface SatpamInspectionCard {
   tanpaJam: boolean;
   /** Es Balok: teks muatan siap tampil (mis. "120 kecil + 30 besar balok"). */
   teksQty: string | null;
+  /** Es Balok: nomor rit (potongan NoDokumen, mis. "000190"). */
+  nomorRit: string | null;
   jadwalId: number;
   armadaNama: string;
   vehicleNo: string | null;
@@ -125,6 +127,7 @@ function toCard(
     ritId: null,
     tanpaJam: false,
     teksQty: null,
+    nomorRit: null,
     jadwalId: r.JadwalID,
     armadaNama: r.ArmadaNama,
     vehicleNo: r.VehicleNo,
