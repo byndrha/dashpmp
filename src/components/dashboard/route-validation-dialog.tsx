@@ -54,6 +54,7 @@ import {
   updateJadwalUrutanAction,
   setJadwalDetailLokasiAction,
   perbaruiTitikMitraDariRuteAction,
+  getHargaPesananJadwalAction,
   perbaruiTitikMitraLainDariRuteAction,
   cariMitraUntukTitikAction,
   updateJadwalDriverTimeAction,
@@ -92,6 +93,7 @@ import type { BerhentiTerklasifikasi } from "@/lib/klasifikasi-berhenti";
 import { RingkasTiba, TombolTiba, muatPengirimanTiba } from "@/components/dashboard/tiba-pengiriman";
 import { TombolOptimasiRute } from "@/components/dashboard/optimasi-rute";
 import type { PerbaruiTitikMitra } from "@/components/dashboard/popup-perbarui-titik";
+import type { HargaPesananStop } from "@/lib/queries/pengiriman-jadwal";
 import type { PengirimanTiba } from "@/lib/queries/pengiriman-tiba";
 import { KesimpulanPengiriman } from "@/components/dashboard/kesimpulan-pengiriman";
 import { PenjualanPengiriman, type PenandaPenjualan } from "@/components/dashboard/penjualan-pengiriman";
@@ -152,6 +154,7 @@ function SortableStopRow({
   bongkarGps,
   masalahGps,
   onFokus,
+  harga,
   urutanSebelumnya,
   terkunci = false,
   onUbahKunci,
@@ -198,6 +201,8 @@ function SortableStopRow({
   // melintas, dst.) — tampil di kartu, klik → peta melompat.
   masalahGps?: MasalahTujuan[];
   onFokus?: (f: FokusPeta) => void;
+  // Harga pesanan mitra ini — hanya diisi setelah Selesai Muat.
+  harga?: HargaPesananStop;
 }) {
   // Muatan cadangan (mitra Complimentary): bukan tujuan antar — tanpa
   // pegangan geser, nomor urut, lokasi, maupun estimasi bongkar.
@@ -395,6 +400,22 @@ function SortableStopRow({
         >
           <X className="size-4" />
         </button>
+      )}
+      {/* Harga pesanan (setelah Selesai Muat) — baris sendiri selebar kartu.
+          Tidak ikut gambar Bagikan. */}
+      {harga && harga.baris.length > 0 && !ekspor && (
+        <div className={cn("flex basis-full flex-wrap items-center gap-1 pt-1 text-xs", !cadangan && "pl-14")}>
+          {harga.baris.map((b) => (
+            <span
+              key={`${b.kemasan}-${b.harga}`}
+              title={`${b.qty} kantong ${b.kemasan} × ${formatRupiah(b.harga)} = ${formatRupiah(b.jumlah)}`}
+              className="rounded bg-muted px-1.5 py-px tabular-nums text-muted-foreground"
+            >
+              {b.kemasan.replace(" ", "")} <span className="font-medium text-foreground">{formatRupiah(b.harga)}</span>
+            </span>
+          ))}
+          <span className="ml-auto font-semibold tabular-nums">{formatRupiah(harga.total)}</span>
+        </div>
       )}
       {/* Kejanggalan GPS mitra ini — baris sendiri selebar kartu. */}
       {onFokus && masalahGps && masalahGps.length > 0 && (
@@ -1671,6 +1692,21 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
   // Log Pergerakan: analisis jejak GPS terhadap rencana (src/lib/
   // analisis-jejak.ts) — hasil yang sama dipakai daftar tujuan & RouteMap.
   const jejakData = jejak?.keadaan === "siap" && jejak.data.status === "ada" ? jejak.data : null;
+  // Harga pesanan tiap mitra — dimuat setelah Selesai Muat (DO/SI sudah ada),
+  // dimuat ulang bila daftar tujuan berubah.
+  const selesaiMuatIso = jadwal?.JamSelesaiMuat != null ? String(jadwal.JamSelesaiMuat) : null;
+  const [hargaPesanan, setHargaPesanan] = useState<{ jadwalId: number; data: Record<number, HargaPesananStop> } | null>(null);
+  useEffect(() => {
+    if (jadwalId == null || selesaiMuatIso == null) return;
+    let batal = false;
+    getHargaPesananJadwalAction(jadwalId).then((r) => {
+      if (!batal && r.success) setHargaPesanan({ jadwalId, data: r.data });
+    });
+    return () => {
+      batal = true;
+    };
+  }, [jadwalId, selesaiMuatIso, order]);
+
   // Popup "Dugaan lokasi drop" di peta: pindahkan titik mitra tujuan terpilih
   // ke titik singgah. Daftar stop dimuat ulang (snapshot DO tetap; titik
   // baru berlaku untuk pengiriman berikutnya).
@@ -1977,6 +2013,7 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                           urutanSebelumnya={nomorLama?.get(d.JadwalDetailID)}
                           terkunci={kunciAktif.has(d.JadwalDetailID)}
                           onUbahKunci={bisaOptimasi ? () => ubahKunciRute(d.JadwalDetailID) : undefined}
+                          harga={hargaPesanan?.jadwalId === jadwalId ? hargaPesanan.data[d.JadwalDetailID] : undefined}
                         />
                         {barisSisipan(d.JadwalDetailID)}
                       </Fragment>

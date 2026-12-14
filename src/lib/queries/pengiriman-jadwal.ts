@@ -3156,6 +3156,50 @@ export async function getStopOrderItems(jadwalDetailId: number): Promise<StopOrd
   return result.recordset;
 }
 
+export interface HargaPesananBaris {
+  kemasan: "10 KG" | "5 KG";
+  qty: number; // kantong (tanpa konversi 5KG→10KG)
+  harga: number; // SalesOrderDetail.Price (per kantong)
+  jumlah: number; // SalesOrderDetail.Amount (setelah diskon)
+}
+
+export interface HargaPesananStop {
+  baris: HargaPesananBaris[];
+  total: number;
+}
+
+// Harga pesanan tiap tujuan jadwal (Validasi Rute, setelah Selesai Muat).
+// Baris bonus (item "...Bonus...") tidak ikut — bonus sudah tampil di kartu.
+// Baris dengan harga sama dikelompokkan per kemasan.
+export async function getHargaPesananJadwal(jadwalId: number): Promise<Record<number, HargaPesananStop>> {
+  const pool = await getPool();
+  const r = await pool.request().input("jadwalId", sql.Int, jadwalId).query<{
+    JadwalDetailID: number;
+    Kemasan: "10 KG" | "5 KG";
+    Harga: number;
+    Qty: number;
+    Jumlah: number;
+  }>(`
+    SELECT jd.JadwalDetailID,
+           CASE WHEN sod.Name LIKE '%5 KG%' THEN '5 KG' ELSE '10 KG' END AS Kemasan,
+           ISNULL(sod.Price, 0) AS Harga,
+           SUM(ISNULL(sod.Qty, 0)) AS Qty,
+           SUM(ISNULL(sod.Amount, 0)) AS Jumlah
+    FROM DashboardPengirimanJadwalDetail jd
+    JOIN SalesOrderDetail sod ON sod.SalesOrderID = jd.SalesOrderID
+    WHERE jd.JadwalID = @jadwalId AND jd.IsDeleted = 0 AND sod.Name NOT LIKE '%Bonus%'
+    GROUP BY jd.JadwalDetailID, CASE WHEN sod.Name LIKE '%5 KG%' THEN '5 KG' ELSE '10 KG' END, ISNULL(sod.Price, 0)
+    ORDER BY jd.JadwalDetailID, Kemasan
+  `);
+  const hasil: Record<number, HargaPesananStop> = {};
+  for (const x of r.recordset) {
+    const stop = (hasil[x.JadwalDetailID] ??= { baris: [], total: 0 });
+    stop.baris.push({ kemasan: x.Kemasan, qty: Number(x.Qty), harga: Number(x.Harga), jumlah: Number(x.Jumlah) });
+    stop.total += Number(x.Jumlah);
+  }
+  return hasil;
+}
+
 // SQL Server error number for a unique-constraint/PK violation — thrown by
 // the INSERT below when two near-simultaneous recordStopArrival calls for
 // the same jadwalDetailId both pass the initial SELECT (TOCTOU race) and

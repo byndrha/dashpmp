@@ -33,6 +33,8 @@ import {
   type ArmadaConflictInfo,
   type ArmadaUtilisasiHarian,
   type ArmadaOperationalStatus,
+  getHargaPesananJadwal,
+  type HargaPesananStop,
 } from "@/lib/queries/pengiriman-jadwal";
 import { getBusinessDateISO } from "@/lib/business-date";
 import { getLatestDriverPosition, type DriverPosition } from "@/lib/queries/akun-lokasi";
@@ -346,6 +348,14 @@ export async function getDriverPositionAction(salesmanId: string): Promise<Drive
 // (see getIstirahatForJadwal's own comment on live duration).
 export async function getIstirahatForJadwalAction(jadwalId: number): Promise<IstirahatSession[]> {
   return getIstirahatForJadwal(jadwalId);
+}
+
+// Harga pesanan per tujuan untuk kartu Validasi Rute (setelah Selesai Muat).
+export async function getHargaPesananJadwalAction(jadwalId: number): Promise<ActionResult<Record<number, HargaPesananStop>>> {
+  return runAction(async () => {
+    await requireModuleAccess("delivery");
+    return getHargaPesananJadwal(jadwalId);
+  });
 }
 
 // Proof-of-delivery popup data for one completed stop — null if the stop
