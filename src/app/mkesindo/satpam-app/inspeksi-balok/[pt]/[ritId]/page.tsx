@@ -33,8 +33,8 @@ export default async function InspeksiBalokPage({
   const harap = tipe === "DATANG" ? (rit.muatanBerangkat ?? fisik) : fisik;
   const rincian =
     tipe === "DATANG" && rit.muatanBerangkat != null
-      ? `Tercatat saat berangkat. Rit ${rit.nomor}.`
-      : `Rit ${rit.nomor}: ${teksMuatanFisik(rit.muatan)}.`;
+      ? `Tercatat saat berangkat. Pengiriman ${rit.nomor}.`
+      : `Pengiriman ${rit.nomor}: ${teksMuatanFisik(rit.muatan)}.`;
 
   return (
     <LiveInspeksiClient

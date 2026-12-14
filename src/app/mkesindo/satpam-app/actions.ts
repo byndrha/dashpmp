@@ -15,6 +15,12 @@ import {
 } from "@/lib/queries/satpam-patroli";
 import { getSatpamOnDutyNowAction } from "@/app/mkesindo/(dashboard)/keamanan/actions";
 import { ptBalokUntukSatpam } from "@/lib/satpam-antrean-gabungan";
+import { currentEskristalKode } from "@/lib/tenant-request";
+import { eskristalKode } from "@/lib/tenant";
+import { perusahaanIdDari } from "@/lib/gps-es-balok-handlers";
+import { syncEsBalokGps, syncVehicleGpsPositions } from "@/lib/gps-providers/sync";
+import { normalizePlate } from "@/lib/gps-providers/types";
+import { getLatestVehiclePositions } from "@/lib/queries/armada-gps";
 import { getCekBalok, getKepalaRitBalok, simpanCekBalok } from "@/lib/queries/satpam-inspeksi-balok";
 import {
   jenisFotoWajib,
@@ -220,7 +226,7 @@ export async function createVehicleCheckBalokAction(
     }
 
     const rit = await getKepalaRitBalok(kode, input.ritId);
-    if (!rit) throw new AppError("Rit tidak ditemukan atau sudah dihapus di ERP.");
+    if (!rit) throw new AppError("Pengiriman tidak ditemukan atau sudah dihapus di ERP.");
     if (rit.sudahCek.includes(input.tipe)) {
       throw new AppError(input.tipe === "BERANGKAT" ? "Cek Berangkat rit ini sudah dicatat." : "Cek Datang rit ini sudah dicatat.");
     }
@@ -250,5 +256,52 @@ export async function getCekBalokSatpamAction(pt: string, vehicleCheckId: number
   return runAction(async () => {
     await requireSatpam();
     return getCekBalok(await ptBalokSah(pt), vehicleCheckId);
+  });
+}
+
+// ---- Posisi armada saat ini (tombol Posisi di kartu antrean) ----
+// Dicocokkan lewat plat nomor ke posisi GPS terakhir (SoloFleet/Hino) PT itu.
+// Sinkron ke provider di-throttle: Es Balok oleh syncEsBalokGps, Es Kristal
+// di sini (satu sinkron per POSISI_SINKRON_MIN_MS untuk semua satpam).
+export interface PosisiArmadaSatpam {
+  latitude: number;
+  longitude: number;
+  recordedAt: string;
+  speedKmh: number | null;
+  lokasi: string | null;
+  mesin: boolean | null;
+}
+
+const POSISI_SINKRON_MIN_MS = 30_000;
+let posisiSinkronTerakhir = 0;
+
+export async function getPosisiArmadaSatpamAction(pt: string, plat: string): Promise<ActionResult<PosisiArmadaSatpam | null>> {
+  return runAction(async () => {
+    await requireSatpam();
+    if (!/^[\w .-]{1,32}$/.test(plat)) throw new AppError("Plat nomor tidak valid.");
+    const balok = (await ptBalokUntukSatpam()).some((p) => p.kode === pt);
+    const kodeEk = await currentEskristalKode();
+    if (!balok && pt !== kodeEk) throw new AppError("PT ini tidak termasuk gerbang yang dijaga Satpam.");
+    const perusahaanId = await perusahaanIdDari(pt);
+    try {
+      if (balok) await syncEsBalokGps(perusahaanId);
+      else if (pt === eskristalKode() && Date.now() - posisiSinkronTerakhir >= POSISI_SINKRON_MIN_MS) {
+        posisiSinkronTerakhir = Date.now();
+        await syncVehicleGpsPositions();
+      }
+    } catch (err) {
+      console.warn("[satpam] sinkron GPS gagal:", err instanceof Error ? err.message : err);
+    }
+    const kunci = normalizePlate(plat);
+    const v = (await getLatestVehiclePositions(perusahaanId)).find((p) => normalizePlate(p.plateRaw) === kunci);
+    if (!v) return null;
+    return {
+      latitude: v.latitude,
+      longitude: v.longitude,
+      recordedAt: v.recordedAt,
+      speedKmh: v.speedKmh,
+      lokasi: v.rincian.lokasi,
+      mesin: v.rincian.mesin,
+    };
   });
 }

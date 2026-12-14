@@ -11,7 +11,9 @@ export interface SatpamInspectionCard {
   ritId: string | null;
   /** Es Balok: rit ERP tanpa jam berangkat terjadwal. */
   tanpaJam: boolean;
-  /** Es Balok: teks muatan siap tampil (mis. "120 kecil + 30 besar balok"). */
+  /** Chip qty siap tampil (Es Balok: [Balok Kecil 120] [Balok Besar 30]); null = hitung dari qty10KG/qty5KG. */
+  chipQty: { label: string; nilai: number }[] | null;
+  /** Teks pengganti bila tidak ada chip (mis. "Tanpa muatan"). */
   teksQty: string | null;
   /** Es Balok: nomor rit (potongan NoDokumen, mis. "000190"). */
   nomorRit: string | null;
@@ -133,6 +135,7 @@ function toCard(
     ritId: null,
     tanpaJam: false,
     teksQty: null,
+    chipQty: null,
     nomorRit: null,
     lokasiTerjauh: null,
     jadwalId: r.JadwalID,

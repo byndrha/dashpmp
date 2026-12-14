@@ -19,7 +19,6 @@ export interface AntreanSatpam {
   galat: string[];
 }
 
-const formatAngka = (n: number) => n.toLocaleString("id-ID");
 
 export async function ptBalokUntukSatpam(): Promise<(typeof PT_BALOK_SATPAM)[number][]> {
   return (await currentEskristalKode()) === eskristalKode() ? [...PT_BALOK_SATPAM] : [];
@@ -68,6 +67,10 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
         jamJadwal: `${tanggalBalok}T00:00:00+07:00`,
         jamEstimasiKedatangan: null,
         tanpaJam: true,
+        chipQty: [
+          { label: "Balok Kecil", nilai: r.muatan.kecil },
+          { label: "Balok Besar", nilai: r.muatan.besar },
+        ].filter((c) => c.nilai > 0),
         teksQty: teksMuatanFisik(r.muatan),
         nomorRit: r.nomor,
         lokasiTerjauh: r.lokasiTerjauh,
@@ -85,7 +88,8 @@ export async function getAntreanSatpam(businessDateISO: string): Promise<Antrean
         jamJadwal: r.berangkatPada ?? new Date().toISOString(),
         jamEstimasiKedatangan: null,
         tanpaJam: false,
-        teksQty: r.muatanTercatat != null ? `${formatAngka(r.muatanTercatat)} balok saat berangkat` : "Muatan berangkat tidak tercatat",
+        chipQty: r.muatanTercatat != null ? [{ label: "Balok saat berangkat", nilai: r.muatanTercatat }] : [],
+        teksQty: "Muatan berangkat tidak tercatat",
         nomorRit: r.nomor,
         lokasiTerjauh: r.lokasiTerjauh,
         status: "Terbit",

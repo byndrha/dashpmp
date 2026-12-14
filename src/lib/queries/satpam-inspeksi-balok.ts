@@ -40,8 +40,8 @@ export function muatanFisikRit(pesanan: PesananBalok[]): MuatanFisik {
 }
 
 export function teksMuatanFisik(m: MuatanFisik): string {
-  const bagian = [m.kecil ? `${formatAngka(m.kecil)} kecil` : null, m.besar ? `${formatAngka(m.besar)} besar` : null].filter(Boolean);
-  return bagian.length ? `${bagian.join(" + ")} balok` : "Tanpa muatan";
+  const bagian = [m.kecil ? `${formatAngka(m.kecil)} balok kecil` : null, m.besar ? `${formatAngka(m.besar)} balok besar` : null].filter(Boolean);
+  return bagian.length ? bagian.join(" + ") : "Tanpa muatan";
 }
 
 export interface RitSatpamBalok {

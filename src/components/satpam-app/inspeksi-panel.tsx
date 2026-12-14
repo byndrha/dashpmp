@@ -2,17 +2,23 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Loader2, MapPin, Package, User } from "lucide-react";
+import dynamic from "next/dynamic";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Loader2, MapPin, Navigation, User } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatTime, formatDate, formatKemasanQty } from "@/lib/format";
+import { formatTime } from "@/lib/format";
 import type { SatpamInspectionCard, SatpamTimelineEntry } from "@/lib/queries/satpam-inspection";
 import { CheckSummary } from "@/components/vehicle-check-summary";
 import { getVehicleChecksForJadwalAction } from "@/app/mkesindo/(dashboard)/delivery/actions";
-import { getCekBalokSatpamAction } from "@/app/mkesindo/satpam-app/actions";
+import { getCekBalokSatpamAction, getPosisiArmadaSatpamAction, type PosisiArmadaSatpam } from "@/app/mkesindo/satpam-app/actions";
 import { cn } from "@/lib/utils";
 import type { VehicleCheckRow } from "@/lib/vehicle-check-types";
 
 type Arah = "BERANGKAT" | "DATANG";
+
+const PetaPosisiArmada = dynamic(() => import("@/components/satpam-app/peta-posisi-armada"), {
+  ssr: false,
+  loading: () => <div className="h-56 w-full animate-pulse rounded-lg bg-muted" />,
+});
 
 // ---------------------------------------------------------------------------
 // Plat nomor — benda yang dicocokkan satpam di gerbang. Ditampilkan seperti
@@ -25,7 +31,7 @@ const POLA_PLAT = /^[A-Z]{1,2}\s*\d{1,4}\s*[A-Z]{0,3}$/i;
 function PlatNomor({ teks, kecil }: { teks: string; kecil?: boolean }) {
   const t = teks.trim();
   if (!POLA_PLAT.test(t)) {
-    return <span className={cn("font-display font-semibold", kecil ? "text-sm" : "text-lg")}>{t}</span>;
+    return <span className={cn("font-display font-semibold", kecil ? "text-sm" : "text-base")}>{t}</span>;
   }
   const bagian = t.toUpperCase().match(/^([A-Z]{1,2})\s*(\d{1,4})\s*([A-Z]{0,3})$/)!;
   return (
@@ -33,7 +39,7 @@ function PlatNomor({ teks, kecil }: { teks: string; kecil?: boolean }) {
       aria-label={`Plat ${bagian.slice(1).filter(Boolean).join(" ")}`}
       className={cn(
         "inline-flex items-center rounded-[5px] border-2 border-black bg-white font-mono font-bold leading-none text-black shadow-[inset_0_0_0_1.5px_white,inset_0_0_0_2.5px_black]",
-        kecil ? "gap-1 px-1.5 py-1 text-xs" : "gap-1.5 px-2.5 py-1.5 text-lg tracking-wide"
+        kecil ? "gap-1 px-1.5 py-1 text-xs" : "gap-1.5 px-2 py-1 text-base tracking-wide"
       )}
     >
       <span>{bagian[1]}</span>
@@ -46,7 +52,7 @@ function PlatNomor({ teks, kecil }: { teks: string; kecil?: boolean }) {
 // Penanda PT: titik warna + nama. PT pemilik akun netral, PT tamu biru.
 function PenandaPt({ nama, tamu }: { nama: string; tamu: boolean }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-muted-foreground">
       <span className={cn("size-2 rounded-full", tamu ? "bg-sky-500" : "bg-primary")} aria-hidden />
       {nama}
     </span>
@@ -68,16 +74,120 @@ function lewatDari(iso: string): string | null {
   return `lewat ${Math.floor(menit / 1440)} hari`;
 }
 
-function teksMuatan(card: SatpamInspectionCard): string {
-  if (card.teksQty) return card.teksQty;
-  return card.tipe === "DATANG"
-    ? `Retur ${formatKemasanQty(card.qtyRetur10KG, card.qtyRetur5KG)}`
-    : formatKemasanQty(card.qty10KG, card.qty5KG);
+// Chip qty per jenis (seperti Papan Kendaraan/Pemesanan): [10KG 340] atau
+// [Balok Kecil 130]. Jenis bernilai 0 tidak ditampilkan.
+function chipMuatan(card: SatpamInspectionCard): { label: string; nilai: number }[] {
+  if (card.chipQty) return card.chipQty;
+  const daftar =
+    card.tipe === "DATANG"
+      ? [
+          { label: "Retur 10KG", nilai: card.qtyRetur10KG },
+          { label: "Retur 5KG", nilai: card.qtyRetur5KG },
+        ]
+      : [
+          { label: "10KG", nilai: card.qty10KG },
+          { label: "5KG", nilai: card.qty5KG },
+        ];
+  return daftar.filter((c) => c.nilai > 0);
 }
 
-// Satu kendaraan di antrean. Seluruh kartu = tombol ke form inspeksi (target
-// sentuh besar untuk satpam di lapangan); kendaraan yang masih dimuat tidak
-// bisa diketuk.
+function teksTanpaChip(card: SatpamInspectionCard): string {
+  if (card.teksQty) return card.teksQty;
+  return card.tipe === "DATANG" ? "Tanpa retur" : "Tanpa muatan";
+}
+
+function ChipQty({ label, nilai }: { label: string; nilai: number }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-foreground/10 px-1.5 py-0.5 text-xs tabular-nums text-foreground/75">
+      {label}
+      <span className="font-semibold text-foreground">{nilai.toLocaleString("id-ID")}</span>
+    </span>
+  );
+}
+
+// Waktu relatif posisi GPS: "baru saja", "5 mnt lalu", "2 jam lalu".
+function relatif(iso: string): string {
+  const menit = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000));
+  if (menit < 1) return "baru saja";
+  if (menit < 60) return `${menit} mnt lalu`;
+  if (menit < 48 * 60) return `${Math.floor(menit / 60)} jam lalu`;
+  return `${Math.floor(menit / 1440)} hari lalu`;
+}
+
+// Tombol + dialog posisi armada saat ini (GPS SoloFleet/Hino, dicocokkan
+// lewat plat). Diambil saat dibuka, bukan saat antrean dimuat.
+function TombolPosisi({ card, plat }: { card: SatpamInspectionCard; plat: string }) {
+  const [open, setOpen] = useState(false);
+  const [memuat, setMemuat] = useState(false);
+  const [posisi, setPosisi] = useState<PosisiArmadaSatpam | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+
+  function buka() {
+    setOpen(true);
+    setMemuat(true);
+    setPesan(null);
+    getPosisiArmadaSatpamAction(card.pt, plat)
+      .then((r) => {
+        if (!r.success) setPesan(r.error);
+        else if (!r.data) setPesan("Posisi armada ini tidak ditemukan di GPS (alat GPS belum terpasang atau plat berbeda).");
+        else setPosisi(r.data);
+      })
+      .catch(() => setPesan("Gagal mengambil posisi armada."))
+      .finally(() => setMemuat(false));
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={buka}
+        className="relative z-10 flex shrink-0 items-center gap-1 rounded-full border bg-card px-2.5 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Navigation className="size-3.5" />
+        Posisi
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Posisi {plat}</DialogTitle>
+          </DialogHeader>
+          {memuat && !posisi && (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> Mengambil posisi terbaru…
+            </p>
+          )}
+          {pesan && <p className="text-sm text-muted-foreground">{pesan}</p>}
+          {posisi && (
+            <div className="flex flex-col gap-3">
+              <PetaPosisiArmada lat={posisi.latitude} lng={posisi.longitude} />
+              <div className="space-y-1 text-sm">
+                <p className="font-medium">{posisi.lokasi ?? `${posisi.latitude.toFixed(5)}, ${posisi.longitude.toFixed(5)}`}</p>
+                <p className="text-muted-foreground">
+                  Diperbarui {relatif(posisi.recordedAt)} ({formatTime(posisi.recordedAt)})
+                  {posisi.speedKmh != null && ` · ${Math.round(posisi.speedKmh)} km/jam`}
+                  {posisi.mesin != null && ` · mesin ${posisi.mesin ? "hidup" : "mati"}`}
+                </p>
+              </div>
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${posisi.latitude},${posisi.longitude}`}
+                target="_blank"
+                rel="noreferrer"
+                className="self-start text-sm font-medium text-primary underline-offset-4 hover:underline"
+              >
+                Buka di Google Maps
+              </a>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+// Satu kendaraan di antrean, dibuat ringkas (4 baris): plat + waktu, PT +
+// sopir, drop terjauh, lalu chip qty dengan tombol Posisi & Periksa. Area
+// kartu = tombol ke form inspeksi (lapisan penuh di belakang), tombol Posisi
+// berada di atasnya.
 function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: boolean }) {
   const router = useRouter();
   const [membuka, setMembuka] = useState(false);
@@ -85,96 +195,99 @@ function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: bool
   const plat = card.vehicleNo && card.vehicleNo !== card.armadaNama ? card.vehicleNo : card.armadaNama;
   const julukan = plat !== card.armadaNama ? card.armadaNama : null;
   const waktu = card.tipe === "DATANG" && card.jamEstimasiKedatangan ? card.jamEstimasiKedatangan : card.jamJadwal;
-  const labelWaktu = card.tipe === "DATANG" ? (card.ritId ? "Berangkat" : "Perkiraan tiba") : "Jadwal";
+  const labelWaktu = card.tipe === "DATANG" ? (card.ritId ? "Berangkat" : "Tiba") : "Jadwal";
   const telat = card.tipe === "DATANG" && card.jamEstimasiKedatangan ? lewatDari(card.jamEstimasiKedatangan) : null;
+  const chip = chipMuatan(card);
 
-  const isi = (
-    <>
-      <span
-        aria-hidden
-        className={cn("absolute inset-y-0 left-0 w-1", !siap ? "bg-border" : tamu ? "bg-sky-500" : "bg-primary")}
-      />
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col items-start gap-1.5">
-          <PlatNomor teks={plat} />
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <PenandaPt nama={card.ptNama} tamu={tamu} />
-            {julukan && <span className="text-xs text-muted-foreground">· {julukan}</span>}
-          </div>
-        </div>
-        <div className="shrink-0 text-right">
-          {card.tanpaJam ? (
-            <>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Rit</p>
-              <p className="font-mono text-base font-semibold tabular-nums">{card.nomorRit}</p>
-            </>
-          ) : (
-            <>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{labelWaktu}</p>
-              <p className="font-mono text-xl font-semibold tabular-nums leading-tight">{formatTime(waktu)}</p>
-              <p className="text-[11px] text-muted-foreground">
-                {card.nomorRit ? `Rit ${card.nomorRit}` : formatDate(waktu)}
-              </p>
-              {telat && (
-                <p suppressHydrationWarning className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                  {telat}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      <div className="mt-3 flex items-end justify-between gap-3 border-t border-dashed pt-3">
-        <div className="min-w-0 space-y-1 text-sm">
-          <p className="flex items-center gap-1.5 truncate">
-            <User className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">{card.driverName ?? "Belum ada sopir"}</span>
-          </p>
-          <p className="flex items-center gap-1.5 truncate text-muted-foreground">
-            <Package className="size-3.5 shrink-0" />
-            <span className="truncate">{teksMuatan(card)}</span>
-          </p>
-        </div>
-        {siap ? (
-          <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">
-            {membuka ? <Loader2 className="size-4 animate-spin" /> : "Periksa"}
-            {!membuka && <ChevronRight className="-mr-1 size-4" />}
-          </span>
-        ) : (
-          <span className="shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium text-muted-foreground">Masih dimuat</span>
-        )}
-      </div>
-      {card.lokasiTerjauh && (
-        <p className="mt-2.5 flex items-start gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 text-sm">
-          <MapPin className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-          <span>
-            <span className="text-xs text-muted-foreground">
-              {card.lokasiTerjauh.pasti ? "Drop terjauh" : "Tujuan (titik mitra belum ada)"}
-            </span>
-            <span className="block font-medium leading-snug">{card.lokasiTerjauh.label}</span>
-          </span>
-        </p>
-      )}
-    </>
-  );
+  function periksa() {
+    setMembuka(true);
+    router.push(hrefInspeksi(card));
+  }
 
-  const kelas = "relative block w-full overflow-hidden rounded-xl border bg-card p-4 pl-5 text-left";
-  if (!siap) return <div className={cn(kelas, "opacity-70")}>{isi}</div>;
   return (
-    <button
-      type="button"
-      disabled={membuka}
-      onClick={() => {
-        setMembuka(true);
-        router.push(hrefInspeksi(card));
-      }}
+    <div
       className={cn(
-        kelas,
-        "transition-[transform,background-color] duration-150 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.99] motion-reduce:active:scale-100"
+        "relative overflow-hidden rounded-xl border bg-card px-3.5 py-3 pl-4.5 transition-colors",
+        siap ? "hover:bg-muted/40" : "opacity-70"
       )}
     >
-      {isi}
-    </button>
+      <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", !siap ? "bg-border" : tamu ? "bg-sky-500" : "bg-primary")} />
+      {siap && (
+        <button
+          type="button"
+          aria-label={`Periksa ${plat}`}
+          disabled={membuka}
+          onClick={periksa}
+          className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        />
+      )}
+      <div className="pointer-events-none relative flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <PlatNomor teks={plat} />
+            {julukan && <span className="truncate text-xs text-muted-foreground">{julukan}</span>}
+          </div>
+          <div className="shrink-0 text-right leading-tight">
+            {card.tanpaJam ? (
+              <>
+                <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Pengiriman</p>
+                <p className="font-mono text-sm font-semibold tabular-nums">{card.nomorRit}</p>
+              </>
+            ) : (
+              <>
+                <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  {labelWaktu}
+                  {card.nomorRit && ` · ${card.nomorRit}`}
+                </p>
+                <p className="font-mono text-base font-semibold tabular-nums">
+                  {formatTime(waktu)}
+                  {telat && (
+                    <span suppressHydrationWarning className="ml-1 font-sans text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                      {telat}
+                    </span>
+                  )}
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <PenandaPt nama={card.ptNama} tamu={tamu} />
+          <span>·</span>
+          <User className="size-3 shrink-0" />
+          <span className="truncate text-foreground">{card.driverName ?? "Belum ada sopir"}</span>
+        </div>
+        {card.lokasiTerjauh && (
+          <p className="flex min-w-0 items-center gap-1.5 text-xs">
+            <MapPin className="size-3 shrink-0 text-muted-foreground" />
+            <span className="shrink-0 text-muted-foreground">Drop Terjauh</span>
+            <span className="truncate font-medium" title={card.lokasiTerjauh.label}>
+              {card.lokasiTerjauh.label}
+            </span>
+          </p>
+        )}
+        <div className="mt-0.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {chip.length > 0 ? (
+              chip.map((c) => <ChipQty key={c.label} label={c.label} nilai={c.nilai} />)
+            ) : (
+              <span className="text-xs text-muted-foreground">{teksTanpaChip(card)}</span>
+            )}
+          </div>
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            <TombolPosisi card={card} plat={plat} />
+            {siap ? (
+              <span aria-hidden className="pointer-events-none flex items-center rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">
+                {membuka ? <Loader2 className="size-3.5 animate-spin" /> : "Periksa"}
+                {!membuka && <ChevronRight className="-mr-1 size-3.5" />}
+              </span>
+            ) : (
+              <span className="rounded-full border px-2.5 py-1.5 text-xs font-medium text-muted-foreground">Masih dimuat</span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
