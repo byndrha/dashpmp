@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { getPgPool } from "@/lib/pg";
+import { getPgPool, kueriBaca } from "@/lib/pg";
 import {
   MODULE_KEYS,
   SPECIAL_PERMISSION_KEYS,
@@ -41,8 +41,8 @@ export interface AkunAuthRow {
 }
 
 export async function findAkunByUsername(username: string): Promise<AkunAuthRow | null> {
-  const pool = getPgPool();
-  const result = await pool.query(
+  // Jalur login: coba ulang sekali bila koneksi pool sudah putus.
+  const result = await kueriBaca(
     `SELECT a.id, a.username, a.password_hash, a.nama, a.peran_id, a.perusahaan_id, p.kode AS perusahaan_kode,
             COALESCE(ha.kode, hp.kode) AS holding_kode,
             COALESCE(r.is_super_admin, false) AS is_super_admin,
@@ -803,8 +803,9 @@ export async function createAkunSesi(akunId: number, userAgent: string | null, i
 }
 
 export async function checkAkunSesi(sesiId: string): Promise<boolean> {
-  const pool = getPgPool();
-  const result = await pool.query<{ revoked_at: Date | null }>(
+  // Dipanggil di setiap request (callback jwt) — coba ulang sekali bila
+  // koneksi pool sudah putus.
+  const result = await kueriBaca<{ revoked_at: Date | null }>(
     `SELECT revoked_at FROM akun_sesi WHERE id = $1`,
     [sesiId]
   );

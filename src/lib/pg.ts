@@ -1,4 +1,4 @@
-import { Pool, type PoolClient } from "pg";
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
 // "Directory" Postgres DB — a small central store for Akun (accounts) and
 // Perusahaan (companies) that bridges the per-company MSSQL databases (see
@@ -14,7 +14,13 @@ const config = {
   // Confirmed live against the real Coolify instance — plain TCP, no TLS.
   ssl: process.env.DIRECTORY_DB_SSL === "true" ? { rejectUnauthorized: false } : false,
   max: 10,
-  idleTimeoutMillis: 600000,
+  // Koneksi idle lama diputus diam-diam oleh jaringan/proxy di depan
+  // Postgres; pemakaian berikutnya menggantung ±17 dtk lalu gagal
+  // "Connection terminated unexpectedly" (terlihat saat login 2026-12-14).
+  // Lepas koneksi idle setelah 30 dtk dan pakai TCP keep-alive.
+  idleTimeoutMillis: 30000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
   connectionTimeoutMillis: 15000,
   // Bounds an individual query, not just connection acquisition — db.ts's
   // getPool() now calls resolveKoneksi() against this pool before it can
@@ -42,6 +48,25 @@ export function getPgPool(): Pool {
     global._pgPool = pool;
   }
   return global._pgPool;
+}
+
+const GALAT_KONEKSI = /Connection terminated|ECONNRESET|EPIPE|connection timeout/i;
+
+/**
+ * Query BACA dengan satu kali coba ulang bila koneksi pool ternyata sudah
+ * putus. Hanya untuk SELECT (idempoten) — jangan untuk tulis.
+ */
+export async function kueriBaca<R extends QueryResultRow = QueryResultRow>(
+  text: string,
+  values?: unknown[]
+): Promise<QueryResult<R>> {
+  try {
+    return await getPgPool().query<R>(text, values);
+  } catch (e) {
+    if (!(e instanceof Error) || !GALAT_KONEKSI.test(e.message)) throw e;
+    console.warn("[pg] koneksi putus, coba ulang sekali:", e.message);
+    return getPgPool().query<R>(text, values);
+  }
 }
 
 /**
