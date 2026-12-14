@@ -209,6 +209,7 @@ export function WilayahDeliveryPanel({
                 <Statistik
                   label="Capaian Target Hari Ini"
                   nilai={`${angka(totalHariIni)} dari ${angka(targetPerHariTotal)}/hari`}
+                  sub={targetPerHariTotal > 0 ? `${((totalHariIni / targetPerHariTotal) * 100).toFixed(0)}% tercapai` : undefined}
                   aksen
                 />
                 <Statistik label="Kemarin" nilai={`${angka(totalKemarin)} kantong`} />
