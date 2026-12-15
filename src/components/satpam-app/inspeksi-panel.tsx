@@ -84,6 +84,19 @@ function lewatDari(iso: string): string | null {
   return `lewat ${Math.floor(menit / 1440)} hari`;
 }
 
+// Tanggal ringkas di bawah jam kartu: "Hari ini" / "Kemarin" / "Besok",
+// selain itu "Sen, 14 Des". Zona waktu perangkat (HP satpam = WIB), sama
+// dengan formatTime.
+function tanggalRingkas(iso: string): string {
+  const d = new Date(iso);
+  const awal = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const selisih = Math.round((awal(d) - awal(new Date())) / 86_400_000);
+  if (selisih === 0) return "Hari ini";
+  if (selisih === -1) return "Kemarin";
+  if (selisih === 1) return "Besok";
+  return new Intl.DateTimeFormat("id-ID", { weekday: "short", day: "numeric", month: "short" }).format(d);
+}
+
 // Chip qty per jenis (seperti Papan Kendaraan/Pemesanan): [10KG 340] atau
 // [Balok Kecil 130]. Jenis bernilai 0 tidak ditampilkan.
 function chipMuatan(card: SatpamInspectionCard): { label: string; nilai: number }[] {
@@ -257,13 +270,10 @@ function KartuKendaraan({ card, tamu }: { card: SatpamInspectionCard; tamu: bool
                   {labelWaktu}
                   {card.nomorRit && ` · ${card.nomorRit}`}
                 </p>
-                <p className="font-mono text-base font-semibold tabular-nums">
-                  {formatTime(waktu)}
-                  {telat && (
-                    <span suppressHydrationWarning className="ml-1 font-sans text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                      {telat}
-                    </span>
-                  )}
+                <p className="font-mono text-base font-semibold tabular-nums">{formatTime(waktu)}</p>
+                <p suppressHydrationWarning className="text-[11px] text-muted-foreground">
+                  {tanggalRingkas(waktu)}
+                  {telat && <span className="ml-1 font-medium text-amber-600 dark:text-amber-400">· {telat}</span>}
                 </p>
               </>
             )}
