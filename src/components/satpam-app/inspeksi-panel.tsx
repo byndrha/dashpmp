@@ -84,17 +84,10 @@ function lewatDari(iso: string): string | null {
   return `lewat ${Math.floor(menit / 1440)} hari`;
 }
 
-// Tanggal ringkas di bawah jam kartu: "Hari ini" / "Kemarin" / "Besok",
-// selain itu "Sen, 14 Des". Zona waktu perangkat (HP satpam = WIB), sama
-// dengan formatTime.
+// Tanggal di bawah jam kartu, mis. "Sen, 14 Des". Zona waktu perangkat
+// (HP satpam = WIB), sama dengan formatTime.
 function tanggalRingkas(iso: string): string {
-  const d = new Date(iso);
-  const awal = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const selisih = Math.round((awal(d) - awal(new Date())) / 86_400_000);
-  if (selisih === 0) return "Hari ini";
-  if (selisih === -1) return "Kemarin";
-  if (selisih === 1) return "Besok";
-  return new Intl.DateTimeFormat("id-ID", { weekday: "short", day: "numeric", month: "short" }).format(d);
+  return new Intl.DateTimeFormat("id-ID", { weekday: "short", day: "numeric", month: "short" }).format(new Date(iso));
 }
 
 // Chip qty per jenis (seperti Papan Kendaraan/Pemesanan): [10KG 340] atau
