@@ -4379,3 +4379,103 @@ export async function getArmadaOperationalStatuses(
 
   return statuses;
 }
+
+// Rute rencana yang sedang ditugaskan ke satu armada — untuk peta GPS
+// Kendaraan, supaya jejak GPS aktual bisa dibandingkan dengan jalur yang
+// seharusnya. "Aktif" = Jadwal Terbit hari bisnis ini yang belum kembali
+// (sama dengan pilihan getArmadaOperationalStatuses); bila ada beberapa,
+// yang sudah berangkat didahulukan, lalu yang JamJadwal-nya paling awal.
+// Urutan stop = Urutan yang ditetapkan (sama dengan Validasi Rute), bukan
+// UrutanOverride sopir. Stop tanpa titik dilewati dari rute tapi tetap
+// dilaporkan (tanpaTitik) agar celahnya terlihat.
+export interface StopRuteArmada {
+  urutan: number;
+  nama: string;
+  latitude: number;
+  longitude: number;
+  selesai: boolean;
+}
+
+export interface RuteAktifArmada {
+  jadwalId: number;
+  sudahBerangkat: boolean;
+  // ISO (UTC sebenarnya) — awal jejak aktual GPS yang dibandingkan ke rute.
+  jamBerangkat: string | null;
+  pabrik: { latitude: number; longitude: number };
+  stops: StopRuteArmada[];
+  tanpaTitik: number;
+  // [lat, lng] siap untuk Leaflet; null bila OSRM gagal.
+  geometri: [number, number][] | null;
+  jarakKm: number | null;
+}
+
+export async function getRuteAktifArmada(armadaId: number, businessDate: string): Promise<RuteAktifArmada | null> {
+  const pool = await getPool();
+  const jadwalResult = await pool
+    .request()
+    .input("armadaId", sql.Int, armadaId)
+    .input("businessDate", sql.Date, businessDate).query(`
+      SELECT JadwalID, JamJadwal, JamAktualBerangkat
+      FROM DashboardPengirimanJadwal
+      WHERE IsDeleted = 0 AND ArmadaID = @armadaId AND Status = 'Terbit'
+        -- Jendela rollover 14:00 WIB yang sama dengan getArmadaOperationalStatuses.
+        AND JamJadwal >= DATEADD(HOUR, 7, DATEADD(DAY, -1, CAST(@businessDate AS DATETIME)))
+        AND JamJadwal < DATEADD(HOUR, 7, CAST(@businessDate AS DATETIME))
+      ORDER BY JamJadwal ASC
+    `);
+  const jadwalRows = jadwalResult.recordset as { JadwalID: number; JamJadwal: Date; JamAktualBerangkat: Date | null }[];
+  if (jadwalRows.length === 0) return null;
+  const jamKembali = await getJamKembaliAktualMap(jadwalRows.map((j) => j.JadwalID));
+  const belumKembali = jadwalRows.filter((j) => jamKembali.get(j.JadwalID) == null);
+  const aktif = belumKembali.find((j) => j.JamAktualBerangkat != null) ?? belumKembali[0];
+  if (!aktif) return null;
+
+  const [stopRows, pabrik] = await Promise.all([
+    getDriverJadwalStops(aktif.JadwalID, { tanpaCadangan: true }),
+    getPabrikLocation(),
+  ]);
+  const urut = [...stopRows].sort((a, b) => a.Urutan - b.Urutan);
+  const stops: StopRuteArmada[] = [];
+  let tanpaTitik = 0;
+  urut.forEach((s, i) => {
+    if (s.Latitude == null || s.Longitude == null) {
+      tanpaTitik++;
+      return;
+    }
+    stops.push({
+      urutan: i + 1,
+      nama: s.CustomerName,
+      latitude: Number(s.Latitude),
+      longitude: Number(s.Longitude),
+      selesai: s.JamSelesai != null,
+    });
+  });
+
+  let geometri: [number, number][] | null = null;
+  let jarakKm: number | null = null;
+  if (stops.length > 0) {
+    try {
+      const pabrikTitik = { lat: pabrik.latitude, lng: pabrik.longitude };
+      const rute = await getMultiPointRoute([
+        pabrikTitik,
+        ...stops.map((s) => ({ lat: s.latitude, lng: s.longitude })),
+        pabrikTitik,
+      ]);
+      geometri = rute.geometry.map(([lng, lat]) => [lat, lng]);
+      jarakKm = rute.distanceKm;
+    } catch (err) {
+      console.warn("[rute-aktif-armada] OSRM gagal:", err instanceof Error ? err.message : err);
+    }
+  }
+
+  return {
+    jadwalId: aktif.JadwalID,
+    sudahBerangkat: aktif.JamAktualBerangkat != null,
+    jamBerangkat: aktif.JamAktualBerangkat ? new Date(aktif.JamAktualBerangkat).toISOString() : null,
+    pabrik: { latitude: pabrik.latitude, longitude: pabrik.longitude },
+    stops,
+    tanpaTitik,
+    geometri,
+    jarakKm,
+  };
+}

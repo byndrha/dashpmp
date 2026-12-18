@@ -2,8 +2,8 @@
 
 import { getMkesindoPerusahaanId } from "@/lib/queries/perusahaan";
 import { revalidatePath } from "next/cache";
-import { requireModuleAccess } from "@/lib/require-access";
-import { createArmada, updateArmada, deleteArmada, type ArmadaInput } from "@/lib/queries/armada";
+import { canAccessAllPT, requireModuleAccess } from "@/lib/require-access";
+import { createArmada, updateArmada, deleteArmada, getArmadaList, type ArmadaInput } from "@/lib/queries/armada";
 import {
   createJadwalDraft,
   deleteJadwalDraft,
@@ -27,6 +27,8 @@ import {
   getArmadaNextJadwalStarted,
   getJadwalTotalRetur,
   getArmadaOperationalStatuses,
+  getRuteAktifArmada,
+  type RuteAktifArmada,
   type DriverStopRow,
   type StopDeliveryProof,
   type AvailableSalesOrder,
@@ -37,6 +39,7 @@ import {
   type HargaPesananStop,
 } from "@/lib/queries/pengiriman-jadwal";
 import { getBusinessDateISO } from "@/lib/business-date";
+import { normalizePlate } from "@/lib/gps-providers/types";
 import { getLatestDriverPosition, type DriverPosition } from "@/lib/queries/akun-lokasi";
 import {
   getArmadaActivities,
@@ -119,6 +122,9 @@ import {
   getLatestVehiclePositions,
   getLatestArmadaPosition,
   getVehicleTrail,
+  tetapkanGpsArmada,
+  lepasGpsArmada,
+  getJejakArmadaSejak,
   type VehiclePositionRow,
   type VehicleTrailPoint,
 } from "@/lib/queries/armada-gps";
@@ -931,5 +937,115 @@ export async function getArmadaOperationalStatusesAction(
     await requireModuleAccess("delivery");
     const statuses = await getArmadaOperationalStatuses(armadaIds, getBusinessDateISO());
     return [...statuses.entries()].map(([armadaId, status]) => ({ armadaId, status }));
+  });
+}
+
+// Rute rencana Jadwal aktif tiap armada untuk peta GPS Kendaraan — semua
+// digambar sekaligus (warna per armada) di samping jejak GPS supaya
+// penyimpangan jalur terlihat. Armada tanpa Jadwal Terbit yang belum
+// kembali tidak ikut dikembalikan. Satu armada gagal tidak menggagalkan
+// yang lain.
+export async function getRuteAktifArmadaListAction(
+  armadaIds: number[]
+): Promise<ActionResult<{ armadaId: number; rute: RuteAktifArmada }[]>> {
+  return runAction(async () => {
+    await requireModuleAccess("delivery");
+    const ids = [...new Set(armadaIds)].filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length > 60) throw new AppError("Terlalu banyak armada");
+    const businessDate = getBusinessDateISO();
+    const hasil = await Promise.all(
+      ids.map(async (armadaId) => {
+        try {
+          const rute = await getRuteAktifArmada(armadaId, businessDate);
+          return rute ? { armadaId, rute } : null;
+        } catch (err) {
+          console.warn(`[rute-aktif-armada] armada ${armadaId} gagal:`, err instanceof Error ? err.message : err);
+          return null;
+        }
+      })
+    );
+    return hasil.filter((h): h is { armadaId: number; rute: RuteAktifArmada } => h != null);
+  });
+}
+
+// Penetapan manual perangkat GPS → Armada dashpmp dari halaman GPS
+// Kendaraan (mengalahkan cocok plat; lihat armada_gps_penetapan). Butuh hak
+// ubah modul Pengiriman.
+async function requireUbahPengiriman() {
+  const session = await requireModuleAccess("delivery");
+  if (!canAccessAllPT(session.user) && session.user.permissions?.delivery?.canEdit !== true) {
+    throw new AppError("Anda tidak punya hak ubah modul Pengiriman.");
+  }
+  return session;
+}
+
+function cekProvider(provider: string): VehiclePositionRow["provider"] {
+  if (provider !== "hino" && provider !== "solofleet") throw new AppError("Provider GPS tidak dikenal.");
+  return provider;
+}
+
+export async function tetapkanGpsArmadaAction(input: {
+  provider: string;
+  externalVehicleId: string;
+  armadaId: number;
+}): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const session = await requireUbahPengiriman();
+    const provider = cekProvider(input.provider);
+    if (!input.externalVehicleId) throw new AppError("Perangkat GPS tidak valid.");
+    const armada = (await getArmadaList()).find((a) => a.ArmadaID === input.armadaId);
+    if (!armada) throw new AppError("Armada tidak ditemukan.");
+    await tetapkanGpsArmada(
+      await getMkesindoPerusahaanId(),
+      provider,
+      input.externalVehicleId,
+      armada.ArmadaID,
+      session.user.name ?? session.user.email ?? null
+    );
+    revalidatePath("/mkesindo/delivery");
+  });
+}
+
+export async function lepasGpsArmadaAction(input: {
+  provider: string;
+  externalVehicleId: string;
+}): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    await requireUbahPengiriman();
+    const provider = cekProvider(input.provider);
+    const byPlate = new Map(
+      (await getArmadaList()).filter((a) => a.PlatNomor).map((a) => [normalizePlate(a.PlatNomor ?? ""), a.ArmadaID])
+    );
+    await lepasGpsArmada(
+      await getMkesindoPerusahaanId(),
+      provider,
+      input.externalVehicleId,
+      (plat) => byPlate.get(plat) ?? null
+    );
+    revalidatePath("/mkesindo/delivery");
+  });
+}
+
+// Jejak aktual GPS tiap armada sejak jam berangkat Jadwal aktifnya — untuk
+// melihat di peta GPS Kendaraan ke mana saja armada melenceng dari rute
+// rencana. `sejak` dibatasi maksimal 24 jam ke belakang.
+export async function getJejakAktualArmadaListAction(
+  items: { armadaId: number; sejak: string }[]
+): Promise<
+  ActionResult<{ armadaId: number; titik: [number, number][]; waktu: number[]; kecepatan: (number | null)[] }[]>
+> {
+  return runAction(async () => {
+    await requireModuleAccess("delivery");
+    if (items.length > 60) throw new AppError("Terlalu banyak armada");
+    const perusahaanId = await getMkesindoPerusahaanId();
+    const batasBawah = Date.now() - 24 * 60 * 60 * 1000;
+    return Promise.all(
+      items
+        .filter((it) => Number.isInteger(it.armadaId) && it.armadaId > 0 && !Number.isNaN(Date.parse(it.sejak)))
+        .map(async (it) => ({
+          armadaId: it.armadaId,
+          ...(await getJejakArmadaSejak(perusahaanId, it.armadaId, new Date(Math.max(Date.parse(it.sejak), batasBawah)))),
+        }))
+    );
   });
 }

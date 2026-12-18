@@ -7,6 +7,7 @@ import {
   muatGpsAction,
   muatJejakAction,
   muatPapanAction,
+  muatRuteAktifAction,
   muatValidasiEsBalokAction,
   usulanUrutanEsBalokAction,
   muatPenjualanEsBalokAction,
@@ -35,7 +36,7 @@ export default async function PmpakisDeliveryPage() {
     <PengirimanEsBalokView
       awal={awal}
       papan={papan}
-      actions={{ muatGps: muatGpsAction, muatJejak: muatJejakAction, muatPapan: muatPapanAction }}
+      actions={{ muatGps: muatGpsAction, muatJejak: muatJejakAction, muatPapan: muatPapanAction, muatRuteAktif: muatRuteAktifAction }}
       actionsValidasi={{
         muatValidasiEsBalokAction,
         usulanUrutanEsBalokAction,

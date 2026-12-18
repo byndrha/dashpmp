@@ -22,9 +22,20 @@ const VehicleGpsPanel = dynamic(
 export function VehicleGpsPanelLoader({
   initialPositions,
   initialArmadaStatuses,
+  armadaNama,
+  bolehUbah,
 }: {
   initialPositions: VehiclePositionRow[];
   initialArmadaStatuses: { armadaId: number; status: ArmadaOperationalStatus }[];
+  armadaNama: { armadaId: number; nama: string; plat: string | null }[];
+  bolehUbah: boolean;
 }) {
-  return <VehicleGpsPanel initialPositions={initialPositions} initialArmadaStatuses={initialArmadaStatuses} />;
+  return (
+    <VehicleGpsPanel
+      initialPositions={initialPositions}
+      initialArmadaStatuses={initialArmadaStatuses}
+      armadaNama={armadaNama}
+      bolehUbah={bolehUbah}
+    />
+  );
 }

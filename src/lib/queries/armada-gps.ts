@@ -16,6 +16,9 @@ export interface VehiclePositionRow {
   recordedAt: string; // ISO
   // Panel info melayang GPS Kendaraan (driver, lokasi, km hari ini, ...).
   rincian: RincianKendaraan;
+  // true = armadaId berasal dari penetapan manual (armada_gps_penetapan),
+  // bukan cocok plat. Hanya diisi getLatestVehiclePositions.
+  ditetapkanManual?: boolean;
 }
 
 export interface VehicleTrailPoint {
@@ -64,11 +67,16 @@ function keBarisPosisi(r: BarisPosisi): VehiclePositionRow {
 export async function insertVehiclePositions(
   positions: NormalizedVehiclePosition[],
   armadaByPlate: Map<string, number>,
-  perusahaanId: number
+  perusahaanId: number,
+  // Penetapan manual (kunciPerangkat → armadaId) mengalahkan cocok plat.
+  penetapan: Map<string, number> = new Map()
 ): Promise<void> {
   const pool = getPgPool();
   for (const position of positions) {
-    const armadaId = armadaByPlate.get(normalizePlate(position.plateRaw)) ?? null;
+    const armadaId =
+      penetapan.get(kunciPerangkat(position.provider, position.externalVehicleId)) ??
+      armadaByPlate.get(normalizePlate(position.plateRaw)) ??
+      null;
     try {
       await pool.query(
         `INSERT INTO armada_gps_riwayat
@@ -121,7 +129,13 @@ export async function getLatestVehiclePositions(perusahaanId: number): Promise<V
      ORDER BY provider, external_vehicle_id, recorded_at DESC`,
     [perusahaanId]
   );
-  return result.rows.map(keBarisPosisi);
+  // Terpisah + toleran: server yang belum menjalankan skrip tabel
+  // penetapan tetap bisa menampilkan posisi.
+  const penetapan = await getPenetapanGps(perusahaanId).catch(() => new Map<string, number>());
+  return result.rows.map((r) => ({
+    ...keBarisPosisi(r),
+    ditetapkanManual: penetapan.has(kunciPerangkat(r.provider, r.external_vehicle_id)),
+  }));
 }
 
 // Newest ping for ONE armada across all providers — for Validasi Rute's
@@ -252,4 +266,125 @@ export async function getTitikKumpulKendaraan(perusahaanId: number): Promise<{ l
   );
   const row = r.rows[0];
   return row && row.lat != null && row.kendaraan >= 2 ? row : null;
+}
+
+// ── Penetapan manual perangkat GPS → Armada dashpmp ──────────────────────
+// Tabel armada_gps_penetapan (scripts/buat-tabel-armada-gps-penetapan.ts).
+// Pencocokan plat otomatis tidak menjangkau perangkat Hino yang hanya
+// berlabel VIN, atau plat yang ejaannya beda dari Kelola Armada; penetapan
+// di sini mengalahkan cocok plat, saat sinkron (insertVehiclePositions) dan
+// juga mundur ke riwayat perangkat itu (UPDATE armada_id), sehingga semua
+// pembaca berbasis armada_id (Validasi Rute, Papan, jejak) ikut konsisten.
+
+export function kunciPerangkat(provider: string, externalVehicleId: string): string {
+  return `${provider}|${externalVehicleId}`;
+}
+
+export async function getPenetapanGps(perusahaanId: number): Promise<Map<string, number>> {
+  const r = await getPgPool().query<{ provider: string; external_vehicle_id: string; armada_id: number }>(
+    `SELECT provider, external_vehicle_id, armada_id FROM armada_gps_penetapan WHERE perusahaan_id = $1`,
+    [perusahaanId]
+  );
+  return new Map(r.rows.map((x) => [kunciPerangkat(x.provider, x.external_vehicle_id), x.armada_id]));
+}
+
+export async function tetapkanGpsArmada(
+  perusahaanId: number,
+  provider: VehiclePositionRow["provider"],
+  externalVehicleId: string,
+  armadaId: number,
+  oleh: string | null
+): Promise<void> {
+  const client = await getPgPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO armada_gps_penetapan (perusahaan_id, provider, external_vehicle_id, armada_id, ditetapkan_oleh)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (perusahaan_id, provider, external_vehicle_id)
+       DO UPDATE SET armada_id = EXCLUDED.armada_id, ditetapkan_oleh = EXCLUDED.ditetapkan_oleh, ditetapkan_pada = now()`,
+      [perusahaanId, provider, externalVehicleId, armadaId, oleh]
+    );
+    await client.query(
+      `UPDATE armada_gps_riwayat SET armada_id = $4
+       WHERE perusahaan_id = $1 AND provider = $2 AND external_vehicle_id = $3`,
+      [perusahaanId, provider, externalVehicleId, armadaId]
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Lepas penetapan: perangkat kembali ke pencocokan plat (armadaDariPlat,
+// null bila platnya tidak cocok dengan armada mana pun).
+export async function lepasGpsArmada(
+  perusahaanId: number,
+  provider: VehiclePositionRow["provider"],
+  externalVehicleId: string,
+  armadaDariPlat: (platNormal: string) => number | null
+): Promise<void> {
+  const pool = getPgPool();
+  const plat = await pool.query<{ plat_nomor_normalized: string | null }>(
+    `SELECT plat_nomor_normalized FROM armada_gps_riwayat
+     WHERE perusahaan_id = $1 AND provider = $2 AND external_vehicle_id = $3
+     ORDER BY recorded_at DESC LIMIT 1`,
+    [perusahaanId, provider, externalVehicleId]
+  );
+  const platNormal = plat.rows[0]?.plat_nomor_normalized ?? "";
+  const armadaId = platNormal ? armadaDariPlat(platNormal) : null;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `DELETE FROM armada_gps_penetapan WHERE perusahaan_id = $1 AND provider = $2 AND external_vehicle_id = $3`,
+      [perusahaanId, provider, externalVehicleId]
+    );
+    await client.query(
+      `UPDATE armada_gps_riwayat SET armada_id = $4
+       WHERE perusahaan_id = $1 AND provider = $2 AND external_vehicle_id = $3`,
+      [perusahaanId, provider, externalVehicleId, armadaId]
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Jejak aktual satu armada sejak `sejak` (mis. jam berangkat Jadwal) untuk
+// dibandingkan dengan rute rencananya di GPS Kendaraan. Armada dengan dua
+// perangkat (Hino + SoloFleet) memakai SATU perangkat saja — yang paling
+// banyak titiknya di rentang itu — supaya garis tidak zig-zag di antara dua
+// sumber yang posisinya sedikit berbeda.
+export async function getJejakArmadaSejak(
+  perusahaanId: number,
+  armadaId: number,
+  sejak: Date
+): Promise<{ titik: [number, number][]; waktu: number[]; kecepatan: (number | null)[] }> {
+  const r = await getPgPool().query<{ latitude: number; longitude: number; recorded_at: Date; speed_kmh: number | null }>(
+    `WITH dev AS (
+       SELECT provider, external_vehicle_id
+       FROM armada_gps_riwayat
+       WHERE perusahaan_id = $1 AND armada_id = $2 AND recorded_at >= $3
+       GROUP BY provider, external_vehicle_id
+       ORDER BY count(*) DESC, max(recorded_at) DESC
+       LIMIT 1
+     )
+     SELECT g.latitude, g.longitude, g.recorded_at, g.speed_kmh
+     FROM armada_gps_riwayat g JOIN dev ON dev.provider = g.provider AND dev.external_vehicle_id = g.external_vehicle_id
+     WHERE g.perusahaan_id = $1 AND g.recorded_at >= $3
+     ORDER BY g.recorded_at ASC`,
+    [perusahaanId, armadaId, sejak]
+  );
+  return {
+    titik: r.rows.map((x) => [x.latitude, x.longitude]),
+    waktu: r.rows.map((x) => x.recorded_at.getTime()),
+    kecepatan: r.rows.map((x) => x.speed_kmh),
+  };
 }

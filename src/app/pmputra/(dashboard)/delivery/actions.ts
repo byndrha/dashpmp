@@ -5,6 +5,7 @@ import { runAction } from "@/lib/action-result";
 import { requirePmputra } from "@/lib/require-access";
 import { muatGpsEsBalok, muatJejakPerangkatEsBalok } from "@/lib/gps-es-balok-handlers";
 import { muatPapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
+import { muatRuteAktifEsBalok } from "@/lib/rute-aktif-es-balok-handlers";
 import {
   batalSelesaiMuatEsBalok,
   keluarkanPesananEsBalok,
@@ -36,6 +37,14 @@ export async function muatJejakAction(externalVehicleId: string, jam: number) {
   return runAction(async () => {
     await requirePmputra();
     return muatJejakPerangkatEsBalok(KODE, externalVehicleId, jam);
+  });
+}
+
+// Rute rencana rit berjalan + jejak aktual sejak keluar pabrik, untuk peta GPS Kendaraan.
+export async function muatRuteAktifAction() {
+  return runAction(async () => {
+    await requirePmputra();
+    return muatRuteAktifEsBalok(KODE);
   });
 }
 

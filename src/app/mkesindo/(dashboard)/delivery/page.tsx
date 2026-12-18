@@ -93,7 +93,12 @@ export default async function DeliveryPage({
       <PengirimanTabs
         terbukaPanel={<OpenDeliveriesPanel rows={rows} sekarangMs={new Date(`${todayISO}T00:00:00Z`).getTime()} />}
         kendalaPanel={<KendalaReportPanel rows={kendalaReports} />}
-        gpsPanel={<VehicleGpsPanelLoader initialPositions={vehiclePositions} initialArmadaStatuses={armadaStatuses} />}
+        gpsPanel={<VehicleGpsPanelLoader
+            initialPositions={vehiclePositions}
+            initialArmadaStatuses={armadaStatuses}
+            armadaNama={board.armada.map((a) => ({ armadaId: a.ArmadaID, nama: a.Nama, plat: a.PlatNomor }))}
+            bolehUbah={bolehAturKesimpulan}
+          />}
         papanPanel={
           <PengirimanBoard
             armada={board.armada}

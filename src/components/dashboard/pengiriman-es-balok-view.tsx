@@ -12,6 +12,7 @@ import type { ActionResult } from "@/lib/action-result";
 import type { GpsEsBalok } from "@/lib/gps-es-balok-handlers";
 import type { VehicleTrailPoint } from "@/lib/queries/armada-gps";
 import type { PapanEsBalok } from "@/lib/papan-pengiriman-es-balok-handlers";
+import type { RuteAktifEsBalok } from "@/lib/rute-aktif-es-balok-handlers";
 import { PapanPengirimanEsBalok } from "@/components/dashboard/papan-pengiriman-es-balok";
 import type { ActionsValidasiEsBalok } from "@/components/dashboard/validasi-rute-es-balok/dialog";
 import { PengirimanTerbukaEsBalok } from "@/components/dashboard/pengiriman-terbuka-es-balok";
@@ -26,6 +27,7 @@ export interface PengirimanEsBalokActions {
   muatGps: () => Promise<ActionResult<GpsEsBalok>>;
   muatJejak: (externalVehicleId: string, jam: number) => Promise<ActionResult<VehicleTrailPoint[]>>;
   muatPapan: (tanggal: string) => Promise<ActionResult<PapanEsBalok>>;
+  muatRuteAktif: () => Promise<ActionResult<RuteAktifEsBalok[]>>;
 }
 
 export function PengirimanEsBalokView({

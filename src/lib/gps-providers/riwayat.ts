@@ -41,14 +41,48 @@ const BATAS_WAKTU_MS = 12_000;
 
 type Sesi = { nilai: string; kedaluwarsa: number };
 const sesiCache = new Map<string, Sesi>();
+// Login yang sedang berjalan per sumber+PT: puluhan permintaan jejak yang
+// datang bersamaan (Papan Es Balok memuat semua kendaraan sekaligus) berbagi
+// satu login, bukan login sendiri-sendiri.
+const sesiBerjalan = new Map<string, Promise<string>>();
 
 async function sesi(sumber: SumberJejak, perusahaanId: number, segarkan = false): Promise<string> {
   const kunci = `${sumber}:${perusahaanId}`;
   const ada = sesiCache.get(kunci);
   if (!segarkan && ada && ada.kedaluwarsa > Date.now()) return ada.nilai;
-  const nilai = sumber === "solofleet" ? await loginSolofleet(perusahaanId) : await loginHino(perusahaanId);
-  sesiCache.set(kunci, { nilai, kedaluwarsa: Date.now() + SESI_MS });
-  return nilai;
+  const jalan = sesiBerjalan.get(kunci);
+  if (jalan) return jalan;
+  const janji = (async () => {
+    try {
+      const nilai = sumber === "solofleet" ? await loginSolofleet(perusahaanId) : await loginHino(perusahaanId);
+      sesiCache.set(kunci, { nilai, kedaluwarsa: Date.now() + SESI_MS });
+      return nilai;
+    } finally {
+      sesiBerjalan.delete(kunci);
+    }
+  })();
+  sesiBerjalan.set(kunci, janji);
+  return janji;
+}
+
+// Batasi permintaan riwayat SoloFleet serentak per PT — tanpa ini Papan Es
+// Balok (±20 kendaraan × 2 hari) menembak ±40 permintaan sekaligus, SoloFleet
+// melambat, dan semuanya kena BATAS_WAKTU_MS lalu jatuh ke ping tersimpan
+// yang bolong (perjalanan tidak terdeteksi). Dicek 2026-12-18.
+const MAKS_SERENTAK_SOLOFLEET = 4;
+const antreanSolofleet = new Map<number, { jalan: number; tunggu: (() => void)[] }>();
+
+async function denganJatahSolofleet<T>(perusahaanId: number, kerja: () => Promise<T>): Promise<T> {
+  let a = antreanSolofleet.get(perusahaanId);
+  if (!a) antreanSolofleet.set(perusahaanId, (a = { jalan: 0, tunggu: [] }));
+  if (a.jalan >= MAKS_SERENTAK_SOLOFLEET) await new Promise<void>((lanjut) => a!.tunggu.push(lanjut));
+  a.jalan++;
+  try {
+    return await kerja();
+  } finally {
+    a.jalan--;
+    a.tunggu.shift()?.();
+  }
 }
 
 function denganBatasWaktu(init: RequestInit = {}): RequestInit {
@@ -114,6 +148,10 @@ async function daftarHino(perusahaanId: number): Promise<Map<string, IdHino>> {
 // ---------- Riwayat ----------
 
 async function jejakSolofleet(perusahaanId: number, id: IdSolofleet, dari: Date, sampai: Date): Promise<TitikJejak[]> {
+  return denganJatahSolofleet(perusahaanId, () => jejakSolofleetLangsung(perusahaanId, id, dari, sampai));
+}
+
+async function jejakSolofleetLangsung(perusahaanId: number, id: IdSolofleet, dari: Date, sampai: Date): Promise<TitikJejak[]> {
   const body = JSON.stringify({
     ddl: id.vehicleid,
     startdatetime: dari.toISOString(),

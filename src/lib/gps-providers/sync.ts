@@ -8,7 +8,7 @@ import { hinoConnectProvider } from "@/lib/gps-providers/hino-connect";
 import { solofleetProvider } from "@/lib/gps-providers/solofleet";
 import { normalizePlate } from "@/lib/gps-providers/types";
 import { getArmadaList } from "@/lib/queries/armada";
-import { insertVehiclePositions, cleanupOldVehiclePositions } from "@/lib/queries/armada-gps";
+import { insertVehiclePositions, cleanupOldVehiclePositions, getPenetapanGps } from "@/lib/queries/armada-gps";
 import { getMkesindoPerusahaanId } from "@/lib/queries/perusahaan";
 
 export interface ProviderSyncStatus {
@@ -51,13 +51,21 @@ export async function syncVehicleGpsPositions(): Promise<ProviderSyncStatus[]> {
       .map((a) => [normalizePlate(a.PlatNomor ?? ""), a.ArmadaID])
   );
 
+  // Penetapan manual dari halaman GPS Kendaraan mengalahkan cocok plat.
+  // Gagal baca (mis. tabel belum dibuat di server ini) tidak boleh
+  // menghentikan sinkron — jatuh ke cocok plat saja.
+  const penetapan = await getPenetapanGps(perusahaanId).catch((err) => {
+    console.warn("[gps-sync] Gagal membaca armada_gps_penetapan:", err instanceof Error ? err.message : err);
+    return new Map<string, number>();
+  });
+
   // Step 2: run both providers in isolated try/catch — one provider's
   // failure must never block the other's.
   const statuses: ProviderSyncStatus[] = [];
   for (const p of providers) {
     try {
       const positions = await p.fetchPositions(perusahaanId);
-      await insertVehiclePositions(positions, armadaByPlate, perusahaanId);
+      await insertVehiclePositions(positions, armadaByPlate, perusahaanId, penetapan);
       statuses.push({ provider: p.provider, ok: true, error: null, syncedAt: new Date().toISOString() });
     } catch (err) {
       statuses.push({

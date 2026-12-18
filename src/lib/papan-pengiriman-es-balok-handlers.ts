@@ -5,7 +5,7 @@ import { AppError } from "@/lib/action-result";
 import { getBusinessDateWithRollover, shiftDateISO } from "@/lib/business-date";
 import { normalizePlate } from "@/lib/gps-providers/types";
 import { perusahaanIdDari } from "@/lib/gps-es-balok-handlers";
-import { ambilJejakRentang } from "@/lib/jejak-perangkat";
+import { ambilJejakRentangRinci } from "@/lib/jejak-perangkat";
 import { deteksiKunjungan, type Kunjungan, type TitikJejak } from "@/lib/pengiriman-es-balok/deteksi-tiba";
 import { deteksiPerjalanan, diLuarPabrik, pisahPerjalananHari, type Perjalanan } from "@/lib/pengiriman-es-balok/deteksi-perjalanan";
 import { getLatestVehiclePositions, getTitikKumpulKendaraan, type VehiclePositionRow } from "@/lib/queries/armada-gps";
@@ -46,6 +46,7 @@ export function intiPlat(s: string): string {
 }
 
 const CACHE_MS = 2 * 60_000;
+const CACHE_CADANGAN_MS = 20_000;
 const cacheJejak = new Map<string, { kedaluwarsa: number; jejak: TitikJejak[] }>();
 const PABRIK_MS = 6 * 3600_000;
 const cachePabrik = new Map<number, { kedaluwarsa: number; titik: { lat: number; lng: number } | null }>();
@@ -74,13 +75,17 @@ async function jejakHari(perusahaanId: number, v: VehiclePositionRow, tanggal: s
   const kunci = `${perusahaanId}:${v.externalVehicleId}:${tanggal}`;
   const ada = cacheJejak.get(kunci);
   if (ada && ada.kedaluwarsa > Date.now()) return ada.jejak;
-  const titik = (await ambilJejakRentang(perusahaanId, v, awalHari, sampai)).map((t) => ({
+  const hasil = await ambilJejakRentangRinci(perusahaanId, v, awalHari, sampai);
+  const titik = hasil.titik.map((t) => ({
     lat: t.latitude,
     lng: t.longitude,
     t: Date.parse(t.recordedAt),
     spd: t.speedKmh,
   }));
-  cacheJejak.set(kunci, { kedaluwarsa: Date.now() + (sampai < akhirHari ? CACHE_MS : 6 * 3600_000), jejak: titik });
+  // Hasil cadangan (riwayat SoloFleet gagal → ping tersimpan yang bolong)
+  // hanya disimpan sebentar, supaya pembaruan berikutnya mencoba lagi.
+  const umur = hasil.cadangan ? CACHE_CADANGAN_MS : sampai < akhirHari ? CACHE_MS : 6 * 3600_000;
+  cacheJejak.set(kunci, { kedaluwarsa: Date.now() + umur, jejak: titik });
   return titik;
 }
 
