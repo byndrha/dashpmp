@@ -24,12 +24,18 @@ export function PanelPerbaikiAlamat({
   minta,
   onTerapkan,
   mulaiOtomatis,
+  terapkanOtomatis,
+  wilayahLama,
   disabled,
 }: {
   minta: () => Promise<ActionResult<HasilSaranAlamatMitra>>;
   onTerapkan: (s: SaranAlamatMitra) => void;
   /** Langsung cari saran saat panel siap (dibuka dari tombol "Perbaiki alamat" kartu). */
   mulaiOtomatis?: boolean;
+  /** Hasil pencarian otomatis langsung diterapkan bila tidak "Tidak dikenali". */
+  terapkanOtomatis?: boolean;
+  /** Nama Wilayah ERP lama yang sedang dibakukan (untuk keterangan). */
+  wilayahLama?: string | null;
   disabled?: boolean;
 }) {
   const [memuat, setMemuat] = useState(false);
@@ -39,7 +45,7 @@ export function PanelPerbaikiAlamat({
   const [diterapkan, setDiterapkan] = useState<number | null>(null);
   const sudahOtomatis = useRef(false);
 
-  async function cari() {
+  async function cari(terapkan = false) {
     setMemuat(true);
     setGalat(null);
     setDiterapkan(null);
@@ -51,12 +57,16 @@ export function PanelPerbaikiAlamat({
     }
     setHasil(r.data);
     setPilih(0);
+    if (terapkan && r.data.terbaik && r.data.yakin !== "rendah") {
+      onTerapkan(r.data.kandidat[0] ?? r.data.terbaik);
+      setDiterapkan(0);
+    }
   }
 
   useEffect(() => {
     if (!mulaiOtomatis || disabled || sudahOtomatis.current) return;
     sudahOtomatis.current = true;
-    void cari();
+    void cari(terapkanOtomatis);
     // cari() memakai `minta` terbaru; cukup sekali setelah form siap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mulaiOtomatis, disabled]);
@@ -67,12 +77,17 @@ export function PanelPerbaikiAlamat({
   return (
     <div className="col-span-full flex flex-col gap-2 rounded-lg border border-dashed p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={cari} disabled={disabled || memuat}>
+        <Button type="button" variant="outline" size="sm" onClick={() => cari()} disabled={disabled || memuat}>
           {memuat ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
           Perbaiki alamat otomatis
         </Button>
         <p className="text-xs text-muted-foreground">Wilayah dibakukan ke Kabupaten/Kota, plus Kecamatan &amp; Desa (data Kemendagri).</p>
       </div>
+      {wilayahLama && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">
+          Wilayah &quot;{wilayahLama}&quot; dari ERP belum baku — padanan Kabupaten/Kota-nya dicarikan otomatis.
+        </p>
+      )}
       {galat && <p className="text-xs text-destructive">{galat}</p>}
       {hasil && !hasil.terbaik && (
         <p className="text-xs text-muted-foreground">
@@ -119,7 +134,7 @@ export function PanelPerbaikiAlamat({
           </div>
           <div className="rounded-md bg-muted/50 px-2.5 py-2 text-xs">
             <p>
-              Wilayah → <span className="font-medium">{dipilih.wilayahNama ?? "(tidak diubah)"}</span>
+              Wilayah → <span className="font-medium">{dipilih.wilayahStandar}</span>
               {" · "}Kecamatan → <span className="font-medium">{dipilih.kecamatan ?? "(tidak diubah)"}</span>
               {dipilih.alamatBaru != null && (
                 <>
@@ -128,10 +143,9 @@ export function PanelPerbaikiAlamat({
               )}
             </p>
             {!dipilih.wilayahId && (
-              <p className="mt-1 flex items-start gap-1 text-amber-700 dark:text-amber-400">
+              <p className="mt-1 flex items-start gap-1 text-muted-foreground">
                 <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-                Wilayah &quot;{dipilih.kabupaten}&quot; belum ada di daftar Wilayah ERP PT ini, jadi Wilayah tidak diubah. Tambahkan wilayah
-                itu di ERP lalu ulangi.
+                Wilayah &quot;{dipilih.wilayahStandar}&quot; belum ada di daftar Wilayah ERP PT ini — dibuat otomatis saat Simpan.
               </p>
             )}
           </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Phone, MapPin, Package, Ban, MoreVertical, Pencil, RotateCcw, Trash2, LayoutGrid, List, Wand2 } from "lucide-react";
+import { Plus, Phone, MapPin, Package, Ban, MoreVertical, Pencil, RotateCcw, Trash2, LayoutGrid, List, Wand2, X, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,21 @@ import type { MitraCard, SumberAgen } from "@/lib/queries/mitra-es-balok";
 import { SEGMENTASI_OPTIONS, type Segmentasi } from "@/lib/segmentasi-mitra";
 import { kunciKartu } from "@/lib/mitra-es-balok-form";
 import { KepalaKolomUrut, urutanBerikutnya, urutkan, type Urutan } from "@/components/dashboard/kepala-kolom-urut";
+import type { AksiBatchMitra } from "@/lib/mitra-es-balok-aksi";
+
+// Kotak centang pilih mitra (kartu & baris). Klik tidak membuka detail.
+function CentangMitra({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      className="size-4 shrink-0 cursor-pointer accent-primary"
+      checked={checked}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => onChange(e.target.checked)}
+    />
+  );
+}
 
 // Lazy load (sama dengan daftar Mitra Es Kristal): tampil BATCH_SIZE dulu,
 // tambah satu batch tiap kali penanda di bawah daftar mendekati layar.
@@ -108,9 +123,11 @@ export function MitraEsBalokList({
   onPerbaikiAlamat,
   onSuspendToggle,
   onDelete,
+  onBatch,
 }: {
   kode: string;
   cards: MitraCard[];
+  onBatch: (cards: MitraCard[], aksi: AksiBatchMitra) => Promise<boolean>;
   onSelect: (card: MitraCard) => void;
   onAddNew: () => void;
   onEdit: (card: MitraCard) => void;
@@ -184,6 +201,50 @@ export function MitraEsBalokList({
     setUrut((u) => urutanBerikutnya(u, kolom));
     setJumlahTampil(BATCH_SIZE);
   }
+
+  // Pilihan batch = kunci kartu. Kartu yang hilang setelah refresh (mis.
+  // terhapus) otomatis tidak ikut karena pilihan dibaca lewat `cards`.
+  const [dipilih, setDipilih] = useState<Set<string>>(new Set());
+  const [prosesBatch, setProsesBatch] = useState<AksiBatchMitra | null>(null);
+  const kartuDipilih = useMemo(() => cards.filter((c) => dipilih.has(kunciKartu(c))), [cards, dipilih]);
+  const jumlahDipilihTampil = useMemo(() => filtered.filter((c) => dipilih.has(kunciKartu(c))).length, [filtered, dipilih]);
+  const semuaTerpilih = filtered.length > 0 && jumlahDipilihTampil === filtered.length;
+  const sebagianTerpilih = jumlahDipilihTampil > 0 && !semuaTerpilih;
+  const centangSemuaRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (centangSemuaRef.current) centangSemuaRef.current.indeterminate = sebagianTerpilih;
+  }, [sebagianTerpilih]);
+  function ubahPilih(c: MitraCard, v: boolean) {
+    setDipilih((s) => {
+      const n = new Set(s);
+      if (v) n.add(kunciKartu(c));
+      else n.delete(kunciKartu(c));
+      return n;
+    });
+  }
+  // Pilih semua = semua mitra yang lolos filter (bukan hanya yang sudah
+  // dimuat di layar); hapus centang = lepas yang lolos filter saja.
+  function pilihSemua(v: boolean) {
+    setDipilih((s) => {
+      const n = new Set(s);
+      for (const c of filtered) {
+        if (v) n.add(kunciKartu(c));
+        else n.delete(kunciKartu(c));
+      }
+      return n;
+    });
+  }
+  async function jalankanBatch(aksi: AksiBatchMitra) {
+    if (prosesBatch || kartuDipilih.length === 0) return;
+    setProsesBatch(aksi);
+    try {
+      if (await onBatch(kartuDipilih, aksi)) setDipilih(new Set());
+    } finally {
+      setProsesBatch(null);
+    }
+  }
+  const adaAktifDipilih = kartuDipilih.some((c) => c.isActive);
+  const adaNonaktifDipilih = kartuDipilih.some((c) => !c.isActive);
 
   const visible = sorted.slice(0, jumlahTampil);
   const masihAda = jumlahTampil < sorted.length;
@@ -365,21 +426,75 @@ export function MitraEsBalokList({
         </div>
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        Menampilkan {visible.length} dari {filtered.length} Mitra.
-      </p>
+      <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+          <input
+            ref={centangSemuaRef}
+            type="checkbox"
+            className="size-4 cursor-pointer accent-primary"
+            checked={semuaTerpilih}
+            disabled={filtered.length === 0}
+            onChange={(e) => pilihSemua(e.target.checked)}
+          />
+          Pilih semua ({filtered.length})
+        </label>
+        {kartuDipilih.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 py-0.5 pr-1 pl-2.5">
+            <span className="text-xs font-medium">{kartuDipilih.length} dipilih</span>
+            {jumlahDipilihTampil < kartuDipilih.length && (
+              <span className="text-[11px] text-muted-foreground">({kartuDipilih.length - jumlahDipilihTampil} di luar filter)</span>
+            )}
+            {adaNonaktifDipilih && (
+              <Button size="sm" variant="outline" className="h-7" disabled={prosesBatch != null} onClick={() => jalankanBatch("aktifkan")}>
+                {prosesBatch === "aktifkan" ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+                Aktifkan
+              </Button>
+            )}
+            {adaAktifDipilih && (
+              <Button size="sm" variant="outline" className="h-7" disabled={prosesBatch != null} onClick={() => jalankanBatch("nonaktifkan")}>
+                {prosesBatch === "nonaktifkan" ? <Loader2 className="size-3.5 animate-spin" /> : <Ban className="size-3.5" />}
+                Nonaktifkan
+              </Button>
+            )}
+            <Button size="sm" variant="destructive" className="h-7" disabled={prosesBatch != null} onClick={() => jalankanBatch("hapus")}>
+              {prosesBatch === "hapus" ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+              Hapus
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7"
+              title="Batalkan pilihan"
+              disabled={prosesBatch != null}
+              onClick={() => setDipilih(new Set())}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+        ) : null}
+        <p className="text-xs text-muted-foreground">
+          Menampilkan {visible.length} dari {filtered.length} Mitra.
+        </p>
+      </div>
 
       {viewMode === "grid" ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((c) => (
             <Card
               key={kunciKartu(c)}
-              className={cn("cursor-pointer py-3.5 transition-colors hover:bg-accent/50", !c.isActive && "opacity-60")}
+              className={cn(
+                "cursor-pointer py-3.5 transition-colors hover:bg-accent/50",
+                !c.isActive && "opacity-60",
+                dipilih.has(kunciKartu(c)) && "ring-2 ring-primary"
+              )}
               onClick={() => onSelect(c)}
             >
               <CardContent className="flex flex-col gap-2 px-4">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <span className="mt-0.5 flex">
+                    <CentangMitra checked={dipilih.has(kunciKartu(c))} onChange={(v) => ubahPilih(c, v)} label={`Pilih ${c.nama}`} />
+                  </span>
+                  <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{c.nama}</p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1">
                       {sumberLabel(c.sumber, kode) && (
@@ -466,11 +581,13 @@ export function MitraEsBalokList({
                 key={kunciKartu(c)}
                 className={`${isPmpakis ? KOLOM_BALOK_SATU : KOLOM_BALOK_DUA} ${cn(
                   "flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2.5 text-sm transition-colors hover:bg-muted/40",
-                  !c.isActive && "bg-muted/30"
+                  !c.isActive && "bg-muted/30",
+                  dipilih.has(kunciKartu(c)) && "bg-primary/5"
                 )}`}
                 onClick={() => onSelect(c)}
               >
                 <div className="flex min-w-0 flex-1 basis-full items-center gap-3 @5xl/dashboard-main:basis-auto">
+                  <CentangMitra checked={dipilih.has(kunciKartu(c))} onChange={(v) => ubahPilih(c, v)} label={`Pilih ${c.nama}`} />
                   <span
                     aria-hidden
                     className={cn(

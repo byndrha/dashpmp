@@ -1,6 +1,7 @@
 // src/lib/queries/mitra-es-balok.ts
 import { sql } from "@/lib/db";
 import { getCompanyPool, type CompanyKoneksiLabel } from "@/lib/db-company";
+import { kunciWilayah } from "@/lib/wilayah-standar";
 import { AppError } from "@/lib/action-result";
 import type { AlamatFields, PinFields } from "@/lib/mitra-lokasi";
 
@@ -301,7 +302,7 @@ export interface MitraInput {
 // 2627-retry loop in createMitra is for, not this function.
 export async function nextSequentialId(
   transaction: sql.Transaction,
-  tableName: "PMP_Agen" | "PMP_AgenDetail" | "PMP_Pembayaran",
+  tableName: "PMP_Agen" | "PMP_AgenDetail" | "PMP_Pembayaran" | "PMP_Wilayah",
   idColumn: string
 ): Promise<string> {
   const result = await new sql.Request(transaction).query(`
@@ -606,4 +607,35 @@ export async function setAgenLocation(
         INSERT (AgenID, Latitude, Longitude, Alamat, CreatedByUserID)
         VALUES (@id, @lat, @lng, @alamat, @userId);
     `);
+}
+
+/**
+ * WilayahID untuk kabupaten/kota baku `nama` (mis. "Tulungagung") di DB
+ * fisik kartu ini: PMP_Wilayah aktif yang namanya sama (kunciWilayah —
+ * "TULUNGAGUNG"/"Tulungagung" sama, Kota Madiun ≠ MADIUN), ID terkecil bila
+ * ganda. Belum ada → dibuat dengan penomoran ERP yang sama dengan AgenID
+ * ('01' + MAX+1, Telepon '-'). Kunci UPDLOCK+HOLDLOCK pada tabel supaya dua
+ * simpan bersamaan tidak membuat nama yang sama dua kali.
+ */
+export async function pastikanWilayahStandar(kode: string, sumber: SumberAgen, nama: string): Promise<string> {
+  const { kode: physKode, label } = resolveAgenKoneksi(kode, sumber);
+  const pool = await getCompanyPool(physKode, label);
+  const kunci = kunciWilayah(nama);
+  return withIdRetry(() =>
+    denganTransaksi(pool, async (tx) => {
+      const r = await new sql.Request(tx).query(
+        `SELECT WilayahID, Nama FROM PMP_Wilayah WITH (UPDLOCK, HOLDLOCK) WHERE ISNULL(IsDeleted,0) = 0`
+      );
+      const cocok = (r.recordset as { WilayahID: string; Nama: string | null }[])
+        .filter((w) => w.Nama && kunciWilayah(w.Nama) === kunci)
+        .sort((a, b) => a.WilayahID.length - b.WilayahID.length || a.WilayahID.localeCompare(b.WilayahID));
+      if (cocok[0]) return cocok[0].WilayahID;
+      const id = await nextSequentialId(tx, "PMP_Wilayah", "WilayahID");
+      await new sql.Request(tx)
+        .input("id", sql.VarChar(16), id)
+        .input("nama", sql.VarChar(128), nama)
+        .query(`INSERT INTO PMP_Wilayah (WilayahID, Nama, Telepon, IsDeleted, ModifiedDate) VALUES (@id, @nama, '-', 0, GETDATE())`);
+      return id;
+    })
+  );
 }

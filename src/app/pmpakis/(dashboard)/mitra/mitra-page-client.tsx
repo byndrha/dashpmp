@@ -11,6 +11,7 @@ import {
   setMitraSuspendedAction,
   deleteMitraAction,
   sarankanAlamatEsBalokAction,
+  batchMitraEsBalokAction,
 } from "./actions";
 
 const KODE = "pmpakis";
@@ -25,6 +26,7 @@ const AKSI: AksiHalamanMitraEsBalok = {
   setSuspended: setMitraSuspendedAction,
   hapus: deleteMitraAction,
   sarankanAlamat: sarankanAlamatEsBalokAction,
+  batch: batchMitraEsBalokAction,
 };
 
 export function MitraPageClient({ cards }: { cards: MitraCard[] }) {

@@ -9,11 +9,20 @@ import { MitraEsBalokDetailDialog } from "@/components/dashboard/mitra-es-balok-
 import { MitraEsBalokFormDialog, type AksiMitraEsBalok } from "@/components/dashboard/mitra-es-balok-form-dialog";
 import { kunciKartu } from "@/lib/mitra-es-balok-form";
 import type { MitraCard, SumberAgen } from "@/lib/queries/mitra-es-balok";
+import type { ActionResult } from "@/lib/action-result";
+import type { AksiBatchMitra, HasilBatchMitra } from "@/lib/mitra-es-balok-aksi";
 
 export interface AksiHalamanMitraEsBalok extends AksiMitraEsBalok {
   setSuspended: (sumber: SumberAgen, agenId: string, isActive: boolean) => Promise<void>;
   hapus: (sumber: SumberAgen, agenId: string) => Promise<void>;
+  batch: (items: { sumber: SumberAgen; agenId: string }[], aksi: AksiBatchMitra) => Promise<ActionResult<HasilBatchMitra>>;
 }
+
+const LABEL_BATCH: Record<AksiBatchMitra, { kerja: string; selesai: string }> = {
+  aktifkan: { kerja: "Aktifkan", selesai: "diaktifkan" },
+  nonaktifkan: { kerja: "Nonaktifkan", selesai: "dinonaktifkan" },
+  hapus: { kerja: "Hapus", selesai: "dihapus" },
+};
 
 // Isi halaman /…/mitra Es Balok (daftar + detail + form), dipakai bersama
 // pmputra/pmpersada/pmpakis. `aksi` = server action halaman masing-masing;
@@ -59,6 +68,37 @@ export function MitraEsBalokHalaman({ kode, cards, aksi }: { kode: string; cards
     }
   }
 
+  // true = selesai (pilihan boleh dikosongkan), false = batal/gagal total.
+  async function handleBatch(terpilih: MitraCard[], jenis: AksiBatchMitra): Promise<boolean> {
+    // Kartu ganda Agen yang sama = satu mitra.
+    const items = [...new Map(terpilih.map((c) => [`${c.sumber}:${c.agenId}`, { sumber: c.sumber, agenId: c.agenId }])).values()];
+    if (items.length === 0) return false;
+    const label = LABEL_BATCH[jenis];
+    if (jenis !== "aktifkan") {
+      const contoh = terpilih.slice(0, 3).map((c) => `"${c.nama}"`).join(", ") + (items.length > 3 ? `, dan ${items.length - 3} lainnya` : "");
+      const pesan =
+        jenis === "hapus"
+          ? `Hapus ${items.length} Mitra (${contoh})? Tindakan ini tidak bisa dibatalkan lewat aplikasi ini.`
+          : `Nonaktifkan ${items.length} Mitra (${contoh})?`;
+      if (!(await konfirmasi(pesan, { tahan: jenis === "hapus" }))) return false;
+    }
+    const r = await aksi.batch(items, jenis);
+    if (!r.success) {
+      toast.error(r.error || `Gagal ${label.kerja.toLowerCase()} Mitra.`);
+      return false;
+    }
+    const { berhasil, gagal } = r.data;
+    if (gagal.length === 0) toast.success(`${berhasil} Mitra ${label.selesai}.`);
+    else {
+      const nama = new Map(terpilih.map((c) => [c.agenId, c.nama]));
+      toast.warning(
+        `${berhasil} Mitra ${label.selesai}, ${gagal.length} gagal: ` + gagal.slice(0, 5).map((g) => nama.get(g.agenId) ?? g.agenId).join(", ") + (gagal.length > 5 ? ", …" : "")
+      );
+    }
+    router.refresh();
+    return true;
+  }
+
   return (
     <>
       <MitraEsBalokList
@@ -73,6 +113,7 @@ export function MitraEsBalokHalaman({ kode, cards, aksi }: { kode: string; cards
         onPerbaikiAlamat={(card) => bukaForm(card, true)}
         onSuspendToggle={handleSuspendToggle}
         onDelete={handleDelete}
+        onBatch={handleBatch}
       />
 
       <MitraEsBalokDetailDialog open={detailOpen} onOpenChange={setDetailOpen} kode={kode} data={terpilih} onEdit={(c) => bukaForm(c)} onPerbaikiAlamat={(c) => bukaForm(c, true)} />

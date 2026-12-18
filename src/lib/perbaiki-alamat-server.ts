@@ -4,10 +4,10 @@
 // yang bernama sama (PMP_Wilayah). Tidak menulis apa pun — penyimpanan tetap
 // lewat form Mitra (aksiSimpanMitraEsBalok).
 import data from "@/data/wilayah-jawa.json";
+import { kunciWilayah, namaDariNilai, namaWilayahStandar } from "@/lib/wilayah-standar";
 import { getWilayahOptions, type SumberAgen } from "@/lib/queries/mitra-es-balok";
 import {
   bangunIndeks,
-  kunciNama,
   preferensiDariWilayah,
   sarankanAlamat,
   usulanTeksAlamat,
@@ -24,6 +24,8 @@ export interface SaranAlamatMitra extends SaranAlamat {
   /** WilayahID ERP yang namanya = kabupaten saran; null = belum ada di ERP. */
   wilayahId: string | null;
   wilayahNama: string | null;
+  /** Nama Kab/Kota baku untuk dropdown Wilayah ("Tulungagung", "Kota Madiun"). */
+  wilayahStandar: string;
   /** Usulan isi kolom Alamat (null = biarkan). */
   alamatBaru: string | null;
 }
@@ -40,20 +42,18 @@ export async function saranAlamatMitraEsBalok(
 ): Promise<HasilSaranAlamatMitra> {
   const idx = ambilIndeks();
   const opsi = await getWilayahOptions(kode, sumber);
-  const namaWilayahLama = opsi.find((w) => w.wilayahId === input.wilayahId)?.nama ?? null;
-  const perKunci = new Map<string, { wilayahId: string; nama: string }>();
-  for (const w of opsi) {
-    const k = kunciNama(w.nama);
-    if (!perKunci.has(k)) perKunci.set(k, { wilayahId: w.wilayahId, nama: w.nama });
-  }
+  // Isian form bisa "std:<Nama>" (sudah dipilih dari dropdown baku).
+  const namaWilayahLama = namaDariNilai(input.wilayahId) ?? opsi.find((w) => w.wilayahId === input.wilayahId)?.nama ?? null;
   const pref = preferensiDariWilayah(
     idx,
     opsi.map((w) => w.nama)
   );
   const hasil = sarankanAlamat(idx, [input.alamat, input.kecamatan, namaWilayahLama], pref);
   const lengkapi = (s: SaranAlamat): SaranAlamatMitra => {
-    const w = perKunci.get(s.kabupatenKunci) ?? null;
-    return { ...s, wilayahId: w?.wilayahId ?? null, wilayahNama: w?.nama ?? null, alamatBaru: usulanTeksAlamat(input.alamat, s, namaWilayahLama) };
+    // Cocokkan dengan kunci baku (Kota Madiun ≠ MADIUN), bukan kabupatenKunci.
+    const baku = namaWilayahStandar(s.kabupaten);
+    const w = opsi.find((o) => kunciWilayah(o.nama) === kunciWilayah(baku)) ?? null;
+    return { ...s, wilayahId: w?.wilayahId ?? null, wilayahNama: w?.nama ?? null, wilayahStandar: baku, alamatBaru: usulanTeksAlamat(input.alamat, s, namaWilayahLama) };
   };
   return { yakin: hasil.yakin, terbaik: hasil.terbaik ? lengkapi(hasil.terbaik) : null, kandidat: hasil.kandidat.map(lengkapi) };
 }

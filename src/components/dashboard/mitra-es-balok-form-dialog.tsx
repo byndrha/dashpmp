@@ -24,12 +24,19 @@ import type { MitraLocationPoint } from "@/components/dashboard/mitra-locations-
 import type { ActionResult } from "@/lib/action-result";
 import { PESAN_SIMPAN_SEBAGIAN, type LokasiTambahanInput, type MitraAlamatForm } from "@/lib/mitra-lokasi";
 import { kartuKeAlamatForm, nilaiBalokBesarUntukSimpan } from "@/lib/mitra-es-balok-form";
-import type { MitraCard, SumberAgen, WilayahOption } from "@/lib/queries/mitra-es-balok";
+import type { MitraCard, SumberAgen } from "@/lib/queries/mitra-es-balok";
 import type { MitraFormKonteksEsBalok, MitraLengkapEsBalokInput } from "@/lib/queries/mitra-es-balok-lokasi";
 import type { BisnisKompetitor, Kompetitor } from "@/lib/queries/kompetitor";
 import { SEGMENTASI_OPTIONS, type Segmentasi } from "@/lib/segmentasi-mitra";
 import { PanelPerbaikiAlamat } from "@/components/dashboard/perbaiki-alamat-panel";
 import type { HasilSaranAlamatMitra } from "@/lib/perbaiki-alamat-server";
+import {
+  WilayahStandarField,
+  useWilayahStandar,
+  wilayahBakuDari,
+  wilayahPerluDibakukan,
+} from "@/components/dashboard/mitra-form/wilayah-standar-field";
+import { kunciWilayah, namaDariNilai, namaWilayahStandar, nilaiStandar } from "@/lib/wilayah-standar";
 
 // Leaflet menyentuh global browser saat impor — dimuat hanya di client.
 const MitraLocationsMap = dynamic(
@@ -62,48 +69,6 @@ export interface AksiMitraEsBalok {
 }
 
 const BERKAS_KOSONG: BerkasIdentitasNilai = { ada: false, namaFile: null, mime: null };
-const TANPA_WILAYAH = "__none__";
-
-// Nama wilayah OSM ("Kabupaten Madiun", "Kota Madiun") → bentuk pembanding.
-function normalNamaWilayah(nama: string): string {
-  return nama
-    .toLowerCase()
-    .replace(/^(kabupaten|kab\.?|kota)\s+/, "")
-    .trim();
-}
-
-function SelectWilayahId({
-  value,
-  onChange,
-  opsi,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  opsi: WilayahOption[];
-}) {
-  // WilayahID tersimpan yang tidak ada di daftar (mis. wilayah sudah dihapus
-  // di ERP) tetap ditampilkan agar tidak hilang diam-diam.
-  const adaDiOpsi = !value || opsi.some((w) => w.wilayahId === value);
-  return (
-    <Select value={value || TANPA_WILAYAH} onValueChange={(v) => onChange(!v || v === TANPA_WILAYAH ? "" : v)}>
-      <SelectTrigger className="w-full">
-        <SelectValue placeholder="Wilayah">
-          {() => (!value ? "Wilayah" : (opsi.find((w) => w.wilayahId === value)?.nama ?? `Wilayah ${value}`))}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={TANPA_WILAYAH}>Pilih Wilayah</SelectItem>
-        {!adaDiOpsi && <SelectItem value={value}>Wilayah {value}</SelectItem>}
-        {opsi.map((w) => (
-          <SelectItem key={w.wilayahId} value={w.wilayahId}>
-            {w.nama}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 function angkaAtauNol(s: string): number {
   const n = Number(s);
   return s.trim() === "" || !Number.isFinite(n) ? 0 : n;
@@ -226,28 +191,42 @@ export function MitraEsBalokFormDialog({
   const wilayahOpsi = useMemo(() => konteks?.wilayahOptions ?? [], [konteks]);
   const namaWilayah = useMemo(() => new Map(wilayahOpsi.map((w) => [w.wilayahId, w.nama])), [wilayahOpsi]);
 
+  const dataBaku = useWilayahStandar();
+  const namaErp = useMemo(() => (id: string) => namaWilayah.get(id) ?? null, [namaWilayah]);
+
+  // Isian Wilayah = WilayahID ERP (tersimpan) atau "std:<Nama>" (dipilih dari
+  // daftar baku; server memetakannya ke PMP_Wilayah bernama sama saat Simpan).
   const adaptorWilayah: AdaptorWilayah = useMemo(
     () => ({
-      keNama: (id) => (id ? (namaWilayah.get(id) ?? null) : null),
+      keNama: (id) => (id ? (namaDariNilai(id) ?? namaWilayah.get(id) ?? null) : null),
+      // Nama dari reverse-geocode peta ("Kabupaten Madiun") → Kab/Kota baku.
       dariNama: (n) => {
-        const cari = normalNamaWilayah(n);
-        return wilayahOpsi.find((w) => normalNamaWilayah(w.nama) === cari)?.wilayahId ?? null;
+        const k = kunciWilayah(namaWilayahStandar(n));
+        const baku = dataBaku?.kab.find((x) => kunciWilayah(x.nama) === k);
+        return baku ? nilaiStandar(baku.nama) : null;
       },
     }),
-    [wilayahOpsi, namaWilayah]
+    [namaWilayah, dataBaku]
   );
 
   const renderWilayahKecamatan: RenderWilayahKecamatan = (p) => (
-    <>
-      <SelectWilayahId value={p.wilayah} onChange={(w) => p.onChange(w, p.kecamatan)} opsi={wilayahOpsi} />
-      <Input placeholder="Kecamatan (opsional)" value={p.kecamatan} maxLength={128} onChange={(e) => p.onChange(p.wilayah, e.target.value)} />
-    </>
+    <WilayahStandarField
+      wilayah={p.wilayah}
+      kecamatan={p.kecamatan}
+      namaErp={namaErp}
+      onChange={(w, k) => p.onChange(w, k)}
+      disabled={memuat}
+    />
   );
 
   function gantiSumber(next: SumberAgen) {
     if (next === sumber) return;
-    // WilayahID berbeda per DB fisik — kosongkan pilihan Wilayah lama.
-    const tanpaWilayah = <T extends { wilayah: string | null }>(a: T): T => ({ ...a, wilayah: null });
+    // WilayahID berbeda per DB fisik — kosongkan pilihan Wilayah ERP; pilihan
+    // baku ("std:…") tetap berlaku (dipetakan ulang di DB sumber baru).
+    const tanpaWilayah = <T extends { wilayah: string | null }>(a: T): T => {
+      const baku = wilayahBakuDari(a.wilayah, (id) => namaWilayah.get(id) ?? null, dataBaku);
+      return { ...a, wilayah: baku ? nilaiStandar(baku.nama) : null };
+    };
     setAlamat((a) => ({
       ...a,
       alamatMitra: tanpaWilayah(a.alamatMitra),
@@ -439,17 +418,22 @@ export function MitraEsBalokFormDialog({
             // dicentang, yang dibakukan adalah lokasi utama, bukan alamat mitra.
             const target = alamat.lokasiBerbeda ? "lokasiUtama" : "alamatMitra";
             const nilai = alamat[target];
+            // Wilayah ERP lama yang tidak baku (POPOH, JOGJA…) langsung dicarikan
+            // padanannya dan diisikan otomatis (tetap harus Simpan).
+            const perluDibakukan = !memuat && wilayahPerluDibakukan(nilai.wilayah, namaErp, dataBaku);
             return (
               <PanelPerbaikiAlamat
-                disabled={memuat}
-                mulaiOtomatis={perbaikiAlamat}
+                disabled={memuat || !dataBaku}
+                mulaiOtomatis={perbaikiAlamat || perluDibakukan}
+                terapkanOtomatis={perluDibakukan}
+                wilayahLama={perluDibakukan ? adaptorWilayah.keNama(nilai.wilayah) : null}
                 minta={() => aksi.sarankanAlamat(sumber, { alamat: nilai.alamat, kecamatan: nilai.kecamatan, wilayahId: nilai.wilayah })}
                 onTerapkan={(saran) => {
                   setAlamat((a) => {
                     const lama = a[target];
                     const baru = {
                       ...lama,
-                      wilayah: saran.wilayahId ?? lama.wilayah,
+                      wilayah: nilaiStandar(saran.wilayahStandar),
                       kecamatan: saran.kecamatan ?? lama.kecamatan,
                       alamat: saran.alamatBaru ?? lama.alamat,
                     };

@@ -21,6 +21,9 @@ import {
   aksiMuatKartuEsBalok,
   aksiSimpanMitraEsBalok,
   aksiTambahKompetitorEsBalok,
+  aksiBatchMitraEsBalok,
+  type AksiBatchMitra,
+  type HasilBatchMitra,
   pathMitraTerdampak,
 } from "@/lib/mitra-es-balok-aksi";
 
@@ -121,5 +124,18 @@ export async function sarankanAlamatEsBalokAction(
   return runAction(async () => {
     await gerbang();
     return saranAlamatMitraEsBalok(KODE, sumber, input);
+  });
+}
+
+// Aksi batch dari daftar Mitra (pilih banyak / pilih semua).
+export async function batchMitraEsBalokAction(
+  items: { sumber: SumberAgen; agenId: string }[],
+  aksi: AksiBatchMitra
+): Promise<ActionResult<HasilBatchMitra>> {
+  return runAction(async () => {
+    await gerbang();
+    const hasil = await aksiBatchMitraEsBalok(KODE, items, aksi);
+    for (const s of hasil.sumber) segarkan(s);
+    return hasil;
   });
 }
