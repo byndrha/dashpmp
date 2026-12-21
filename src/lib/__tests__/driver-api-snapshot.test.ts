@@ -9,7 +9,8 @@ function kartu(ubah: Partial<DriverJadwalCard> = {}): DriverJadwalCard {
   return {
     JadwalID: 11, ArmadaNama: "Hino Dutro", VehicleNo: "L 1234 AB", JamJadwal: "2026-12-07T00:30:00.000Z",
     Status: "Terbit" as DriverJadwalCard["Status"], JamSelesaiMuat: null, JamAktualBerangkat: null,
-    TotalStop: 2, StopSelesai: 0, TotalKantong: 40, KantongCadangan: 0, IsSelesai: false, IsBerjalan: false,
+    TotalStop: 2, StopSelesai: 0, TotalKantong: 40, KantongCadangan: 0,
+    Kantong10KG: 40, Kantong5KG: 0, Cadangan10KG: 0, Cadangan5KG: 0, IsSelesai: false, IsBerjalan: false,
     EstimasiSampai: null, ...ubah,
   };
 }
@@ -84,4 +85,20 @@ test("item per stop ikut stopnya", () => {
     }],
   }));
   assert.deepEqual(s.jadwal[0].stops[0].items, [{ salesOrderDetailId: "D1", itemId: "ES10", nama: "Es Kristal 10 KG", qty: 10, harga: 12000 }]);
+});
+
+test("kantong per ukuran dikirim dalam jumlah kantong sungguhan, bukan setara 10 KG", () => {
+  const s = petakanSnapshot(masukan({
+    jadwal: [{
+      kartu: kartu({ TotalKantong: 358, KantongCadangan: 7, Kantong10KG: 300, Kantong5KG: 116, Cadangan10KG: 5, Cadangan5KG: 4 }),
+      stops: [], items: {}, healthCheck: null,
+    }],
+  }));
+  const j = s.jadwal[0];
+  assert.equal(j.totalKantong, 358);
+  assert.equal(j.kantongCadangan, 7);
+  assert.equal(j.kantong10kg, 300);
+  assert.equal(j.kantong5kg, 116);
+  assert.equal(j.cadangan10kg, 5);
+  assert.equal(j.cadangan5kg, 4);
 });

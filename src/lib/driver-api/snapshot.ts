@@ -58,6 +58,11 @@ export interface JadwalSnapshot {
   stopSelesai: number;
   totalKantong: number;
   kantongCadangan: number;
+  /** Jumlah kantong sungguhan per ukuran (5 KG tidak dibagi dua); kantong10kg/5kg termasuk cadangan. */
+  kantong10kg: number;
+  kantong5kg: number;
+  cadangan10kg: number;
+  cadangan5kg: number;
   isSelesai: boolean;
   isBerjalan: boolean;
   estimasiSampai: string | null;
@@ -145,6 +150,10 @@ export function petakanSnapshot(m: MasukanSnapshot): SnapshotDriver {
       stopSelesai: k.StopSelesai,
       totalKantong: k.TotalKantong,
       kantongCadangan: k.KantongCadangan,
+      kantong10kg: k.Kantong10KG,
+      kantong5kg: k.Kantong5KG,
+      cadangan10kg: k.Cadangan10KG,
+      cadangan5kg: k.Cadangan5KG,
       isSelesai: k.IsSelesai,
       isBerjalan: k.IsBerjalan,
       estimasiSampai: k.EstimasiSampai,

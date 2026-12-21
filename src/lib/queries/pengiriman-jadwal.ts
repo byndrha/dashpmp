@@ -442,6 +442,13 @@ export interface DriverJadwalCard {
   StopSelesai: number;
   TotalKantong: number; // seluruh muatan, termasuk cadangan
   KantongCadangan: number; // muatan cadangan (mitra Complimentary), bukan tujuan
+  // Jumlah kantong SUNGGUHAN per ukuran (5 KG tidak dibagi dua, beda dengan
+  // TotalKantong/KantongCadangan yang memakai konvensi kapasitas setara 10 KG).
+  // Kantong10KG/Kantong5KG = seluruh muatan termasuk cadangan.
+  Kantong10KG: number;
+  Kantong5KG: number;
+  Cadangan10KG: number;
+  Cadangan5KG: number;
   IsSelesai: boolean;
   // Departed but not every stop confirmed yet — the same predicate the
   // SQL's own ORDER BY already floats to the top; exposed explicitly so
@@ -500,6 +507,8 @@ export async function getDriverJadwalList(salesmanId: string, dateISO: string): 
           -- total muatan.
           SELECT jd.JadwalID, jd.JadwalDetailID,
                  ISNULL(${JADWAL_KANTONG_EXPR}, 0) AS Kantong,
+                 ISNULL(${JADWAL_KANTONG_10KG_EXPR}, 0) AS Kantong10KG,
+                 ISNULL(${JADWAL_KANTONG_5KG_EXPR}, 0) AS Kantong5KG,
                  CASE WHEN sd.JamSelesai IS NOT NULL THEN 1 ELSE 0 END AS IsSelesai,
                  CASE WHEN ${MITRA_CADANGAN_EXISTS("so")} THEN 1 ELSE 0 END AS IsCadangan
           FROM DashboardPengirimanJadwalDetail jd
@@ -520,7 +529,11 @@ export async function getDriverJadwalList(salesmanId: string, dateISO: string): 
           SUM(CASE WHEN sa.IsCadangan = 0 THEN 1 ELSE 0 END) AS TotalStop,
           SUM(CASE WHEN sa.IsCadangan = 0 THEN sa.IsSelesai ELSE 0 END) AS StopSelesai,
           SUM(sa.Kantong) AS TotalKantong,
-          SUM(CASE WHEN sa.IsCadangan = 1 THEN sa.Kantong ELSE 0 END) AS KantongCadangan
+          SUM(CASE WHEN sa.IsCadangan = 1 THEN sa.Kantong ELSE 0 END) AS KantongCadangan,
+          SUM(sa.Kantong10KG) AS Kantong10KG,
+          SUM(sa.Kantong5KG) AS Kantong5KG,
+          SUM(CASE WHEN sa.IsCadangan = 1 THEN sa.Kantong10KG ELSE 0 END) AS Cadangan10KG,
+          SUM(CASE WHEN sa.IsCadangan = 1 THEN sa.Kantong5KG ELSE 0 END) AS Cadangan5KG
       FROM DashboardPengirimanJadwal j
       JOIN DashboardArmada a ON a.ArmadaID = j.ArmadaID
       LEFT JOIN ExpeditionDetail ed ON ed.ExpeditionDetailID = a.ExpeditionDetailID AND ed.IsDeleted = 0
