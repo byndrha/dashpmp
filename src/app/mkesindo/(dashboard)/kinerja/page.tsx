@@ -5,6 +5,7 @@ import { getCalculator } from "@/lib/kinerja/registry";
 import { TANPA_MARKETING_ID } from "@/lib/kinerja/marketing-collection-penjualan";
 import { listAkun } from "@/lib/queries/akun";
 import { MARKETING_ROLE_ID } from "@/lib/roles";
+import { getBusinessDateISO } from "@/lib/business-date";
 import { KinerjaPenjualanTable } from "@/components/dashboard/kinerja-penjualan-table";
 
 export const metadata: Metadata = { title: "Kinerja" };
@@ -35,7 +36,12 @@ export default async function KinerjaPage() {
   // historis mereka tetap ada di data, hanya barisnya tidak ditampilkan;
   // penjualan setelah tanggal nonaktif_sejak tetap mengalir ke "Tanpa
   // Marketing".
-  const marketingAkunList = allAkun.filter((a) => a.peranId === MARKETING_ROLE_ID && a.isActive);
+  // Tanggal nonaktif_sejak yang sudah tiba juga menyembunyikan barisnya
+  // walau akunnya belum dimatikan.
+  const hariIni = getBusinessDateISO();
+  const marketingAkunList = allAkun.filter(
+    (a) => a.peranId === MARKETING_ROLE_ID && a.isActive && (a.nonaktifSejak == null || a.nonaktifSejak > hariIni)
+  );
   const visibleAkunList = isPlainMarketing
     ? marketingAkunList.filter((a) => String(a.id) === session.user.id)
     : marketingAkunList;

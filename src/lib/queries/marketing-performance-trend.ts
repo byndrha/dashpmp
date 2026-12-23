@@ -1,5 +1,6 @@
 import { getPool, sql } from "@/lib/db";
 import { getBusinessDate, monthBoundary } from "@/lib/business-date";
+import { pemilikDalamRentang, pemilikPadaTanggal } from "@/lib/alih-mitra";
 import { getMarketingUsers } from "@/lib/queries/marketing-wilayah";
 import { getMonthlyCapacitySnapshot } from "@/lib/queries/mitra-capacity-snapshot";
 import { getArmadaNooDailyCapacity } from "@/lib/queries/armada-noo-target";
@@ -122,7 +123,11 @@ export async function getMarketingPerformanceTrend(monthsBack: number): Promise<
   // walau rowByMarketing tidak punya barisnya. Pangsa pasar ikut otomatis
   // (rows-nya diturunkan dari rows di sini).
   const activeMarketingIds = new Set(marketingUsers.map((u) => u.UserID));
-  const marketingIdsWithScope = new Set(ownerships.map((o) => o.ownerAkunId).filter((id) => activeMarketingIds.has(id)));
+  const marketingIdsWithScope = new Set(
+    ownerships
+      .flatMap((o) => [o.ownerAkunId, ...(o.pemilikLama ?? []).map((p) => p.akunId)])
+      .filter((id) => activeMarketingIds.has(id))
+  );
   const rows: MarketingTrendRow[] = [...marketingIdsWithScope].map((userId) => ({
     MarketingUserID: userId,
     MarketingNama: marketingUsers.find((u) => u.UserID === userId)?.Nama ?? "Tidak diketahui",
@@ -143,14 +148,15 @@ export async function getMarketingPerformanceTrend(monthsBack: number): Promise<
     const monthStart = monthStarts[i];
     const nextMonthStart = monthBoundary(monthStart, 1);
     for (const ownership of ownerships) {
+      // Pada bulan alih, mitra dihitung di kedua Marketing (combined tetap sekali).
+      const barisPemilik = pemilikDalamRentang(ownership, monthStart, nextMonthStart).map((p) => rowByMarketing.get(p.akunId));
       if (ownership.nooStartDate == null) {
         // No JoinDate and no Pengajuan — permanently, unconditionally
         // Existing every month (matches the qty loop's own unconditional
         // existing bucketing for bagQtyActual just below, and
         // marketing-ownership.ts's documented "always Existing" intent for
         // this null case).
-        const row = rowByMarketing.get(ownership.ownerAkunId);
-        if (row) row.months[i].existing.general += 1;
+        for (const row of barisPemilik) if (row) row.months[i].existing.general += 1;
         combined[i].existing.general += 1;
         continue;
       }
@@ -158,13 +164,12 @@ export async function getMarketingPerformanceTrend(monthsBack: number): Promise<
       const windowEnd = addDays(ownership.nooStartDate, NOO_WINDOW_DAYS);
       const isNooThisMonth = windowEnd.getTime() >= monthStart.getTime();
       const isExistingThisMonth = windowEnd.getTime() < nextMonthStart.getTime();
-      const row = rowByMarketing.get(ownership.ownerAkunId);
       if (isNooThisMonth) {
-        if (row) row.months[i].noo.general += 1;
+        for (const row of barisPemilik) if (row) row.months[i].noo.general += 1;
         combined[i].noo.general += 1;
       }
       if (isExistingThisMonth) {
-        if (row) row.months[i].existing.general += 1;
+        for (const row of barisPemilik) if (row) row.months[i].existing.general += 1;
         combined[i].existing.general += 1;
       }
     }
@@ -187,7 +192,7 @@ export async function getMarketingPerformanceTrend(monthsBack: number): Promise<
     const isNoo = nooWindowEnd != null && rowDate.getTime() <= nooWindowEnd.getTime();
     const bucket = isNoo ? "noo" : "existing";
 
-    const row = rowByMarketing.get(ownership.ownerAkunId);
+    const row = rowByMarketing.get(pemilikPadaTanggal(ownership, rowDate));
     if (row) row.months[monthIndex][bucket].bagQtyActual += r.QtyKantong;
     combined[monthIndex][bucket].bagQtyActual += r.QtyKantong;
   }
@@ -207,13 +212,17 @@ export async function getMarketingPerformanceTrend(monthsBack: number): Promise<
     const targetNooThisMonth = nooDailyCapacity * days;
 
     for (const ownership of ownerships) {
+      // Target ikut jumlah hari tiap pemilik pada bulan itu.
+      const porsiPemilik = pemilikDalamRentang(ownership, monthStart, nextMonthStart);
       if (ownership.nooStartDate == null) {
         // No JoinDate and no Pengajuan — permanently, unconditionally
         // Existing every month (same "always Existing" treatment as the
         // headcount loop above and the qty loop below).
         const capacity = snapshot.get(ownership.businessPartnerId) ?? 0;
-        const row = rowByMarketing.get(ownership.ownerAkunId);
-        if (row) row.months[i].existing.bagQtyTarget += capacity * days;
+        for (const p of porsiPemilik) {
+          const row = rowByMarketing.get(p.akunId);
+          if (row) row.months[i].existing.bagQtyTarget += capacity * p.hari;
+        }
         combined[i].existing.bagQtyTarget += capacity * days;
         continue;
       }
@@ -222,8 +231,10 @@ export async function getMarketingPerformanceTrend(monthsBack: number): Promise<
       const isExistingThisMonth = windowEnd.getTime() < nextMonthStart.getTime();
       if (!isExistingThisMonth) continue;
       const capacity = snapshot.get(ownership.businessPartnerId) ?? 0;
-      const row = rowByMarketing.get(ownership.ownerAkunId);
-      if (row) row.months[i].existing.bagQtyTarget += capacity * days;
+      for (const p of porsiPemilik) {
+        const row = rowByMarketing.get(p.akunId);
+        if (row) row.months[i].existing.bagQtyTarget += capacity * p.hari;
+      }
       combined[i].existing.bagQtyTarget += capacity * days;
     }
 

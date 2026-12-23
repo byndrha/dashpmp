@@ -409,7 +409,7 @@ export async function listAkun(): Promise<AkunRow[]> {
     SELECT a.id, a.username, a.nama, a.email, a.nomor_telepon,
            a.perusahaan_id, p.nama AS perusahaan_nama, p.kode AS perusahaan_kode,
            a.peran_id, r.nama AS peran_nama, a.salesman_id,
-           a.is_active, a.can_akses_inventaris, a.nonaktif_sejak, a.last_login_at
+           a.is_active, a.can_akses_inventaris, a.nonaktif_sejak::text AS nonaktif_sejak, a.last_login_at
     FROM akun a
     LEFT JOIN perusahaan p ON p.id = a.perusahaan_id
     LEFT JOIN peran r ON r.id = a.peran_id
@@ -430,7 +430,7 @@ export async function listAkun(): Promise<AkunRow[]> {
     salesmanId: row.salesman_id,
     isActive: row.is_active,
     canAksesInventaris: row.can_akses_inventaris,
-    nonaktifSejak: row.nonaktif_sejak ? new Date(row.nonaktif_sejak).toISOString().slice(0, 10) : null,
+    nonaktifSejak: row.nonaktif_sejak ?? null,
     lastLoginAt: row.last_login_at,
     peranTambahan: tambahan.get(row.id) ?? [],
   }));

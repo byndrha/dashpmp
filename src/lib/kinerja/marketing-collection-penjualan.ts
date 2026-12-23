@@ -1,6 +1,7 @@
 // src/lib/kinerja/marketing-collection-penjualan.ts
 import { getPool } from "@/lib/db";
 import { resolveAllMitraOwnership, NOO_WINDOW_DAYS, type MitraOwnership } from "@/lib/queries/marketing-ownership";
+import { pemilikPadaTanggal } from "@/lib/alih-mitra";
 import { applyQtyStrategy } from "@/lib/kinerja/qty-strategy";
 import { monthBoundary, getBusinessDate } from "@/lib/business-date";
 import { listAkun } from "@/lib/queries/akun";
@@ -150,9 +151,10 @@ export async function getHistoriPenjualanSemuaKaryawan(): Promise<Map<string, Hi
     // determined so a mitra still mid-NOO-window at the resign date keeps
     // that status once redirected (Tanpa Marketing gets its own NOO/Existing
     // split too, computed identically, just under a pseudo-owner id).
-    const resignDate = resignDateByAkunId.get(ownership.ownerAkunId);
+    const pemilik = pemilikPadaTanggal(ownership, rowDate);
+    const resignDate = resignDateByAkunId.get(pemilik);
     const effectiveOwnerId =
-      resignDate && rowDate.getTime() >= resignDate.getTime() ? TANPA_MARKETING_ID : ownership.ownerAkunId;
+      resignDate && rowDate.getTime() >= resignDate.getTime() ? TANPA_MARKETING_ID : pemilik;
     if (effectiveOwnerId === TANPA_MARKETING_ID) anyRedirectedToTanpaMarketing = true;
 
     const mk = monthKey(rowDate);
@@ -160,7 +162,7 @@ export async function getHistoriPenjualanSemuaKaryawan(): Promise<Map<string, Hi
     qtyByKey.set(key, (qtyByKey.get(key) ?? 0) + row.QtyKantong);
   }
 
-  const akunIds = new Set(ownerships.map((o) => o.ownerAkunId));
+  const akunIds = new Set(ownerships.flatMap((o) => [o.ownerAkunId, ...(o.pemilikLama ?? []).map((p) => p.akunId)]));
   if (anyRedirectedToTanpaMarketing) akunIds.add(TANPA_MARKETING_ID);
 
   // Every employee's table spans the same fixed window — FEATURE_START_MONTH_KEY

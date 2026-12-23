@@ -2,6 +2,7 @@ import { getPool, sql } from "@/lib/db";
 import { getPgPool } from "@/lib/pg";
 import { MARKETING_ROLE_ID } from "@/lib/roles";
 import { AppError } from "@/lib/action-result";
+import { getBusinessDateISO } from "@/lib/business-date";
 
 export interface MarketingUserOption {
   UserID: string;
@@ -25,11 +26,13 @@ export interface MarketingWilayahAssignment {
 // MARKETING_ROLE_ID is still the right filter value since the Akun
 // migration explicitly preserved every MSSQL RoleID as the same Postgres
 // peran.id.
+// Marketing yang tanggal nonaktif_sejak-nya sudah tiba tidak ikut lagi,
+// walau akunnya belum dimatikan.
 export async function getMarketingUsers(): Promise<MarketingUserOption[]> {
   const pool = getPgPool();
   const result = await pool.query(
-    `SELECT a.id, a.nama FROM akun a WHERE (a.peran_id = $1 OR EXISTS (SELECT 1 FROM akun_peran_tambahan t WHERE t.akun_id = a.id AND t.peran_id = $1)) AND a.is_active = true ORDER BY a.nama`,
-    [MARKETING_ROLE_ID]
+    `SELECT a.id, a.nama FROM akun a WHERE (a.peran_id = $1 OR EXISTS (SELECT 1 FROM akun_peran_tambahan t WHERE t.akun_id = a.id AND t.peran_id = $1)) AND a.is_active = true AND (a.nonaktif_sejak IS NULL OR a.nonaktif_sejak > $2::date) ORDER BY a.nama`,
+    [MARKETING_ROLE_ID, getBusinessDateISO()]
   );
   return (result.rows as { id: number; nama: string }[]).map((r) => ({ UserID: String(r.id), Nama: r.nama }));
 }

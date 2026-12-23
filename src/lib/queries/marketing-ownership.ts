@@ -9,6 +9,7 @@
 // September 2026: 1.320 on Pemasaran vs 539 on Kinerja) because they used
 // two independently-built attribution/classification systems.
 import { getPool } from "@/lib/db";
+import type { KepemilikanBerwaktu, PemilikLama } from "@/lib/alih-mitra";
 import { getBusinessDateWithRollover, ROLLOVER_HOUR } from "@/lib/business-date";
 import {
   getMarketingUsers,
@@ -26,9 +27,13 @@ import {
 // (confirmed with user 2026-09-24).
 export const NOO_WINDOW_DAYS = 30;
 
-export interface MitraOwnership {
+export interface MitraOwnership extends KepemilikanBerwaktu {
   businessPartnerId: string;
-  /** akun.id as a string, matching MarketingUserID's/session.user.id's convention. */
+  /**
+   * akun.id as a string, matching MarketingUserID's/session.user.id's
+   * convention. Pemilik SEKARANG — untuk angka per tanggal pakai
+   * pemilikPadaTanggal()/pemilikDalamRentang() di lib/alih-mitra.ts.
+   */
   ownerAkunId: string;
   /**
    * UTC-midnight-labeled WIB business-date the mitra's 30-day NOO window
@@ -71,6 +76,34 @@ async function getApprovedPengajuanWithReviewedAt(): Promise<ApprovedPengajuanRo
   return result.recordset as ApprovedPengajuanRow[];
 }
 
+interface AlihMitra {
+  keUserId: string;
+  pemilikLama: PemilikLama[];
+}
+
+// Tabelnya dibuat per tenant; bila belum ada (error 208) dianggap belum
+// pernah ada alih mitra.
+async function getAlihMitra(): Promise<Map<string, AlihMitra>> {
+  const pool = await getPool();
+  const peta = new Map<string, AlihMitra>();
+  try {
+    const result = await pool.request().query(`
+      SELECT BusinessPartnerID, DariUserID, KeUserID, BerlakuMulai
+      FROM DashboardMarketingAlihMitra
+      ORDER BY BerlakuMulai, AlihMitraID
+    `);
+    for (const r of result.recordset as { BusinessPartnerID: string; DariUserID: string; KeUserID: string; BerlakuMulai: Date }[]) {
+      const alih = peta.get(r.BusinessPartnerID) ?? { keUserId: r.KeUserID, pemilikLama: [] };
+      alih.keUserId = r.KeUserID;
+      alih.pemilikLama.push({ akunId: r.DariUserID, sampai: new Date(r.BerlakuMulai) });
+      peta.set(r.BusinessPartnerID, alih);
+    }
+  } catch (e) {
+    if ((e as { number?: number }).number !== 208) throw e;
+  }
+  return peta;
+}
+
 async function getAllBusinessPartnerBasics(): Promise<
   { BusinessPartnerID: string; Wilayah: string | null; Kecamatan: string | null; JoinDate: string | null }[]
 > {
@@ -93,11 +126,12 @@ async function getAllBusinessPartnerBasics(): Promise<
  * total, not one per mitra.
  */
 export async function resolveAllMitraOwnership(): Promise<MitraOwnership[]> {
-  const [approvedPengajuan, allMitra, assignments, marketingUsers] = await Promise.all([
+  const [approvedPengajuan, allMitra, assignments, marketingUsers, alihMitra] = await Promise.all([
     getApprovedPengajuanWithReviewedAt(),
     getAllBusinessPartnerBasics(),
     getMarketingWilayahAssignments(),
     getMarketingUsers(),
+    getAlihMitra(),
   ]);
   const { merged: mitraOverrides } = await resolveMitraOverrideSources(assignments);
   const namaToAkunId = new Map(marketingUsers.map((m) => [m.Nama, m.UserID]));
@@ -110,6 +144,7 @@ export async function resolveAllMitraOwnership(): Promise<MitraOwnership[]> {
   const ownerships: MitraOwnership[] = [];
   for (const mitra of allMitra) {
     const pengajuan = pengajuanByMitra.get(mitra.BusinessPartnerID);
+    const alih = alihMitra.get(mitra.BusinessPartnerID);
     if (pengajuan) {
       // ReviewedAt is set via GETDATE() in approvePengajuan() — confirmed
       // live this server's SQL Server clock is genuinely UTC, so
@@ -118,7 +153,9 @@ export async function resolveAllMitraOwnership(): Promise<MitraOwnership[]> {
       // labels use.
       ownerships.push({
         businessPartnerId: mitra.BusinessPartnerID,
-        ownerAkunId: pengajuan.MarketingUserID,
+        // Permanen ke pengaju, kecuali mitranya pernah dialihkan resmi.
+        ownerAkunId: alih?.keUserId ?? pengajuan.MarketingUserID,
+        pemilikLama: alih?.pemilikLama,
         nooStartDate: getBusinessDateWithRollover(ROLLOVER_HOUR, pengajuan.ReviewedAt),
       });
       continue;
@@ -142,6 +179,7 @@ export async function resolveAllMitraOwnership(): Promise<MitraOwnership[]> {
     ownerships.push({
       businessPartnerId: mitra.BusinessPartnerID,
       ownerAkunId,
+      pemilikLama: alih?.pemilikLama,
       nooStartDate: mitra.JoinDate ? new Date(mitra.JoinDate) : null,
     });
   }

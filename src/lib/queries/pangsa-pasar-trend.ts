@@ -1,4 +1,5 @@
 import { getPool } from "@/lib/db";
+import { pemilikPadaTanggal } from "@/lib/alih-mitra";
 import { getBusinessDate, monthBoundary } from "@/lib/business-date";
 import { PARTNER_TYPE_CASE } from "@/lib/queries/aging";
 import { getMarketingUsers, getMarketingWilayahAssignments, resolveMitraOverrideSources } from "@/lib/queries/marketing-wilayah";
@@ -118,7 +119,12 @@ export async function getPangsaPasarTrend(
       if (meta.JoinDate == null || new Date(meta.JoinDate).getTime() >= nextMonthStart.getTime()) continue;
 
       const key: "agen" | "rpa" | "outlet" = meta.PartnerType === "Agen" ? "agen" : meta.PartnerType === "RPA" ? "rpa" : "outlet";
-      const row = rowByMarketing.get(meta.MarketingUserID);
+      // Roster per akhir bulan: mitra yang belum dialihkan saat itu tetap
+      // terhitung milik Marketing lamanya.
+      const pemilikLama = ownershipByMitra.get(meta.BusinessPartnerID)?.pemilikLama;
+      const row = rowByMarketing.get(
+        pemilikPadaTanggal({ ownerAkunId: meta.MarketingUserID, pemilikLama }, new Date(nextMonthStart.getTime() - 86400000))
+      );
       if (row) {
         row.months[i][key] += 1;
         row.months[i].total += 1;
