@@ -701,13 +701,14 @@ export function MarketingPerformancePanel({
         byMarketing.set(c.MarketingUserID, entry);
       } else {
         entry.TargetHarian += c.TargetHarian;
+        entry.TargetPeriode += c.TargetPeriode;
       }
       for (let i = 0; i < periodDays; i++) entry.DailyQty[i] += c.DailyQty[i];
     }
     return [...byMarketing.values()]
       .map((entry) => {
         const totalQty = entry.DailyQty.reduce((sum, q) => sum + q, 0);
-        const targetPeriode = entry.TargetHarian * periodDays;
+        const targetPeriode = entry.TargetPeriode;
         return {
           MarketingUserID: entry.MarketingUserID,
           MarketingNama: entry.MarketingNama,
@@ -744,7 +745,8 @@ export function MarketingPerformancePanel({
       for (const m of allMitraByMarketing[r.MarketingUserID] ?? []) {
         const arr = mitraDailyQty[m.BusinessPartnerID];
         if (!arr) continue;
-        for (let i = 1; i < periodDays; i++) {
+        // Hanya hari saat mitra ini dipegang Marketing ybs. (bulan alih mitra).
+        for (let i = Math.max(1, m.HariMulai); i < m.HariSelesai; i++) {
           const delta = (arr[i] ?? 0) - (arr[i - 1] ?? 0);
           if (delta > 0) positive[i] += delta;
           else if (delta < 0) negative[i] += delta;

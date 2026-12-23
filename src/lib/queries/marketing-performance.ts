@@ -1,5 +1,6 @@
 import { getPool, sql } from "@/lib/db";
 import { getBusinessDate, getBusinessDateISO, getBusinessDateWithRollover, monthBoundary } from "@/lib/business-date";
+import { pemilikDalamRentang, pemilikPadaTanggal, type KepemilikanBerwaktu } from "@/lib/alih-mitra";
 import { getMarketingUsers, getMarketingWilayahAssignments, resolveMitraOverrideSources } from "@/lib/queries/marketing-wilayah";
 import { resolveAllMitraOwnership, resolveHybridOwner } from "@/lib/queries/marketing-ownership";
 
@@ -14,6 +15,9 @@ export interface MarketingScopeCell {
   // Sum of Capacity across mitra in this (Wilayah, Kecamatan) bucket — same
   // aggregation WilayahDeliveryPanel already does per Wilayah.
   TargetHarian: number;
+  // Kapasitas x jumlah hari mitra itu benar-benar dipegang Marketing ini
+  // dalam periode (mitra yang dialihkan di tengah bulan dibagi per hari).
+  TargetPeriode: number;
   DailyQty: number[];
 }
 
@@ -40,6 +44,10 @@ export interface MarketingScopeAllMitra {
   // Shown separately in the roster as "Mitra Prioritas", same admin-set
   // DashboardMarketingMitra override desktop already curates.
   IsPriorityOverride: boolean;
+  // Indeks hari [HariMulai, HariSelesai) dalam periode saat mitra ini
+  // dipegang Marketing pemilik roster. Penuh kecuali pada bulan alih mitra.
+  HariMulai: number;
+  HariSelesai: number;
 }
 
 export interface MarketingPerformanceData {
@@ -189,11 +197,11 @@ export async function getMarketingPerformance(): Promise<MarketingPerformanceDat
     `${marketingUserId}|${wilayah}|${kecamatan ?? ""}`;
   const cells = new Map<string, MarketingScopeCell>();
 
-  function getCell(
-    businessPartnerId: string,
-    wilayah: string,
-    kecamatan: string | null
-  ): { cell: MarketingScopeCell; isCurrentlyNoo: boolean } | null {
+  const marketingById = new Map(marketingUsers.map((u) => [u.UserID, u]));
+
+  // Pemilik mitra SEKARANG + riwayat alihnya; angka per tanggal diturunkan
+  // dari sini lewat lib/alih-mitra.ts.
+  function resolvePemilik(businessPartnerId: string, wilayah: string, kecamatan: string | null) {
     const resolved = resolveHybridOwner(
       businessPartnerId,
       wilayah,
@@ -207,6 +215,15 @@ export async function getMarketingPerformance(): Promise<MarketingPerformanceDat
     if (!resolved.marketingNama) return null;
     const user = marketingByName.get(resolved.marketingNama);
     if (!user) return null;
+    return {
+      kepemilikan: { ownerAkunId: user.UserID, pemilikLama: ownershipByMitra.get(businessPartnerId)?.pemilikLama },
+      isCurrentlyNoo: resolved.isCurrentlyNoo,
+    };
+  }
+
+  function getCell(marketingUserId: string, wilayah: string, kecamatan: string | null): MarketingScopeCell | null {
+    const user = marketingById.get(marketingUserId);
+    if (!user) return null; // pemilik lama yang sudah nonaktif tidak punya baris
     const key = cellKey(user.UserID, wilayah, kecamatan);
     let cell = cells.get(key);
     if (!cell) {
@@ -216,18 +233,19 @@ export async function getMarketingPerformance(): Promise<MarketingPerformanceDat
         Wilayah: wilayah,
         Kecamatan: kecamatan,
         TargetHarian: 0,
+        TargetPeriode: 0,
         DailyQty: new Array(periodDays).fill(0),
       };
       cells.set(key, cell);
     }
-    return { cell, isCurrentlyNoo: resolved.isCurrentlyNoo };
+    return cell;
   }
 
   // Full roster per Marketing, for the "seluruh mitra" collapse — built
   // alongside TargetHarian in the same pass since both need the same
   // per-mitra Marketing resolution.
   const allMitraByMarketing = new Map<string, MarketingScopeAllMitra[]>();
-  const resolvedMarketingByMitra = new Map<string, string>();
+  const kepemilikanByMitra = new Map<string, KepemilikanBerwaktu>();
 
   for (const r of mitraResult.recordset as {
     BusinessPartnerID: string;
@@ -238,24 +256,37 @@ export async function getMarketingPerformance(): Promise<MarketingPerformanceDat
     JoinDate: string | null;
     PriceLevel: number | null;
   }[]) {
-    const resolved = getCell(r.BusinessPartnerID, r.Wilayah, r.Kecamatan);
+    const resolved = resolvePemilik(r.BusinessPartnerID, r.Wilayah, r.Kecamatan);
     if (!resolved) continue;
-    const { cell, isCurrentlyNoo } = resolved;
-    if (r.Capacity) cell.TargetHarian += r.Capacity;
-    resolvedMarketingByMitra.set(r.BusinessPartnerID, cell.MarketingUserID);
-    const roster = allMitraByMarketing.get(cell.MarketingUserID) ?? [];
-    roster.push({
-      BusinessPartnerID: r.BusinessPartnerID,
-      Name: r.Name,
-      Wilayah: r.Wilayah,
-      Kecamatan: r.Kecamatan,
-      Capacity: r.Capacity,
-      JoinDate: r.JoinDate,
-      PriceLevel: r.PriceLevel,
-      IsCurrentlyNoo: isCurrentlyNoo,
-      IsPriorityOverride: prioritasOverrides.has(r.BusinessPartnerID),
-    });
-    allMitraByMarketing.set(cell.MarketingUserID, roster);
+    const { kepemilikan, isCurrentlyNoo } = resolved;
+    kepemilikanByMitra.set(r.BusinessPartnerID, kepemilikan);
+    let hariMulai = 0;
+    for (const { akunId, hari } of pemilikDalamRentang(kepemilikan, rangeStart, rangeEnd)) {
+      const hariSelesai = hariMulai + hari;
+      const cell = getCell(akunId, r.Wilayah, r.Kecamatan);
+      if (cell) {
+        if (r.Capacity) {
+          cell.TargetHarian += r.Capacity;
+          cell.TargetPeriode += r.Capacity * hari;
+        }
+        const roster = allMitraByMarketing.get(akunId) ?? [];
+        roster.push({
+          BusinessPartnerID: r.BusinessPartnerID,
+          Name: r.Name,
+          Wilayah: r.Wilayah,
+          Kecamatan: r.Kecamatan,
+          Capacity: r.Capacity,
+          JoinDate: r.JoinDate,
+          PriceLevel: r.PriceLevel,
+          IsCurrentlyNoo: isCurrentlyNoo,
+          IsPriorityOverride: akunId === kepemilikan.ownerAkunId && prioritasOverrides.has(r.BusinessPartnerID),
+          HariMulai: hariMulai,
+          HariSelesai: hariSelesai,
+        });
+        allMitraByMarketing.set(akunId, roster);
+      }
+      hariMulai = hariSelesai;
+    }
   }
 
   // Per-mitra daily breakdown for every mitra resolved into any Marketing's
@@ -264,7 +295,7 @@ export async function getMarketingPerformance(): Promise<MarketingPerformanceDat
   // dailyResult (already fetched for the cell aggregation above) rather than
   // a second query.
   const mitraDailyQty: Record<string, number[]> = {};
-  for (const id of resolvedMarketingByMitra.keys()) mitraDailyQty[id] = new Array(periodDays).fill(0);
+  for (const id of kepemilikanByMitra.keys()) mitraDailyQty[id] = new Array(periodDays).fill(0);
 
   for (const r of dailyResult.recordset as {
     BusinessPartnerID: string;
@@ -273,25 +304,25 @@ export async function getMarketingPerformance(): Promise<MarketingPerformanceDat
     TransDate: string;
     QtyKantong: number;
   }[]) {
-    const resolved = getCell(r.BusinessPartnerID, r.Wilayah, r.Kecamatan);
+    const resolved = resolvePemilik(r.BusinessPartnerID, r.Wilayah, r.Kecamatan);
     if (!resolved) continue;
-    const { cell } = resolved;
     const dayIndex = Math.round((new Date(r.TransDate).getTime() - rangeStart.getTime()) / 86400000);
     if (dayIndex < 0 || dayIndex >= periodDays) continue;
-    cell.DailyQty[dayIndex] += r.QtyKantong;
+    const cell = getCell(pemilikPadaTanggal(resolved.kepemilikan, new Date(r.TransDate)), r.Wilayah, r.Kecamatan);
+    if (cell) cell.DailyQty[dayIndex] += r.QtyKantong;
     if (mitraDailyQty[r.BusinessPartnerID]) mitraDailyQty[r.BusinessPartnerID][dayIndex] += r.QtyKantong;
   }
 
-  // Same resolvedMarketingByMitra map the daily-qty pass above already
+  // Same kepemilikanByMitra map the daily-qty pass above already
   // built — one extra in-memory bucketing pass over a small result set
   // (distinct BusinessPartnerID+LogDate pairs only), not a second
   // per-mitra resolution.
   const visitLogFilledByMarketing: Record<string, boolean[]> = {};
   const mitraTerverifikasiByDay: Record<string, boolean[]> = {};
-  for (const userId of new Set(resolvedMarketingByMitra.values())) {
+  for (const userId of allMitraByMarketing.keys()) {
     visitLogFilledByMarketing[userId] = new Array(periodDays).fill(false);
   }
-  for (const id of resolvedMarketingByMitra.keys()) mitraTerverifikasiByDay[id] = new Array(periodDays).fill(false);
+  for (const id of kepemilikanByMitra.keys()) mitraTerverifikasiByDay[id] = new Array(periodDays).fill(false);
 
   for (const r of visitLogResult.recordset as {
     BusinessPartnerID: string;
@@ -299,15 +330,16 @@ export async function getMarketingPerformance(): Promise<MarketingPerformanceDat
     HasilKunjungan: string | null;
     IsTerverifikasi: boolean;
   }[]) {
-    const marketingUserId = resolvedMarketingByMitra.get(r.BusinessPartnerID);
-    if (!marketingUserId) continue;
+    const kepemilikan = kepemilikanByMitra.get(r.BusinessPartnerID);
+    if (!kepemilikan) continue;
+    const marketingUserId = pemilikPadaTanggal(kepemilikan, new Date(r.LogDate));
     const dayIndex = Math.round((new Date(r.LogDate).getTime() - rangeStart.getTime()) / 86400000);
     if (dayIndex < 0 || dayIndex >= periodDays) continue;
     // Dot signal stays purely text-gated (a distinct "has a note" signal,
     // not "verified") — WHERE above now also lets verified-but-blank rows
     // through, so that gate has to be re-applied here in JS instead.
     const hasText = r.HasilKunjungan != null && r.HasilKunjungan.trim() !== "";
-    if (hasText) visitLogFilledByMarketing[marketingUserId][dayIndex] = true;
+    if (hasText && visitLogFilledByMarketing[marketingUserId]) visitLogFilledByMarketing[marketingUserId][dayIndex] = true;
     if (r.IsTerverifikasi) mitraTerverifikasiByDay[r.BusinessPartnerID][dayIndex] = true;
   }
 
