@@ -14,7 +14,7 @@ export function CollapsibleCard({
   defaultOpen = true,
   children,
 }: {
-  title: string;
+  title: React.ReactNode;
   description?: string;
   defaultOpen?: boolean;
   children: React.ReactNode;

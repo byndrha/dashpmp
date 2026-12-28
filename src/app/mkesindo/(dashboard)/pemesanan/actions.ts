@@ -22,7 +22,8 @@ import {
   type CurrentAssignment,
   type ArmadaKetersediaan,
 } from "@/lib/queries/pengiriman-jadwal";
-import { getArmadaList } from "@/lib/queries/armada";
+import { getArmadaList, type ArmadaRow } from "@/lib/queries/armada";
+import { getBusinessDateISO, resolveBusinessDateTimeWib } from "@/lib/business-date";
 import { requireModuleAccess } from "@/lib/require-access";
 import { createTakeAwayPemesanan, type CreateTakeAwayInput, type CreateTakeAwayResult } from "@/lib/queries/takeaway";
 import {
@@ -72,6 +73,29 @@ export async function getArmadaKetersediaanAction(
   const qty = Number.isFinite(candidateQty) && candidateQty > 0 ? candidateQty : 0;
   const armadaIds = (await getArmadaList()).map((a) => a.ArmadaID);
   return getArmadaKetersediaan(armadaIds, jamJadwal, qty, excludeSalesOrderId ? [excludeSalesOrderId] : []);
+}
+
+// Panel "Ketersediaan Armada": semua armada + status sekarang + isi batch.
+// Tanggal operasional berjalan dilihat pada jam SEKARANG; tanggal lain pada
+// 07.00 WIB. candidateQty 0 — hanya ingin tahu yang sudah terisi.
+export async function getRingkasanArmadaAction(
+  tanggal: string
+): Promise<Array<{ armada: ArmadaRow; ketersediaan: ArmadaKetersediaan }>> {
+  await requireModuleAccess("pemesanan");
+  const tgl = String(tanggal);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tgl) || Number.isNaN(Date.parse(tgl))) return [];
+  const armadaList = await getArmadaList();
+  const mulai = tgl === getBusinessDateISO() ? new Date() : resolveBusinessDateTimeWib(tgl, "07:00");
+  const daftar = await getArmadaKetersediaan(
+    armadaList.map((a) => a.ArmadaID),
+    mulai,
+    0
+  );
+  const perArmada = new Map(daftar.map((k) => [k.armadaId, k]));
+  return armadaList.map((armada) => ({
+    armada,
+    ketersediaan: perArmada.get(armada.ArmadaID) ?? { armadaId: armada.ArmadaID, operasional: null, batch: null },
+  }));
 }
 
 // Kotak pencarian: nomor dokumen berperiode (mis. MKE/SI/003449/2026-11/…)

@@ -17,6 +17,7 @@ import { PemesananPapanKendaraan } from "@/components/dashboard/pemesanan-papan-
 import { KotakCariPemesanan } from "@/components/dashboard/pemesanan-cari";
 import { EksporPemesanan } from "@/components/dashboard/pemesanan-ekspor";
 import { BonusAturanPanel } from "@/components/dashboard/bonus-aturan-panel";
+import { ArmadaRingkasanPanel } from "@/components/dashboard/armada-ringkasan-panel";
 
 function docFilterValue(value: string | undefined): "yes" | "no" | undefined {
   return value === "yes" || value === "no" ? value : undefined;
@@ -130,6 +131,10 @@ export default async function PemesananPage({
           Wilayah: m.Wilayah ?? "",
         }))}
       />
+
+      {/* Selalu tanggal operasional berjalan — rentang filter di atas bisa
+          sebulan, sedangkan ketersediaan armada hanya bermakna per hari. */}
+      <ArmadaRingkasanPanel tanggal={todayISO} />
 
       {/* Tampilan Kendaraan memuat datanya sendiri dari klien (tanggal
           operasional tunggal, bukan rentang filter) — daftar di bawah tidak
