@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TimeInput } from "@/components/ui/time-input";
 import { cn } from "@/lib/utils";
 import { daftarPinMitra, pinTerdekat } from "@/lib/pin-mitra";
 import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat } from "@/lib/titik-mitra";
@@ -35,11 +36,35 @@ import {
   setMitraLocationAction,
   confirmKunjunganAction,
   perbaruiTitikKunjunganAction,
+  getHargaPesananMitraAction,
 } from "@/app/mkesindo/pemasaran-app/actions";
 import type { MitraRow } from "@/lib/queries/mitra";
 import { notifyKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
+import { formatRupiah } from "@/lib/format";
+import { getBusinessDateISO, getWibTimeHHmm, resolveBusinessDateTimeWib, shiftDateISO } from "@/lib/business-date";
+import {
+  JENIS_KUNJUNGAN,
+  PESANAN_MAKS_HARI_KE_DEPAN,
+  type JenisKunjungan,
+  type MetodeBayar,
+} from "@/lib/kunjungan-terstruktur";
+import type { KantongVariant } from "@/lib/queries/sales-order";
 
 const RADIUS_METERS = RADIUS_TIBA_M;
+
+const LABEL_JENIS: Record<JenisKunjungan, string> = {
+  PENAGIHAN: "Penagihan",
+  PEMESANAN: "Pemesanan",
+  MAINTENANCE: "Maintenance",
+};
+const LABEL_METODE: Record<MetodeBayar, string> = { TUNAI: "Tunai", TRANSFER: "Transfer" };
+const VARIAN: { key: KantongVariant; label: string }[] = [
+  { key: "10kg", label: "10 KG" },
+  { key: "5kg", label: "5 KG" },
+];
+
+type Harga = Record<KantongVariant, number | null>;
+const HARGA_KOSONG: { untuk: string; data: Harga | null; gagal: boolean } = { untuk: "", data: null, gagal: false };
 
 type PosisiGps = { lat: number; lng: number; akurasiM: number };
 
@@ -47,7 +72,8 @@ type PosisiGps = { lat: number; lng: number; akurasiM: number };
 function abaikanPerubahanPeta() {}
 
 // Satu slot foto — kamera + preview + tombol ambil ulang, dipakai untuk
-// kedua slot (tampak depan & penagihan). `facingMode` sekarang hanya nilai
+// semua slot (tampak depan, penagihan & bukti transfer).
+// `facingMode` sekarang hanya nilai
 // AWAL — kalau `allowToggle` true (khusus slot "Tampak Depan", per spec
 // Bagian 4: "opsi toggle kamera depan/belakang (untuk selfie)"), slot ini
 // punya state lokal sendiri dan menampilkan tombol flip; slot "Penagihan"
@@ -305,7 +331,22 @@ export function TambahKunjunganSheet() {
   const [routeError, setRouteError] = useState<string | null>(null);
   const [fotoDepan, setFotoDepan] = useState<File | null>(null);
   const [fotoPenagihan, setFotoPenagihan] = useState<File | null>(null);
-  const [hasilKunjungan, setHasilKunjungan] = useState("");
+  const [jenisKunjungan, setJenisKunjungan] = useState<Set<JenisKunjungan>>(new Set());
+  // Penagihan
+  const [hasilPenagihan, setHasilPenagihan] = useState<boolean | null>(null);
+  const [jumlahBayar, setJumlahBayar] = useState("");
+  const [metodeBayar, setMetodeBayar] = useState<MetodeBayar>("TUNAI");
+  const [fotoBuktiTransfer, setFotoBuktiTransfer] = useState<File | null>(null);
+  // Pemesanan
+  const [variant, setVariant] = useState<KantongVariant>("10kg");
+  const [qtyPesanan, setQtyPesanan] = useState("");
+  const [tanggalKirim, setTanggalKirim] = useState(() => getBusinessDateISO());
+  const [jamKirim, setJamKirim] = useState(() => getWibTimeHHmm());
+  // Jam WIB saat mitra dipilih — acuan "jam sudah lewat" (render tetap murni).
+  const [jamBuka, setJamBuka] = useState(() => getWibTimeHHmm());
+  // Harga per mitra; `untuk` menandai mitra mana yang datanya sudah termuat.
+  const [harga, setHarga] = useState(HARGA_KOSONG);
+  const [catatan, setCatatan] = useState("");
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [koreksiOpen, setKoreksiOpen] = useState(false);
   const [savingKoreksi, setSavingKoreksi] = useState(false);
@@ -328,7 +369,21 @@ export function TambahKunjunganSheet() {
     setRouteError(null);
     setFotoDepan(null);
     setFotoPenagihan(null);
-    setHasilKunjungan("");
+    setJenisKunjungan(new Set());
+    setHasilPenagihan(null);
+    setJumlahBayar("");
+    setMetodeBayar("TUNAI");
+    setFotoBuktiTransfer(null);
+    setVariant("10kg");
+    setQtyPesanan("");
+    // Dihitung ulang tiap ganti mitra: sheet ini tetap terpasang (keep-alive),
+    // nilai awal useState bisa sudah basi.
+    setTanggalKirim(getBusinessDateISO());
+    const sekarang = getWibTimeHHmm();
+    setJamKirim(sekarang);
+    setJamBuka(sekarang);
+    setHarga(HARGA_KOSONG);
+    setCatatan("");
     setConfirmError(null);
     setKoreksiOpen(false);
     setGpsPin(null);
@@ -428,6 +483,27 @@ export function TambahKunjunganSheet() {
     mintaPosisiPin();
   }, [needsPin]);
 
+  // Harga hanya dimuat bila bagian Pemesanan dibuka.
+  const mitraButuhHarga = jenisKunjungan.has("PEMESANAN") ? selectedId : null;
+  useEffect(() => {
+    if (!mitraButuhHarga || harga.untuk === mitraButuhHarga) return;
+    let batal = false;
+    getHargaPesananMitraAction(mitraButuhHarga).then((res) => {
+      if (!batal) setHarga({ untuk: mitraButuhHarga, data: res.success ? res.data : null, gagal: !res.success });
+    });
+    return () => {
+      batal = true;
+    };
+  }, [mitraButuhHarga, harga.untuk]);
+
+  function toggleJenis(jenis: JenisKunjungan) {
+    setJenisKunjungan((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(jenis)) next.add(jenis);
+      return next;
+    });
+  }
+
   function handleAmbilUlangGpsPin() {
     if (gpsTidakDidukung) return;
     setMencariGpsPin(true);
@@ -526,7 +602,7 @@ export function TambahKunjunganSheet() {
       .finally(() => setRouteLoading(false));
   }
 
-  async function uploadPhoto(file: File, slot: "depan" | "penagihan"): Promise<string> {
+  async function uploadPhoto(file: File, slot: "depan" | "penagihan" | "bukti-transfer"): Promise<string> {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("businessPartnerId", selectedMitra!.BusinessPartnerID);
@@ -537,44 +613,97 @@ export function TambahKunjunganSheet() {
     return data.path as string;
   }
 
+  const adaPenagihan = jenisKunjungan.has("PENAGIHAN");
+  const adaPemesanan = jenisKunjungan.has("PEMESANAN");
+
+  const jumlahAngka = Number(jumlahBayar);
+  const jumlahValid = Number.isFinite(jumlahAngka) && jumlahAngka > 0 && jumlahAngka <= 1e12;
+  const penagihanValid = hasilPenagihan === false || (hasilPenagihan === true && jumlahValid && !!metodeBayar);
+
+  const hariIni = getBusinessDateISO();
+  const tanggalMaks = shiftDateISO(hariIni, PESANAN_MAKS_HARI_KE_DEPAN);
+  const qtyAngka = Number(qtyPesanan);
+  const qtyValid = Number.isInteger(qtyAngka) && qtyAngka > 0 && qtyAngka <= 100000;
+  const hargaSatuan = harga.data?.[variant] ?? null;
+  const memuatHarga = harga.untuk !== selectedId;
+  const tanggalLewat = !!tanggalKirim && tanggalKirim < hariIni;
+  const tanggalValid = !!tanggalKirim && !tanggalLewat && tanggalKirim <= tanggalMaks;
+  const jamValid = /^\d{2}:\d{2}$/.test(jamKirim);
+  // Sama dengan buat-pesanan-sheet: jam hari ini yang sudah lewat (toleransi
+  // 15 menit) hanya diperingatkan, tidak ditolak.
+  const jamLewat =
+    tanggalKirim === hariIni &&
+    jamValid &&
+    resolveBusinessDateTimeWib(tanggalKirim, jamKirim).getTime() <
+      resolveBusinessDateTimeWib(hariIni, jamBuka).getTime() - 15 * 60 * 1000;
+  const pesananValid = qtyValid && tanggalValid && jamValid;
+
+  const canConfirm =
+    withinRadius &&
+    !!fotoDepan &&
+    !!fotoPenagihan &&
+    jenisKunjungan.size > 0 &&
+    (!adaPenagihan || penagihanValid) &&
+    (!adaPemesanan || pesananValid);
+
+  // Tutup sheet setelah kunjungan tersimpan di server.
+  function selesaiKunjungan() {
+    // Beritahu Beranda/Kinerja Marketing (mounted sebagai sibling di tab
+    // shell, tetap hidup lewat pola keep-alive) supaya refetch data
+    // mereka sendiri — lihat kunjungan-refresh-bus.ts (final review
+    // Finding 2).
+    notifyKunjunganConfirmed();
+    handleOpenChange(false);
+  }
+
   function handleConfirm() {
-    if (!selectedMitra || !marketingPosition || !fotoDepan || !fotoPenagihan || !hasilKunjungan.trim()) return;
+    if (!canConfirm || !selectedMitra || !marketingPosition || !fotoDepan || !fotoPenagihan) return;
     setConfirmError(null);
+    const berhasilMenagih = adaPenagihan && hasilPenagihan === true;
+    const buktiTransfer = berhasilMenagih && metodeBayar === "TRANSFER" ? fotoBuktiTransfer : null;
     startTransition(async () => {
       try {
-        const [fotoTampakDepanPath, fotoPenagihanPath] = await Promise.all([
+        const [fotoTampakDepanPath, fotoPenagihanPath, fotoBuktiTransferPath] = await Promise.all([
           uploadPhoto(fotoDepan, "depan"),
           uploadPhoto(fotoPenagihan, "penagihan"),
+          buktiTransfer ? uploadPhoto(buktiTransfer, "bukti-transfer") : undefined,
         ]);
         // dateISO TIDAK dikirim lagi dari sini — dihitung server-side di
         // confirmKunjunganAction lewat getBusinessDateISO() (WIB-aware),
         // bukan dari jam device client (final review Finding 3).
         const result = await confirmKunjunganAction({
           businessPartnerId: selectedMitra.BusinessPartnerID,
-          hasilKunjungan: hasilKunjungan.trim(),
+          jenisKunjungan: JENIS_KUNJUNGAN.filter((j) => jenisKunjungan.has(j)),
+          hasilPenagihan: adaPenagihan ? (hasilPenagihan ?? undefined) : undefined,
+          jumlahBayar: berhasilMenagih ? jumlahAngka : undefined,
+          metodeBayar: berhasilMenagih ? metodeBayar : undefined,
+          fotoBuktiTransferPath,
+          pemesanan: adaPemesanan ? { variant, qtyKantong: qtyAngka, tanggalKirim, jamKirim } : undefined,
+          catatan: catatan.trim() || undefined,
           fotoTampakDepanPath,
           fotoPenagihanPath,
           latitude: marketingPosition[0],
           longitude: marketingPosition[1],
         });
         if (!result.success) {
+          // Sukses sebagian: kunjungan sudah tersimpan, hanya pesanannya gagal.
+          if (result.error.startsWith("Kunjungan tersimpan")) {
+            toast.warning(result.error, { duration: 10000 });
+            selesaiKunjungan();
+            return;
+          }
           setConfirmError(result.error);
           return;
         }
-        toast.success("Kunjungan berhasil dikonfirmasi.");
-        // Beritahu Beranda/Kinerja Marketing (mounted sebagai sibling di tab
-        // shell, tetap hidup lewat pola keep-alive) supaya refetch data
-        // mereka sendiri — lihat kunjungan-refresh-bus.ts (final review
-        // Finding 2).
-        notifyKunjunganConfirmed();
-        handleOpenChange(false);
+        toast.success(
+          adaPemesanan ? "Kunjungan dikonfirmasi dan pesanan dibuat." : "Kunjungan berhasil dikonfirmasi."
+        );
+        selesaiKunjungan();
       } catch (err) {
         setConfirmError(err instanceof Error ? err.message : "Gagal mengonfirmasi kunjungan");
       }
     });
   }
-
-  const canConfirm = withinRadius && !!fotoDepan && !!fotoPenagihan && hasilKunjungan.trim().length > 0;
 
   return (
     <>
@@ -723,15 +852,189 @@ export function TambahKunjunganSheet() {
                       </div>
 
                       <div className="flex flex-col gap-1.5">
-                        <Label className="text-xs">Hasil Kunjungan</Label>
-                        <Textarea
-                          value={hasilKunjungan}
-                          onChange={(e) => setHasilKunjungan(e.target.value)}
-                          rows={4}
-                          placeholder="Catat hasil kunjungan ke mitra ini..."
-                          className="resize-none"
-                        />
+                        <Label className="text-xs">Jenis Kunjungan</Label>
+                        <div className="grid grid-cols-3 gap-2">
+                          {JENIS_KUNJUNGAN.map((jenis) => (
+                            <Button
+                              key={jenis}
+                              type="button"
+                              size="sm"
+                              variant={jenisKunjungan.has(jenis) ? "default" : "outline"}
+                              onClick={() => toggleJenis(jenis)}
+                              aria-pressed={jenisKunjungan.has(jenis)}
+                            >
+                              {LABEL_JENIS[jenis]}
+                            </Button>
+                          ))}
+                        </div>
                       </div>
+
+                      {adaPenagihan && (
+                        <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+                          <p className="text-sm font-medium">Penagihan</p>
+                          <div className="flex flex-col gap-1.5">
+                            <Label className="text-xs">Berhasil menagih?</Label>
+                            <div className="grid grid-cols-2 gap-2">
+                              {[true, false].map((ya) => (
+                                <Button
+                                  key={String(ya)}
+                                  type="button"
+                                  variant={hasilPenagihan === ya ? "default" : "outline"}
+                                  onClick={() => setHasilPenagihan(ya)}
+                                  aria-pressed={hasilPenagihan === ya}
+                                >
+                                  {ya ? "Ya" : "Tidak"}
+                                </Button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {hasilPenagihan && (
+                            <>
+                              <div className="flex flex-col gap-1.5">
+                                <Label htmlFor="kunjungan-jumlah-bayar" className="text-xs">
+                                  Jumlah bayar (Rp)
+                                </Label>
+                                <Input
+                                  id="kunjungan-jumlah-bayar"
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={1}
+                                  value={jumlahBayar}
+                                  onChange={(e) => setJumlahBayar(e.target.value)}
+                                  placeholder="0"
+                                />
+                                {jumlahValid && <p className="text-xs text-muted-foreground">{formatRupiah(jumlahAngka)}</p>}
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                {(["TUNAI", "TRANSFER"] as const).map((metode) => (
+                                  <Button
+                                    key={metode}
+                                    type="button"
+                                    variant={metodeBayar === metode ? "default" : "outline"}
+                                    onClick={() => setMetodeBayar(metode)}
+                                    aria-pressed={metodeBayar === metode}
+                                  >
+                                    {LABEL_METODE[metode]}
+                                  </Button>
+                                ))}
+                              </div>
+                              {metodeBayar === "TRANSFER" && (
+                                <div className="grid grid-cols-2 gap-3">
+                                  <PhotoSlot
+                                    label="Bukti Transfer"
+                                    facingMode="environment"
+                                    file={fotoBuktiTransfer}
+                                    onCapture={setFotoBuktiTransfer}
+                                  />
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {adaPemesanan && (
+                        <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+                          <p className="text-sm font-medium">Pemesanan</p>
+                          <div className="flex flex-col gap-1.5">
+                            <Label className="text-xs">Varian kantong</Label>
+                            <div className="grid grid-cols-2 gap-2">
+                              {VARIAN.map((v) => (
+                                <Button
+                                  key={v.key}
+                                  type="button"
+                                  variant={variant === v.key ? "default" : "outline"}
+                                  onClick={() => setVariant(v.key)}
+                                  aria-pressed={variant === v.key}
+                                >
+                                  {v.label}
+                                </Button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="kunjungan-qty" className="text-xs">
+                              Jumlah (kantong)
+                            </Label>
+                            <Input
+                              id="kunjungan-qty"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              step={1}
+                              value={qtyPesanan}
+                              onChange={(e) => setQtyPesanan(e.target.value)}
+                              placeholder="0"
+                            />
+                            <p className="text-xs text-muted-foreground">
+                              {memuatHarga ? (
+                                "Memuat harga…"
+                              ) : hargaSatuan != null ? (
+                                <>
+                                  Harga {formatRupiah(hargaSatuan)}/kantong
+                                  {qtyValid && <> · Total {formatRupiah(hargaSatuan * qtyAngka)}</>}
+                                </>
+                              ) : harga.gagal ? (
+                                "Harga tidak dapat dimuat."
+                              ) : (
+                                "Harga varian ini untuk mitra belum diatur — hubungi admin."
+                              )}
+                            </p>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="flex flex-col gap-1.5">
+                              <Label htmlFor="kunjungan-tanggal" className="text-xs">
+                                Tanggal operasional
+                              </Label>
+                              <Input
+                                id="kunjungan-tanggal"
+                                type="date"
+                                min={hariIni}
+                                max={tanggalMaks}
+                                value={tanggalKirim}
+                                onChange={(e) => setTanggalKirim(e.target.value)}
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                              <Label htmlFor="kunjungan-jam" className="text-xs">
+                                Jam kirim
+                              </Label>
+                              <TimeInput id="kunjungan-jam" value={jamKirim} onChange={setJamKirim} />
+                            </div>
+                          </div>
+
+                          <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                            Jam 14.00 ke atas = tanggal penjualan berikutnya (tutup hari 14.00 WIB). Pastikan tanggal yang
+                            dipilih sudah benar.
+                          </p>
+                          {jamLewat && (
+                            <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                              Jam {jamKirim.replace(":", ".")} hari ini sudah lewat. Pesanan tetap bisa dikirim (dianggap
+                              secepatnya) — pastikan jamnya benar.
+                            </p>
+                          )}
+                          {tanggalKirim && !tanggalValid && (
+                            <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                              {tanggalLewat
+                                ? "Tanggal operasional sudah lewat — pilih hari ini atau sesudahnya."
+                                : `Tanggal kirim paling jauh ${PESANAN_MAKS_HARI_KE_DEPAN} hari ke depan.`}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <Textarea
+                        value={catatan}
+                        onChange={(e) => setCatatan(e.target.value)}
+                        rows={3}
+                        maxLength={500}
+                        placeholder="Catatan tambahan (opsional)"
+                        aria-label="Catatan tambahan"
+                        className="resize-none"
+                      />
                     </div>
                   )}
                 </>
