@@ -924,6 +924,13 @@ CREATE TABLE [dbo].[DashboardMarketingVisitLog] (
   [Longitude] decimal(10,7) NULL,
   [IsTerverifikasi] bit NOT NULL DEFAULT ((0)),
   [VerifiedAt] datetime NULL,
+  [JenisKunjungan] varchar(64) NULL,
+  [HasilPenagihan] bit NULL,
+  [JumlahBayar] decimal(18,2) NULL,
+  [MetodeBayar] varchar(16) NULL,
+  [FotoBuktiTransferPath] varchar(512) NULL,
+  [PemesananSalesOrderID] varchar(16) NULL,
+  [Catatan] nvarchar(500) NULL,
   PRIMARY KEY CLUSTERED ([LogID]),
   CONSTRAINT [UQ_DashboardMarketingVisitLog_Mitra_Date] UNIQUE NONCLUSTERED ([BusinessPartnerID], [LogDate])
 );
