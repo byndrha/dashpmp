@@ -76,8 +76,10 @@ export async function getArmadaKetersediaanAction(
 }
 
 // Panel "Ketersediaan Armada": semua armada + status sekarang + isi batch.
-// Tanggal operasional berjalan dilihat pada jam SEKARANG; tanggal lain pada
-// 07.00 WIB. candidateQty 0 — hanya ingin tahu yang sudah terisi.
+// Tanggal operasional berjalan dilihat pada jam SEKARANG — juga tanggal yang
+// sudah lewat, karena halaman yang dibiarkan terbuka melewati pergantian hari
+// (14.00 WIB) masih mengirim tanggal lama. Tanggal mendatang pada 07.00 WIB.
+// candidateQty 0 — hanya ingin tahu yang sudah terisi.
 export async function getRingkasanArmadaAction(
   tanggal: string
 ): Promise<Array<{ armada: ArmadaRow; ketersediaan: ArmadaKetersediaan }>> {
@@ -85,7 +87,7 @@ export async function getRingkasanArmadaAction(
   const tgl = String(tanggal);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tgl) || Number.isNaN(Date.parse(tgl))) return [];
   const armadaList = await getArmadaList();
-  const mulai = tgl === getBusinessDateISO() ? new Date() : resolveBusinessDateTimeWib(tgl, "07:00");
+  const mulai = tgl <= getBusinessDateISO() ? new Date() : resolveBusinessDateTimeWib(tgl, "07:00");
   const daftar = await getArmadaKetersediaan(
     armadaList.map((a) => a.ArmadaID),
     mulai,
