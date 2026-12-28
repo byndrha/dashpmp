@@ -34,11 +34,13 @@ import type { KantongVariant } from "@/lib/queries/sales-order";
 import type { ArmadaConflictInfo, ArmadaKetersediaan } from "@/lib/queries/pengiriman-jadwal";
 import { ArmadaPilihan } from "@/components/dashboard/armada-pilihan";
 import type { MitraPiutangSummary } from "@/lib/queries/mitra-piutang";
+import { hitungBonus, type AturanBonus } from "@/lib/bonus-otomatis";
 import {
   createPemesananAction,
   createTakeAwayPemesananAction,
   getMitraPiutangSummaryAction,
   getArmadaKetersediaanAction,
+  getAturanBonusMitraOoAction,
 } from "@/app/mkesindo/(dashboard)/pemesanan/actions";
 import { checkArmadaConflictAction } from "@/app/mkesindo/(dashboard)/delivery/actions";
 
@@ -66,7 +68,19 @@ export function PemesananFormDialog({
   const [businessPartnerId, setBusinessPartnerId] = useState("");
   const [variant, setVariant] = useState<KantongVariant>("10kg");
   const [qty, setQty] = useState("");
-  const [bonusQty, setBonusQty] = useState("");
+  // null = ikut saran dari aturan bonus; string = diubah manual oleh OO.
+  const [bonusManual, setBonusManual] = useState<string | null>(null);
+  // Aturan bonus mitra terpilih; `untuk` menandai milik mitra mana, sehingga
+  // aturan mitra sebelumnya tidak terpakai selagi yang baru masih dimuat.
+  const [bonus, setBonus] = useState<{ untuk: string; aturan: AturanBonus | null; gagal: boolean }>({
+    untuk: "",
+    aturan: null,
+    gagal: false,
+  });
+  const memuatBonus = !!businessPartnerId && bonus.untuk !== businessPartnerId;
+  const aturanBonus = bonus.untuk === businessPartnerId ? bonus.aturan : null;
+  const saranBonus = Number.isInteger(Number(qty)) ? hitungBonus(Number(qty), aturanBonus) : 0;
+  const bonusQty = bonusManual ?? (saranBonus > 0 ? String(saranBonus) : "");
   // Defaults to "now" (today's business date + current WIB time) purely as
   // a convenience — explicit request, still fully editable. todayISO
   // already follows the same 14:00 WIB cutoff every other "today" in this
@@ -134,6 +148,20 @@ export function PemesananFormDialog({
     };
   }, [businessPartnerId]);
 
+  useEffect(() => {
+    if (!businessPartnerId) return;
+    let batal = false;
+    const simpan = (aturan: AturanBonus | null, gagal: boolean) => {
+      if (!batal) setBonus({ untuk: businessPartnerId, aturan, gagal });
+    };
+    getAturanBonusMitraOoAction(businessPartnerId)
+      .then((res) => simpan(res.success ? res.data : null, !res.success))
+      .catch(() => simpan(null, true));
+    return () => {
+      batal = true;
+    };
+  }, [businessPartnerId]);
+
   const mitra = useMemo(
     () => mitraList.find((m) => m.BusinessPartnerID === businessPartnerId) ?? null,
     [mitraList, businessPartnerId]
@@ -161,6 +189,9 @@ export function PemesananFormDialog({
     // Qty may be 0 (a pure-bonus/freebie order), but the order can't be
     // entirely empty — at least one of the two must be non-zero.
     (qtyNumber > 0 || bonusQtyNumber > 0) &&
+    // Selagi aturan dimuat, bonus otomatis belum tentu benar — tahan kirim.
+    // Gagal muat tidak menahan: OO tetap bisa mengisi bonus manual.
+    (!memuatBonus || bonusManual !== null) &&
     !!date &&
     (isTakeAway || armadaId !== UNSET);
 
@@ -168,7 +199,9 @@ export function PemesananFormDialog({
     setBusinessPartnerId("");
     setVariant("10kg");
     setQty("");
-    setBonusQty("");
+    setBonusManual(null);
+    // Aturan bisa berubah sejak terakhir dibuka.
+    setBonus({ untuk: "", aturan: null, gagal: false });
     setDate(todayISO);
     setTime(getWibTimeHHmm());
     setArmadaId(UNSET);
@@ -265,7 +298,15 @@ export function PemesananFormDialog({
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
               <Label className="sr-only">Mitra</Label>
-              <MitraSelect options={mitraOptions} value={businessPartnerId} onChange={setBusinessPartnerId} />
+              <MitraSelect
+                options={mitraOptions}
+                value={businessPartnerId}
+                onChange={(id) => {
+                  // Bonus manual milik mitra sebelumnya tidak ikut terbawa.
+                  if (id !== businessPartnerId) setBonusManual(null);
+                  setBusinessPartnerId(id);
+                }}
+              />
             </div>
 
             {mitra && (
@@ -399,10 +440,28 @@ export function PemesananFormDialog({
                   step="1"
                   placeholder="Bonus"
                   value={bonusQty}
-                  onChange={(e) => setBonusQty(e.target.value)}
+                  onChange={(e) => setBonusManual(e.target.value)}
                 />
               </div>
             </div>
+
+            {mitra && (
+              <p className="text-xs text-muted-foreground" aria-live="polite">
+                {memuatBonus ? (
+                  "Memuat aturan bonus..."
+                ) : bonus.gagal ? (
+                  <span className="text-destructive">Gagal memuat aturan bonus — isi bonus manual.</span>
+                ) : !aturanBonus ? (
+                  "Tidak ada aturan bonus"
+                ) : bonusManual !== null && bonusQtyNumber !== saranBonus ? (
+                  <span className="text-warning">
+                    Diubah dari saran {saranBonus} → {bonusQtyNumber}
+                  </span>
+                ) : (
+                  `Bonus otomatis: ${saranBonus}`
+                )}
+              </p>
+            )}
 
             {price != null && (
               <div className="flex items-center justify-between rounded-lg border p-3 text-sm">

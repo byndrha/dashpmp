@@ -32,6 +32,8 @@ import {
   type KantongVariant,
 } from "@/lib/queries/sales-order";
 import { getMitraPiutangSummary, type MitraPiutangSummary } from "@/lib/queries/mitra-piutang";
+import type { AturanBonus } from "@/lib/bonus-otomatis";
+import { getAturanBonusByBpId } from "@/lib/queries/bonus-aturan";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
 import {
   aturUrutanDrop,
@@ -183,6 +185,15 @@ export async function getBarisGandaAction(kunci: string): Promise<ActionResult<S
 export async function getMitraPiutangSummaryAction(businessPartnerId: string): Promise<MitraPiutangSummary> {
   await requireModuleAccess("pemesanan");
   return getMitraPiutangSummary(businessPartnerId);
+}
+
+// Aturan bonus mitra untuk mengisi saran bonus di dialog "Buat Pemesanan" —
+// null bila mitra belum punya aturan. Hanya saran: OO boleh mengubahnya.
+export async function getAturanBonusMitraOoAction(
+  businessPartnerId: string
+): Promise<ActionResult<AturanBonus | null>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(() => getAturanBonusByBpId(String(businessPartnerId)));
 }
 
 export async function createPemesananAction(input: CreatePemesananInput): Promise<ActionResult<CreatePemesananResult>> {
