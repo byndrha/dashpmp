@@ -56,6 +56,13 @@ describe("grupArmada", () => {
   it("tersedia tapi melebihi kapasitas → penuh", () => {
     assert.equal(grupArmada(a, data(1, "diam", 95), 10), "penuh");
   });
+  it("batch sudah berangkat (Terbit) → dipakai, walau diam atau melebihi kapasitas", () => {
+    for (const terisi of [10, 95]) {
+      const k = data(1, "diam", terisi);
+      k.batch!.status = "Terbit";
+      assert.equal(grupArmada(a, k, 10), "dipakai");
+    }
+  });
   it("pas sebesar kapasitas → masih tersedia", () => {
     assert.equal(grupArmada(a, data(1, "diam", 90), 10), "tersedia");
   });

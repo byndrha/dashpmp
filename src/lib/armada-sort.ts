@@ -14,7 +14,11 @@ export function grupArmada(armada: ArmadaRow, k: ArmadaKetersediaan | undefined,
   if (!k) return "tersedia";
   const kind = k.operasional?.kind;
   if (kind && kind !== "diam" && kind !== "tiba") return "dipakai";
-  return infoKapasitas(armada, k, candidateQty).melebihi ? "penuh" : "tersedia";
+  const info = infoKapasitas(armada, k, candidateQty);
+  // Batch di jam itu sudah berangkat: server akan menolak, jadi bukan "tersedia"
+  // (dan bukan "penuh", labelnya menyesatkan).
+  if (info.bentrokTerbit) return "dipakai";
+  return info.melebihi ? "penuh" : "tersedia";
 }
 
 export function sortArmadaByKetersediaan(
