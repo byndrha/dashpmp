@@ -162,6 +162,16 @@ export async function saveVerifiedKunjungan(input: {
   return (result.recordset[0] as { LogID: number }).LogID;
 }
 
+// Ralat ringkasan bila pesanan dari kunjungan gagal dibuat.
+export async function updateVisitLogRingkasan(logId: number, hasilKunjungan: string): Promise<void> {
+  const pool = await getPool();
+  await pool
+    .request()
+    .input("logId", sql.Int, logId)
+    .input("hasilKunjungan", sql.NVarChar(500), hasilKunjungan)
+    .query(`UPDATE DashboardMarketingVisitLog SET HasilKunjungan = @hasilKunjungan WHERE LogID = @logId`);
+}
+
 // Dipakai setelah SO dari kunjungan terbit (kunjungan disimpan lebih dulu).
 export async function updateVisitLogSalesOrderId(logId: number, salesOrderId: string): Promise<void> {
   const pool = await getPool();

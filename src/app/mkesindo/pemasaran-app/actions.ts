@@ -45,13 +45,14 @@ import { getPangsaPasarTrend, type PangsaPasarTrendData } from "@/lib/queries/pa
 import {
   saveVerifiedKunjungan,
   updateVisitLogSalesOrderId,
+  updateVisitLogRingkasan,
   getVisitLogHistoryForMitra,
   getLatestVisitLogSnippets,
 } from "@/lib/queries/marketing-visit-log";
 import {
-  buildRingkasanKunjungan,
   periksaHasilKunjungan,
   periksaPesanan,
+  simpanKunjunganDanPesanan,
   type HasilKunjunganInput,
   type PesananKunjungan,
 } from "@/lib/kunjungan-terstruktur";
@@ -532,67 +533,54 @@ export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Prom
     }
 
     const hasil = periksaHasilKunjungan(input);
-    // Pesanan diperiksa SEBELUM apa pun disimpan — isian yang salah atau mitra
-    // nonaktif tidak boleh meninggalkan kunjungan "setengah jadi".
-    if (hasil.pemesanan) {
-      hasil.pemesanan = periksaPesanan(hasil.pemesanan, dateISO);
-      const mitra = await getMitraDetail(input.businessPartnerId);
-      if (!mitra) throw new AppError("Mitra tidak ditemukan.");
-      if (mitra.IsSuspended) throw new AppError("Mitra nonaktif — pesanan tidak bisa dibuat.");
-    }
+    // Isian pesanan diperiksa sebelum apa pun disimpan (salah isi = perbaiki
+    // lalu kirim ulang). Status mitra TIDAK menahan kunjungan.
+    if (hasil.pemesanan) hasil.pemesanan = periksaPesanan(hasil.pemesanan, dateISO);
 
-    const logId = await saveVerifiedKunjungan({
-      businessPartnerId: input.businessPartnerId,
-      dateISO,
-      hasilKunjungan: buildRingkasanKunjungan(hasil),
-      jenisKunjungan: hasil.jenisKunjungan.join(","),
-      hasilPenagihan: hasil.hasilPenagihan,
-      jumlahBayar: hasil.jumlahBayar,
-      metodeBayar: hasil.metodeBayar,
-      fotoBuktiTransferPath: hasil.fotoBuktiTransferPath,
-      catatan: hasil.catatan,
-      fotoTampakDepanPath: input.fotoTampakDepanPath,
-      fotoPenagihanPath: input.fotoPenagihanPath,
-      latitude: input.latitude,
-      longitude: input.longitude,
-      userId: session.user.id,
+    await simpanKunjunganDanPesanan(hasil, {
+      simpanKunjungan: async (ringkasan) => {
+        const logId = await saveVerifiedKunjungan({
+          businessPartnerId: input.businessPartnerId,
+          dateISO,
+          hasilKunjungan: ringkasan,
+          jenisKunjungan: hasil.jenisKunjungan.join(","),
+          hasilPenagihan: hasil.hasilPenagihan,
+          jumlahBayar: hasil.jumlahBayar,
+          metodeBayar: hasil.metodeBayar,
+          fotoBuktiTransferPath: hasil.fotoBuktiTransferPath,
+          catatan: hasil.catatan,
+          fotoTampakDepanPath: input.fotoTampakDepanPath,
+          fotoPenagihanPath: input.fotoPenagihanPath,
+          latitude: input.latitude,
+          longitude: input.longitude,
+          userId: session.user.id,
+        });
+
+        // Task shell (pemasaran-app-tab-shell.tsx) keeps Beranda/Kinerja
+        // Marketing mounted client-side after first visit and they fetch their
+        // data via Server Actions straight from useEffect on mount — not via
+        // page-level RSC props — so revalidatePath alone does NOT reach their
+        // already-rendered state (it only invalidates the Router Cache for a
+        // path; nothing here re-triggers those effects). Kept anyway for the
+        // codebase-wide convention (every sibling mutating action in this file's
+        // family calls it — see produksi/actions.ts) and in case a full
+        // reload/direct navigation to these paths happens. The actual fix for
+        // the keep-alive staleness (final review Finding 2) is
+        // notifyKunjunganConfirmed() below, a small in-page pub/sub that Beranda
+        // and Kinerja Marketing subscribe to and refetch on.
+        revalidatePath("/mkesindo/pemasaran-app");
+        revalidatePath("/mkesindo/pemasaran-app/pemasaran");
+        return logId;
+      },
+      ambilMitra: () => getMitraDetail(input.businessPartnerId),
+      buatPesanan: async (pesanan) => {
+        const salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, pesanan, String(session.user.id));
+        revalidatePath("/mkesindo/pemesanan");
+        return salesOrderId;
+      },
+      tautkanPesanan: updateVisitLogSalesOrderId,
+      perbaruiRingkasan: updateVisitLogRingkasan,
     });
-
-    // Task shell (pemasaran-app-tab-shell.tsx) keeps Beranda/Kinerja
-    // Marketing mounted client-side after first visit and they fetch their
-    // data via Server Actions straight from useEffect on mount — not via
-    // page-level RSC props — so revalidatePath alone does NOT reach their
-    // already-rendered state (it only invalidates the Router Cache for a
-    // path; nothing here re-triggers those effects). Kept anyway for the
-    // codebase-wide convention (every sibling mutating action in this file's
-    // family calls it — see produksi/actions.ts) and in case a full
-    // reload/direct navigation to these paths happens. The actual fix for
-    // the keep-alive staleness (final review Finding 2) is
-    // notifyKunjunganConfirmed() below, a small in-page pub/sub that Beranda
-    // and Kinerja Marketing subscribe to and refetch on.
-    revalidatePath("/mkesindo/pemasaran-app");
-    revalidatePath("/mkesindo/pemasaran-app/pemasaran");
-
-    // SO dibuat SESUDAH kunjungan tersimpan: bila gagal, penagihan + foto +
-    // GPS tetap tercatat, hanya pesanannya yang dilaporkan gagal.
-    if (!hasil.pemesanan) return;
-    let salesOrderId: string;
-    try {
-      salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, hasil.pemesanan, String(session.user.id));
-    } catch (err) {
-      console.error(err);
-      // Pesan non-AppError (mis. error SQL mentah) tidak diteruskan ke klien.
-      const sebab = err instanceof AppError ? err.message : "Terjadi kesalahan tak terduga.";
-      throw new AppError(`Kunjungan tersimpan, tapi pesanan gagal dibuat: ${sebab}`);
-    }
-    revalidatePath("/mkesindo/pemesanan");
-    // SO sudah sah di titik ini — gagal menautkannya tidak boleh dilaporkan
-    // sebagai gagal, supaya marketing tidak membuat pesanan kedua.
-    try {
-      await updateVisitLogSalesOrderId(logId, salesOrderId);
-    } catch (err) {
-      console.error(`Gagal menautkan SO ${salesOrderId} ke kunjungan ${logId}:`, err);
-    }
   });
 }
 

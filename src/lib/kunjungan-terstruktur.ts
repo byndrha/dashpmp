@@ -101,7 +101,10 @@ export function periksaPesanan(input: PesananKunjungan, hariIni: string): Pesana
 
 // Nilai kolom lama HasilKunjungan — panel Piutang Tertinggi & riwayat lama
 // masih membaca teks ini.
-export function buildRingkasanKunjungan(hasil: HasilKunjunganBersih | HasilKunjunganInput): string {
+export function buildRingkasanKunjungan(
+  hasil: HasilKunjunganBersih | HasilKunjunganInput,
+  { pesananGagal = false } = {}
+): string {
   const bagian: string[] = [];
   if (hasil.jenisKunjungan.includes("PENAGIHAN")) {
     if (hasil.hasilPenagihan) {
@@ -118,8 +121,57 @@ export function buildRingkasanKunjungan(hasil: HasilKunjunganBersih | HasilKunju
       month: "short",
       timeZone: "UTC",
     });
-    bagian.push(`Pesanan: ${variant.toUpperCase()} × ${qtyKantong} (kirim ${tanggal})`);
+    const jumlah = `${variant.toUpperCase()} × ${qtyKantong}`;
+    bagian.push(
+      pesananGagal ? `Pesanan GAGAL dibuat (${jumlah}, kirim ${tanggal})` : `Pesanan: ${jumlah} (kirim ${tanggal})`
+    );
   }
   if (hasil.jenisKunjungan.includes("MAINTENANCE")) bagian.push("Maintenance");
   return bagian.join(" | ");
+}
+
+// Akses DB disuntikkan pemanggil, supaya urutan dan jalur gagalnya bisa dites.
+export interface AlurKunjungan {
+  simpanKunjungan: (ringkasan: string) => Promise<number>; // hasil: LogID
+  ambilMitra: () => Promise<{ IsSuspended: boolean } | null>;
+  buatPesanan: (pesanan: PesananKunjungan) => Promise<string>; // hasil: SalesOrderID
+  tautkanPesanan: (logId: number, salesOrderId: string) => Promise<void>;
+  perbaruiRingkasan: (logId: number, ringkasan: string) => Promise<void>;
+}
+
+// Kunjungan SELALU disimpan lebih dulu (GPS, foto, penagihan). Bila pesanan
+// tidak bisa dibuat, hanya pesanannya yang gagal: ringkasan diralat dan
+// AppError berawalan "Kunjungan tersimpan" dilempar.
+export async function simpanKunjunganDanPesanan(hasil: HasilKunjunganBersih, alur: AlurKunjungan): Promise<void> {
+  const logId = await alur.simpanKunjungan(buildRingkasanKunjungan(hasil));
+  if (!hasil.pemesanan) return;
+
+  let salesOrderId: string;
+  try {
+    const mitra = await alur.ambilMitra();
+    if (!mitra) throw new AppError("Mitra tidak ditemukan.");
+    if (mitra.IsSuspended) {
+      throw new AppError("Kunjungan tersimpan. Pesanan tidak dapat dibuat: mitra ditangguhkan.");
+    }
+    salesOrderId = await alur.buatPesanan(hasil.pemesanan);
+  } catch (err) {
+    console.error(err);
+    try {
+      await alur.perbaruiRingkasan(logId, buildRingkasanKunjungan(hasil, { pesananGagal: true }));
+    } catch (errRingkasan) {
+      console.error(`Gagal meralat ringkasan kunjungan ${logId}:`, errRingkasan);
+    }
+    // Pesan non-AppError (mis. error SQL mentah) tidak diteruskan ke klien.
+    const sebab = err instanceof AppError ? err.message : "Terjadi kesalahan tak terduga.";
+    throw new AppError(
+      sebab.startsWith("Kunjungan tersimpan") ? sebab : `Kunjungan tersimpan, tapi pesanan gagal dibuat: ${sebab}`
+    );
+  }
+  // SO sudah sah di titik ini — gagal menautkannya tidak boleh dilaporkan
+  // sebagai gagal, supaya marketing tidak membuat pesanan kedua.
+  try {
+    await alur.tautkanPesanan(logId, salesOrderId);
+  } catch (err) {
+    console.error(`Gagal menautkan SO ${salesOrderId} ke kunjungan ${logId}:`, err);
+  }
 }
