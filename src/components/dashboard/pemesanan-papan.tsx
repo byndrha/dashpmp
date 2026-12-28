@@ -221,14 +221,14 @@ export function ChipGanda({ onClick }: { onClick: () => void }) {
   );
 }
 
-// Chip "Marketing" — SO Belum Dijadwalkan yang dibuat dari Aplikasi
-// Marketing, supaya OO mudah melihat yang perlu dijadwalkan.
+// Chip "Marketing" — SO yang dibuat dari Aplikasi Marketing, tampil di semua
+// status supaya mudah dikenali di papan maupun daftar.
 export function ChipMarketing({ row }: { row: SalesOrderListRow }) {
-  if (row.Sumber !== "MARKETING" || row.Status !== "Belum Dijadwalkan") return null;
+  if (row.Sumber !== "MARKETING") return null;
   return (
     <span
-      className="rounded bg-chart-2/15 px-1.5 py-0.5 text-[10px] font-semibold text-chart-2"
-      title={`Dibuat marketing${row.SumberAkunNama ? ` (${row.SumberAkunNama})` : ""} dari Aplikasi Marketing — perlu dijadwalkan`}
+      className="rounded bg-chart-2/15 px-1.5 py-0.5 text-xs font-semibold text-chart-2"
+      title={`Dibuat marketing${row.SumberAkunNama ? ` (${row.SumberAkunNama})` : ""} dari Aplikasi Marketing`}
     >
       Marketing
     </span>
@@ -270,7 +270,12 @@ function KartuPesanan({
   const kirim = infoPengiriman(row);
   const gandaKunci = row.GandaKunci;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border bg-card p-2.5 text-sm shadow-xs">
+    <div
+      className={cn(
+        "flex flex-col gap-2 rounded-lg border bg-card p-2.5 text-sm shadow-xs",
+        row.Sumber === "MARKETING" && "border-l-2 border-chart-2"
+      )}
+    >
       <div className="flex items-start justify-between gap-2">
         <p className="min-w-0 truncate font-medium" title={row.CustomerName}>
           {row.CustomerName}

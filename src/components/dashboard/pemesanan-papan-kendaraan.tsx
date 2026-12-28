@@ -395,10 +395,10 @@ function IsiKartu({
             </span>
           )}
           {gandaKunci && <ChipGanda onClick={() => onGanda(gandaKunci)} />}
-          {belum && k.sumber === "MARKETING" && (
+          {k.sumber === "MARKETING" && (
             <span
-              className="rounded bg-chart-2/15 px-1.5 py-0.5 text-[10px] font-semibold text-chart-2"
-              title="Dibuat marketing dari Aplikasi Marketing — perlu dijadwalkan"
+              className="rounded bg-chart-2/15 px-1.5 py-0.5 text-xs font-semibold text-chart-2"
+              title="Dibuat marketing dari Aplikasi Marketing"
             >
               Marketing
             </span>
@@ -515,7 +515,12 @@ function Kartu({
         seret.setNodeRef(node);
         target.setNodeRef(node);
       }}
-      className={cn(KELAS_KARTU, seret.isDragging && "opacity-40", sisip && "ring-2 ring-primary")}
+      className={cn(
+        KELAS_KARTU,
+        k.sumber === "MARKETING" && "border-l-2 border-chart-2",
+        seret.isDragging && "opacity-40",
+        sisip && "ring-2 ring-primary"
+      )}
       title={k.voucherNo}
     >
       <IsiKartu

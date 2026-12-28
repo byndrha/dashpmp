@@ -76,7 +76,13 @@ function PemesananRow({
   const kirim = infoPengiriman(row);
   const gandaKunci = row.GandaKunci;
   return (
-    <div className={cn("flex flex-col gap-2 px-3 py-2.5 text-sm hover:bg-muted/30", KOLOM_DAFTAR)}>
+    <div
+      className={cn(
+        "flex flex-col gap-2 px-3 py-2.5 text-sm hover:bg-muted/30",
+        row.Sumber === "MARKETING" && "bg-chart-2/5",
+        KOLOM_DAFTAR
+      )}
+    >
       {/* Pesanan */}
       <div className="min-w-0">
         <div className="flex items-start justify-between gap-2 md:block">
