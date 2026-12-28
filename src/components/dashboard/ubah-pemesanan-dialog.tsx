@@ -273,6 +273,7 @@ export function UbahPemesananDialog({
                         candidateQty={qtyKandidat}
                         kosong={UNSET}
                         tanpaWaktu={!date}
+                        jamKirim={date ? new Date(`${date}T${time}:00`) : null}
                       />
                     </div>
                     <div className="flex flex-col gap-1.5">

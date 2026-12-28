@@ -515,6 +515,7 @@ export function PemesananFormDialog({
                     memuat={memuatKetersediaan}
                     candidateQty={qtyKandidat}
                     kosong={UNSET}
+                    jamKirim={date && /^\d{2}:\d{2}$/.test(time) ? resolveBusinessDateTime(date, time) : null}
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">

@@ -10,6 +10,7 @@ import { AlertTriangle, Truck } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { sortArmadaByKetersediaan, type GrupArmada } from "@/lib/armada-sort";
+import { getBusinessDateISO } from "@/lib/business-date";
 import type { ArmadaRow } from "@/lib/queries/armada";
 import type { ArmadaKetersediaan, ArmadaOperationalStatus } from "@/lib/queries/pengiriman-jadwal";
 
@@ -146,6 +147,7 @@ export function ArmadaPilihan({
   candidateQty,
   kosong,
   tanpaWaktu = false,
+  jamKirim,
 }: {
   armadaList: ArmadaRow[];
   value: string;
@@ -155,6 +157,9 @@ export function ArmadaPilihan({
   // true bila tanggal/jam kirim belum diisi (mis. Ubah Pemesanan untuk SO
   // yang belum dijadwalkan): sisa kapasitas per batch belum bisa dihitung.
   tanpaWaktu?: boolean;
+  // Instan pengiriman yang dipilih (sama dengan yang dipakai memuat
+  // ketersediaan); null bila belum diisi.
+  jamKirim: Date | null;
   candidateQty: number;
   kosong: string; // nilai "belum dipilih"
 }) {
@@ -162,10 +167,21 @@ export function ArmadaPilihan({
   const infoTerpilih = terpilih ? infoKapasitas(terpilih, ketersediaan.get(terpilih.ArmadaID), candidateQty) : null;
   // Tersedia duluan; selama data belum dimuat (Map kosong) urut nama. Tanpa
   // jam kirim, data batch yang ada milik "sekarang" — tidak dipakai mengurutkan,
-  // hanya status operasional.
+  // hanya status operasional. Sebaliknya, status operasional selalu milik hari
+  // ini — untuk tanggal operasional lain tidak dipakai mengurutkan.
+  const bedaHari =
+    !tanpaWaktu &&
+    jamKirim != null &&
+    !Number.isNaN(jamKirim.getTime()) &&
+    getBusinessDateISO(jamKirim) !== getBusinessDateISO();
   const terurut = sortArmadaByKetersediaan(
     armadaList,
-    tanpaWaktu ? new Map([...ketersediaan].map(([id, k]) => [id, { ...k, batch: null }])) : ketersediaan,
+    new Map(
+      [...ketersediaan].map(([id, k]) => [
+        id,
+        { ...k, operasional: bedaHari ? null : k.operasional, batch: tanpaWaktu ? null : k.batch },
+      ])
+    ),
     tanpaWaktu ? 0 : candidateQty
   );
 
