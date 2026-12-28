@@ -7,13 +7,14 @@ const pesanan = { variant: "10kg" as const, qtyKantong: 50, tanggalKirim: "2026-
 test("ringkasan: semua jenis", () => {
   assert.equal(
     buildRingkasanKunjungan({
-      jenisKunjungan: ["PENAGIHAN", "PEMESANAN", "MAINTENANCE"],
+      jenisKunjungan: ["PENAGIHAN", "PEMESANAN", "LAINNYA"],
+      subJenisLainnya: ["PEMBINAAN"],
       hasilPenagihan: true,
       jumlahBayar: 500000,
       metodeBayar: "TRANSFER",
       pemesanan: pesanan,
     }),
-    "Penagihan: Berhasil (Rp 500.000, Transfer) | Pesanan: 10KG × 50 (kirim 29 Des) | Maintenance"
+    "Penagihan: Berhasil (Rp 500.000, Transfer) | Pesanan: 10KG × 50 (kirim 29 Des) | Pembinaan"
   );
 });
 
@@ -31,10 +32,12 @@ test("jenis kunjungan: minimal satu dan harus dikenal", () => {
 
 test("jenis kunjungan ganda dibuang, urutan baku", () => {
   const h = periksaHasilKunjungan({
-    jenisKunjungan: ["MAINTENANCE", "PENAGIHAN", "MAINTENANCE"],
+    jenisKunjungan: ["LAINNYA", "PENAGIHAN", "LAINNYA"],
+    subJenisLainnya: ["ESKALASI", "PEMBINAAN", "ESKALASI"],
     hasilPenagihan: false,
   });
-  assert.deepEqual(h.jenisKunjungan, ["PENAGIHAN", "MAINTENANCE"]);
+  assert.deepEqual(h.jenisKunjungan, ["PENAGIHAN", "LAINNYA"]);
+  assert.deepEqual(h.subJenisLainnya, ["PEMBINAAN", "ESKALASI"]);
 });
 
 test("penagihan: hasil wajib; bila berhasil nominal dan metode wajib", () => {
@@ -67,7 +70,7 @@ test("data yang tidak relevan dibuang", () => {
   });
   assert.equal(tunai.fotoBuktiTransferPath, undefined);
 
-  const bukanTagih = periksaHasilKunjungan({ jenisKunjungan: ["MAINTENANCE"], hasilPenagihan: true, catatan: "  " });
+  const bukanTagih = periksaHasilKunjungan({ jenisKunjungan: ["LAINNYA"], subJenisLainnya: ["PEMBINAAN"], hasilPenagihan: true, catatan: "  " });
   assert.equal(bukanTagih.hasilPenagihan, undefined);
   assert.equal(bukanTagih.catatan, undefined);
 });
@@ -75,7 +78,7 @@ test("data yang tidak relevan dibuang", () => {
 test("pemesanan tanpa rincian ditolak; catatan maksimal 500", () => {
   assert.throws(() => periksaHasilKunjungan({ jenisKunjungan: ["PEMESANAN"] }), /Rincian pesanan/);
   assert.throws(
-    () => periksaHasilKunjungan({ jenisKunjungan: ["MAINTENANCE"], catatan: "a".repeat(501) }),
+    () => periksaHasilKunjungan({ jenisKunjungan: ["LAINNYA"], subJenisLainnya: ["PEMBINAAN"], catatan: "a".repeat(501) }),
     /500/
   );
 });
@@ -95,4 +98,44 @@ test("pesanan: varian, qty, jam", () => {
   assert.throws(() => periksaPesanan({ ...pesanan, qtyKantong: 0 }, hariIni), /Qty/);
   assert.throws(() => periksaPesanan({ ...pesanan, qtyKantong: 1.5 }, hariIni), /Qty/);
   assert.throws(() => periksaPesanan({ ...pesanan, jamKirim: "24:00" }, hariIni), /Jam kirim/);
+});
+
+test("jenis lama MAINTENANCE ditolak sebagai input baru", () => {
+  assert.throws(() => periksaHasilKunjungan({ jenisKunjungan: ["MAINTENANCE"] }), /Jenis kunjungan tidak valid/);
+});
+
+test("lainnya tanpa sub-jenis ditolak", () => {
+  assert.throws(() => periksaHasilKunjungan({ jenisKunjungan: ["LAINNYA"] }), /sub-jenis/i);
+  assert.throws(() => periksaHasilKunjungan({ jenisKunjungan: ["LAINNYA"], subJenisLainnya: [] }), /sub-jenis/i);
+});
+
+test("lainnya dengan sub-jenis tidak valid ditolak", () => {
+  assert.throws(
+    () => periksaHasilKunjungan({ jenisKunjungan: ["LAINNYA"], subJenisLainnya: ["NGACO"] }),
+    /Sub-jenis.*tidak valid/i
+  );
+});
+
+test("sub-jenis dibuang bila LAINNYA tidak dipilih", () => {
+  const h = periksaHasilKunjungan({
+    jenisKunjungan: ["PENAGIHAN"],
+    hasilPenagihan: false,
+    subJenisLainnya: ["ESKALASI"],
+  });
+  assert.equal(h.subJenisLainnya, undefined);
+});
+
+test("ringkasan: lainnya eskalasi saja", () => {
+  assert.equal(buildRingkasanKunjungan({ jenisKunjungan: ["LAINNYA"], subJenisLainnya: ["ESKALASI"] }), "Eskalasi");
+});
+
+test("ringkasan: lainnya pembinaan dan eskalasi", () => {
+  assert.equal(
+    buildRingkasanKunjungan({ jenisKunjungan: ["LAINNYA"], subJenisLainnya: ["PEMBINAAN", "ESKALASI"] }),
+    "Pembinaan, Eskalasi"
+  );
+});
+
+test("ringkasan: lainnya tanpa sub-jenis (data lama) → Pembinaan", () => {
+  assert.equal(buildRingkasanKunjungan({ jenisKunjungan: ["LAINNYA"] }), "Pembinaan");
 });

@@ -4,8 +4,11 @@ import { AppError } from "@/lib/action-result";
 import { shiftDateISO } from "@/lib/business-date";
 import type { KantongVariant } from "@/lib/queries/sales-order";
 
-export const JENIS_KUNJUNGAN = ["PENAGIHAN", "PEMESANAN", "MAINTENANCE"] as const;
+export const JENIS_KUNJUNGAN = ["PENAGIHAN", "PEMESANAN", "LAINNYA"] as const;
 export type JenisKunjungan = (typeof JENIS_KUNJUNGAN)[number];
+export const SUB_JENIS_LAINNYA = ["PEMBINAAN", "ESKALASI"] as const;
+export type SubJenisLainnya = (typeof SUB_JENIS_LAINNYA)[number];
+const LABEL_SUB_JENIS: Record<SubJenisLainnya, string> = { PEMBINAAN: "Pembinaan", ESKALASI: "Eskalasi" };
 export type MetodeBayar = "TUNAI" | "TRANSFER";
 
 // Batas atas tanggal kirim — mencegah salah ketik tahun/bulan.
@@ -21,6 +24,7 @@ export interface PesananKunjungan {
 
 export interface HasilKunjunganInput {
   jenisKunjungan: string[];
+  subJenisLainnya?: string[];
   hasilPenagihan?: boolean;
   jumlahBayar?: number;
   metodeBayar?: MetodeBayar;
@@ -29,8 +33,9 @@ export interface HasilKunjunganInput {
   catatan?: string;
 }
 
-export type HasilKunjunganBersih = Omit<HasilKunjunganInput, "jenisKunjungan"> & {
+export type HasilKunjunganBersih = Omit<HasilKunjunganInput, "jenisKunjungan" | "subJenisLainnya"> & {
   jenisKunjungan: JenisKunjungan[];
+  subJenisLainnya?: SubJenisLainnya[];
 };
 
 // Membuang isian yang tidak relevan dengan jenis terpilih, dan menolak yang
@@ -65,6 +70,15 @@ export function periksaHasilKunjungan(input: HasilKunjunganInput): HasilKunjunga
   if (hasil.jenisKunjungan.includes("PEMESANAN")) {
     if (!input.pemesanan) throw new AppError("Rincian pesanan belum diisi.");
     hasil.pemesanan = input.pemesanan;
+  }
+
+  if (hasil.jenisKunjungan.includes("LAINNYA")) {
+    const sub = Array.isArray(input.subJenisLainnya) ? input.subJenisLainnya : [];
+    if (sub.length === 0) throw new AppError("Pilih minimal satu sub-jenis Lainnya.");
+    if (sub.some((s) => !(SUB_JENIS_LAINNYA as readonly string[]).includes(s))) {
+      throw new AppError("Sub-jenis Lainnya tidak valid.");
+    }
+    hasil.subJenisLainnya = SUB_JENIS_LAINNYA.filter((s) => sub.includes(s));
   }
 
   const catatan = String(input.catatan ?? "").trim();
@@ -126,7 +140,11 @@ export function buildRingkasanKunjungan(
       pesananGagal ? `Pesanan GAGAL dibuat (${jumlah}, kirim ${tanggal})` : `Pesanan: ${jumlah} (kirim ${tanggal})`
     );
   }
-  if (hasil.jenisKunjungan.includes("MAINTENANCE")) bagian.push("Maintenance");
+  if (hasil.jenisKunjungan.includes("LAINNYA")) {
+    // Tanpa sub-jenis = data lama (dulu "Maintenance"), dibaca sebagai Pembinaan.
+    const sub = (hasil.subJenisLainnya ?? []) as SubJenisLainnya[];
+    bagian.push(sub.length ? sub.map((s) => LABEL_SUB_JENIS[s]).join(", ") : LABEL_SUB_JENIS.PEMBINAAN);
+  }
   return bagian.join(" | ");
 }
 

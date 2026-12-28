@@ -80,6 +80,6 @@ test("gagal menautkan SO tidak membatalkan keberhasilan", async (t) => {
 
 test("tanpa pemesanan: hanya menyimpan kunjungan", async () => {
   const { alur, jejak } = siapkan();
-  await simpanKunjunganDanPesanan(periksaHasilKunjungan({ jenisKunjungan: ["MAINTENANCE"] }), alur);
-  assert.deepEqual(jejak, ["simpan:Maintenance"]);
+  await simpanKunjunganDanPesanan(periksaHasilKunjungan({ jenisKunjungan: ["LAINNYA"], subJenisLainnya: ["PEMBINAAN"] }), alur);
+  assert.deepEqual(jejak, ["simpan:Pembinaan"]);
 });
