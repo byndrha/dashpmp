@@ -1,10 +1,11 @@
 "use client";
 
 // Sheet "Buat Pesanan" Aplikasi Marketing — SO langsung terbit untuk mitra
-// yang sedang dibuka di detail mitra (spec 2026-11-30 bagian A). Tanpa bonus
-// (bonus hanya lewat OO) dan tanpa pilihan armada: pesanan masuk kolom
-// "Belum Dijadwalkan" di Pemesanan untuk dijadwalkan OO. Harga mengikuti
-// PriceLevel mitra, hanya ditampilkan sebagai info.
+// yang sedang dibuka di detail mitra (spec 2026-11-30 bagian A). Bonus
+// otomatis dari aturan bonus mitra (tidak bisa diubah di sini) dan tanpa
+// pilihan armada: pesanan masuk kolom "Belum Dijadwalkan" di Pemesanan untuk
+// dijadwalkan OO. Harga mengikuti PriceLevel mitra, hanya ditampilkan sebagai
+// info.
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
@@ -14,9 +15,14 @@ import { Label } from "@/components/ui/label";
 import { TimeInput } from "@/components/ui/time-input";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { formatRupiah } from "@/lib/format";
+import { hitungBonus, type AturanBonus } from "@/lib/bonus-otomatis";
 import { getBusinessDateISO, getWibTimeHHmm, resolveBusinessDateTimeWib, shiftDateISO } from "@/lib/business-date";
 import type { KantongVariant } from "@/lib/queries/sales-order";
-import { buatPesananMarketingAction, getHargaPesananMitraAction } from "@/app/mkesindo/pemasaran-app/actions";
+import {
+  buatPesananMarketingAction,
+  getAturanBonusMitraAction,
+  getHargaPesananMitraAction,
+} from "@/app/mkesindo/pemasaran-app/actions";
 
 const VARIAN: { key: KantongVariant; label: string }[] = [
   { key: "10kg", label: "10 KG" },
@@ -57,6 +63,21 @@ export function BuatPesananSheet({
     };
   }, [open, mitra.BusinessPartnerID, harga.untuk]);
 
+  // Aturan bonus per mitra, pola sama dengan harga.
+  const [bonus, setBonus] = useState<{ untuk: string; aturan: AturanBonus | null; gagal: boolean }>({ untuk: "", aturan: null, gagal: false });
+  const memuatBonus = bonus.untuk !== mitra.BusinessPartnerID;
+
+  useEffect(() => {
+    if (!open || bonus.untuk === mitra.BusinessPartnerID) return;
+    let batal = false;
+    getAturanBonusMitraAction(mitra.BusinessPartnerID).then((res) => {
+      if (!batal) setBonus({ untuk: mitra.BusinessPartnerID, aturan: res.success ? res.data : null, gagal: !res.success });
+    });
+    return () => {
+      batal = true;
+    };
+  }, [open, mitra.BusinessPartnerID, bonus.untuk]);
+
   // Bawaan tiap kali dibuka (induk membuka lewat prop `open`, bukan lewat
   // handleOpenChange): tanggal operasional & jam WIB sekarang. Disesuaikan
   // saat render (pola "state dari prop sebelumnya"), bukan setState di effect.
@@ -69,6 +90,8 @@ export function BuatPesananSheet({
       setJam(sekarang);
       setJamBuka(sekarang);
       setError(null);
+      // Aturan bisa berubah sejak terakhir dibuka — server menolak bonus basi.
+      setBonus({ untuk: "", aturan: null, gagal: false });
     }
   }
 
@@ -84,6 +107,7 @@ export function BuatPesananSheet({
   const qtyAngka = Number(qty);
   const qtyValid = qty !== "" && Number.isInteger(qtyAngka) && qtyAngka > 0;
   const hargaSatuan = harga.data?.[variant] ?? null;
+  const bonusQty = qtyValid ? hitungBonus(qtyAngka, bonus.aturan) : 0;
   const tanggalLewat = !!tanggal && tanggal < hariIni;
   // Jam yang sudah lewat pada tanggal hari ini (toleransi 15 menit) — hanya
   // peringatan: pesanan "kirim sekarang/secepatnya" sah, tapi salah pilih jam
@@ -93,7 +117,8 @@ export function BuatPesananSheet({
     tanggal === hariIni &&
     /^\d{2}:\d{2}$/.test(jam) &&
     resolveBusinessDateTimeWib(tanggal, jam).getTime() < resolveBusinessDateTimeWib(hariIni, jamBuka).getTime() - 15 * 60 * 1000;
-  const bisaKirim = qtyValid && !!tanggal && !tanggalLewat && /^\d{2}:\d{2}$/.test(jam) && !pending;
+  // Tanpa aturan yang termuat, bonus 0 belum tentu benar — tahan kirim.
+  const bisaKirim = qtyValid && !memuatBonus && !bonus.gagal && !!tanggal && !tanggalLewat && /^\d{2}:\d{2}$/.test(jam) && !pending;
 
   function kirim() {
     if (!bisaKirim) return;
@@ -103,6 +128,7 @@ export function BuatPesananSheet({
         businessPartnerId: mitra.BusinessPartnerID,
         variant,
         qtyKantong: qtyAngka,
+        bonusQty,
         tanggalKirim: tanggal,
         jamKirim: jam,
       });
@@ -167,6 +193,15 @@ export function BuatPesananSheet({
                 "Harga varian ini untuk mitra belum diatur — hubungi admin."
               )}
             </p>
+            <p className="text-xs text-muted-foreground">
+              {memuatBonus
+                ? "Memuat aturan bonus…"
+                : bonus.gagal
+                  ? "Aturan bonus tidak dapat dimuat — tutup lalu buka lagi."
+                  : bonus.aturan
+                    ? `Bonus: ${bonusQty} kantong`
+                    : "Tidak ada aturan bonus"}
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -202,8 +237,7 @@ export function BuatPesananSheet({
           </div>
 
           <p className="text-xs text-muted-foreground">
-            Pesanan langsung terbit dan masuk daftar &quot;Belum Dijadwalkan&quot; untuk dijadwalkan OO. Bonus hanya bisa
-            diatur oleh OO.
+            Pesanan langsung terbit dan masuk daftar &quot;Belum Dijadwalkan&quot; untuk dijadwalkan OO.
           </p>
 
           {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}

@@ -1,6 +1,8 @@
 "use server";
 
 import { requireMarketing } from "@/lib/require-access";
+import { hitungBonus, type AturanBonus } from "@/lib/bonus-otomatis";
+import { getAturanBonusByBpId } from "@/lib/queries/bonus-aturan";
 import { getVisitLogStatusForMarketing } from "@/lib/queries/marketing-visit-log-status";
 import { getSalesDayComparisonForMarketing } from "@/lib/queries/sales-overview-marketing";
 import { getMarketingVisitLogForDate, type MarketingVisitLogEntry } from "@/lib/queries/marketing-visit-log";
@@ -467,6 +469,7 @@ const KUNJUNGAN_RADIUS_METERS = 100;
 async function terbitkanSoMarketing(
   businessPartnerId: string,
   pesanan: PesananKunjungan,
+  bonusQty: number,
   akunId: string
 ): Promise<string> {
   // `tanggalKirim` = label tanggal operasional (rollover 14.00 WIB, seperti di
@@ -479,7 +482,7 @@ async function terbitkanSoMarketing(
     businessPartnerId,
     variant: pesanan.variant,
     qtyKantong: pesanan.qtyKantong,
-    bonusQty: 0,
+    bonusQty,
     deliveryDateTime,
   });
   // createSalesOrderManual memakai pool-nya sendiri (tanpa transaksi yang
@@ -629,7 +632,9 @@ export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Prom
       },
       ambilMitra: () => getMitraDetail(input.businessPartnerId),
       buatPesanan: async (pesanan) => {
-        const salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, pesanan, String(session.user.id));
+        // Form kunjungan tidak mengirim bonus — dihitung di server.
+        const bonusQty = hitungBonus(pesanan.qtyKantong, await getAturanBonusByBpId(input.businessPartnerId));
+        const salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, pesanan, bonusQty, String(session.user.id));
         revalidatePath("/mkesindo/pemesanan");
         return salesOrderId;
       },
@@ -668,8 +673,9 @@ export async function getVisitLogHistoryForMitraAction(businessPartnerId: string
 // ─── Pesanan langsung dari Aplikasi Marketing ───────────────────────────────
 // Spec: docs/superpowers/specs/2026-11-30-pemesanan-marketing-ganda-papan-kendaraan-design.md
 // bagian "A. SO dari Aplikasi Marketing" & "Keputusan kecil". SO langsung
-// terbit lewat createSalesOrderManual (harga dari PriceLevel mitra, tanpa
-// bonus, tanpa draf pengiriman) → muncul di "Belum Dijadwalkan" Pemesanan.
+// terbit lewat createSalesOrderManual (harga dari PriceLevel mitra, bonus
+// otomatis dari aturan bonus mitra, tanpa draf pengiriman) → muncul di
+// "Belum Dijadwalkan" Pemesanan.
 // Kepemilikan mitra memakai pastikanBolehLihatMitra (daftar Mitra milik
 // marketing ATAU roster hari ini): marketing tidak pernah boleh membuat SO
 // untuk mitra marketing lain.
@@ -716,10 +722,23 @@ export async function getHargaPesananMitraAction(
   });
 }
 
+// Aturan bonus mitra untuk pratinjau di sheet "Buat Pesanan" — null bila
+// mitra belum punya aturan.
+export async function getAturanBonusMitraAction(
+  businessPartnerId: string
+): Promise<ActionResult<AturanBonus | null>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    await pastikanBolehLihatMitra(session.user, businessPartnerId);
+    return getAturanBonusByBpId(businessPartnerId);
+  });
+}
+
 export async function buatPesananMarketingAction(input: {
   businessPartnerId: string;
   variant: KantongVariant;
   qtyKantong: number;
+  bonusQty: number;
   tanggalKirim: string;
   jamKirim: string;
 }): Promise<ActionResult<{ salesOrderId: string }>> {
@@ -728,6 +747,10 @@ export async function buatPesananMarketingAction(input: {
     const akunId = String(session.user.id);
 
     if (!input.businessPartnerId) throw new AppError("Mitra belum dipilih.");
+    // Order bonus saja hanya boleh lewat OO.
+    if (input.qtyKantong === 0 && input.bonusQty > 0) {
+      throw new AppError("Pesanan bonus tanpa qty hanya bisa dibuat oleh OO.");
+    }
     // Tidak boleh di masa lalu — dibanding tanggal operasional hari ini
     // (WIB, rollover 14.00, dihitung di server).
     const pesanan = periksaPesanan(input, getBusinessDateISO());
@@ -737,7 +760,13 @@ export async function buatPesananMarketingAction(input: {
     if (!mitra) throw new AppError("Mitra tidak ditemukan.");
     if (mitra.IsSuspended) throw new AppError("Mitra nonaktif — pesanan tidak bisa dibuat.");
 
-    const salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, pesanan, akunId);
+    // Dihitung ulang di server: marketing tidak bisa mengubah bonus.
+    const bonusQty = hitungBonus(pesanan.qtyKantong, await getAturanBonusByBpId(input.businessPartnerId));
+    if (input.bonusQty !== bonusQty) {
+      throw new AppError("Bonus tidak sesuai perhitungan — muat ulang halaman.");
+    }
+
+    const salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, pesanan, bonusQty, akunId);
 
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/pemasaran-app/pemasaran");
