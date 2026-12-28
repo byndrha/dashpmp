@@ -104,6 +104,8 @@ export async function saveVerifiedKunjungan(input: {
   userId: string;
   // Terstruktur, opsional — yang tidak diisi disimpan NULL (juga saat menimpa
   // baris hari yang sama, supaya tidak bercampur dengan kunjungan sebelumnya).
+  // Pengecualian: PemesananSalesOrderID dipertahankan bila tidak diisi, supaya
+  // tautan ke SO yang sudah terbit hari itu tidak hilang.
   jenisKunjungan?: string; // dipisah koma
   hasilPenagihan?: boolean | null;
   jumlahBayar?: number | null;
@@ -111,9 +113,9 @@ export async function saveVerifiedKunjungan(input: {
   fotoBuktiTransferPath?: string | null;
   pemesananSalesOrderId?: string | null;
   catatan?: string | null;
-}): Promise<void> {
+}): Promise<number> {
   const pool = await getPool();
-  await pool
+  const result = await pool
     .request()
     .input("businessPartnerId", sql.VarChar(16), input.businessPartnerId)
     .input("logDate", sql.Date, new Date(input.dateISO))
@@ -148,14 +150,26 @@ export async function saveVerifiedKunjungan(input: {
           JumlahBayar = @jumlahBayar,
           MetodeBayar = @metodeBayar,
           FotoBuktiTransferPath = @fotoBukti,
-          PemesananSalesOrderID = @salesOrderId,
+          PemesananSalesOrderID = COALESCE(@salesOrderId, PemesananSalesOrderID),
           Catatan = @catatan
       WHEN NOT MATCHED THEN
         INSERT (BusinessPartnerID, LogDate, HasilKunjungan, FotoTampakDepanPath, FotoPenagihanPath, Latitude, Longitude, IsTerverifikasi, VerifiedAt, CreatedByUserID,
                 JenisKunjungan, HasilPenagihan, JumlahBayar, MetodeBayar, FotoBuktiTransferPath, PemesananSalesOrderID, Catatan)
         VALUES (@businessPartnerId, @logDate, @hasilKunjungan, @fotoDepan, @fotoPenagihan, @lat, @lng, 1, GETDATE(), @userId,
-                @jenisKunjungan, @hasilPenagihan, @jumlahBayar, @metodeBayar, @fotoBukti, @salesOrderId, @catatan);
+                @jenisKunjungan, @hasilPenagihan, @jumlahBayar, @metodeBayar, @fotoBukti, @salesOrderId, @catatan)
+      OUTPUT inserted.LogID;
     `);
+  return (result.recordset[0] as { LogID: number }).LogID;
+}
+
+// Dipakai setelah SO dari kunjungan terbit (kunjungan disimpan lebih dulu).
+export async function updateVisitLogSalesOrderId(logId: number, salesOrderId: string): Promise<void> {
+  const pool = await getPool();
+  await pool
+    .request()
+    .input("logId", sql.Int, logId)
+    .input("salesOrderId", sql.VarChar(16), salesOrderId)
+    .query(`UPDATE DashboardMarketingVisitLog SET PemesananSalesOrderID = @salesOrderId WHERE LogID = @logId`);
 }
 
 // Semua entri (baik terverifikasi maupun catatan manual) untuk satu mitra,

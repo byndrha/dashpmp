@@ -42,7 +42,19 @@ import type { SalesDayComparisonResult } from "@/lib/queries/sales-overview";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
 import { getMarketingPerformanceTrend, type MarketingPerformanceTrendData } from "@/lib/queries/marketing-performance-trend";
 import { getPangsaPasarTrend, type PangsaPasarTrendData } from "@/lib/queries/pangsa-pasar-trend";
-import { saveVerifiedKunjungan, getVisitLogHistoryForMitra, getLatestVisitLogSnippets } from "@/lib/queries/marketing-visit-log";
+import {
+  saveVerifiedKunjungan,
+  updateVisitLogSalesOrderId,
+  getVisitLogHistoryForMitra,
+  getLatestVisitLogSnippets,
+} from "@/lib/queries/marketing-visit-log";
+import {
+  buildRingkasanKunjungan,
+  periksaHasilKunjungan,
+  periksaPesanan,
+  type HasilKunjunganInput,
+  type PesananKunjungan,
+} from "@/lib/kunjungan-terstruktur";
 import { getAkunNamaMap } from "@/lib/queries/akun";
 import { getBusinessDateISO, resolveBusinessDateTimeWib, shiftDateISO } from "@/lib/business-date";
 import {
@@ -438,14 +450,48 @@ export async function getKunjunganMitraOptionsAction(): Promise<ActionResult<Mit
 
 const KUNJUNGAN_RADIUS_METERS = 100;
 
-export async function confirmKunjunganAction(input: {
+// Terbitkan SO bersumber MARKETING. Input harus sudah lewat periksaPesanan, dan
+// kepemilikan + status aktif mitra sudah dicek pemanggil.
+async function terbitkanSoMarketing(
+  businessPartnerId: string,
+  pesanan: PesananKunjungan,
+  akunId: string
+): Promise<string> {
+  // `tanggalKirim` = label tanggal operasional (rollover 14.00 WIB, seperti di
+  // seluruh aplikasi): jam ≥ 14.00 jatuh di hari kalender sebelumnya, jadi
+  // tanggalOperasionalSo(DueDate) === tanggalKirim. Dihitung tanpa bergantung
+  // zona proses server (resolveBusinessDateTimeWib).
+  const deliveryDateTime = resolveBusinessDateTimeWib(pesanan.tanggalKirim, pesanan.jamKirim);
+
+  const salesOrderId = await createSalesOrderManual({
+    businessPartnerId,
+    variant: pesanan.variant,
+    qtyKantong: pesanan.qtyKantong,
+    bonusQty: 0,
+    deliveryDateTime,
+  });
+  // createSalesOrderManual memakai pool-nya sendiri (tanpa transaksi yang
+  // bisa dibagi), jadi sumber dicatat tepat sesudahnya — pola sama dengan
+  // createPemesanan: bila gagal, SO di-soft-delete agar tidak ada SO
+  // marketing tanpa sumber (tidak akan muncul di "Pesanan saya").
+  try {
+    await catatSumberSo(await getPool(), salesOrderId, "MARKETING", akunId);
+  } catch (err) {
+    await softDeleteSalesOrder(salesOrderId);
+    throw err;
+  }
+  return salesOrderId;
+}
+
+export type ConfirmKunjunganInput = HasilKunjunganInput & {
   businessPartnerId: string;
-  hasilKunjungan: string;
   fotoTampakDepanPath: string;
   fotoPenagihanPath: string;
   latitude: number;
   longitude: number;
-}): Promise<ActionResult<void>> {
+};
+
+export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Promise<ActionResult<void>> {
   return runAction(async () => {
     const session = await requireMarketing();
     // "Hari ini" (LogDate) dihitung SERVER-SIDE via getBusinessDateISO (WIB,
@@ -485,10 +531,26 @@ export async function confirmKunjunganAction(input: {
       );
     }
 
-    await saveVerifiedKunjungan({
+    const hasil = periksaHasilKunjungan(input);
+    // Pesanan diperiksa SEBELUM apa pun disimpan — isian yang salah atau mitra
+    // nonaktif tidak boleh meninggalkan kunjungan "setengah jadi".
+    if (hasil.pemesanan) {
+      hasil.pemesanan = periksaPesanan(hasil.pemesanan, dateISO);
+      const mitra = await getMitraDetail(input.businessPartnerId);
+      if (!mitra) throw new AppError("Mitra tidak ditemukan.");
+      if (mitra.IsSuspended) throw new AppError("Mitra nonaktif — pesanan tidak bisa dibuat.");
+    }
+
+    const logId = await saveVerifiedKunjungan({
       businessPartnerId: input.businessPartnerId,
       dateISO,
-      hasilKunjungan: input.hasilKunjungan,
+      hasilKunjungan: buildRingkasanKunjungan(hasil),
+      jenisKunjungan: hasil.jenisKunjungan.join(","),
+      hasilPenagihan: hasil.hasilPenagihan,
+      jumlahBayar: hasil.jumlahBayar,
+      metodeBayar: hasil.metodeBayar,
+      fotoBuktiTransferPath: hasil.fotoBuktiTransferPath,
+      catatan: hasil.catatan,
       fotoTampakDepanPath: input.fotoTampakDepanPath,
       fotoPenagihanPath: input.fotoPenagihanPath,
       latitude: input.latitude,
@@ -510,6 +572,27 @@ export async function confirmKunjunganAction(input: {
     // and Kinerja Marketing subscribe to and refetch on.
     revalidatePath("/mkesindo/pemasaran-app");
     revalidatePath("/mkesindo/pemasaran-app/pemasaran");
+
+    // SO dibuat SESUDAH kunjungan tersimpan: bila gagal, penagihan + foto +
+    // GPS tetap tercatat, hanya pesanannya yang dilaporkan gagal.
+    if (!hasil.pemesanan) return;
+    let salesOrderId: string;
+    try {
+      salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, hasil.pemesanan, String(session.user.id));
+    } catch (err) {
+      console.error(err);
+      // Pesan non-AppError (mis. error SQL mentah) tidak diteruskan ke klien.
+      const sebab = err instanceof AppError ? err.message : "Terjadi kesalahan tak terduga.";
+      throw new AppError(`Kunjungan tersimpan, tapi pesanan gagal dibuat: ${sebab}`);
+    }
+    revalidatePath("/mkesindo/pemesanan");
+    // SO sudah sah di titik ini — gagal menautkannya tidak boleh dilaporkan
+    // sebagai gagal, supaya marketing tidak membuat pesanan kedua.
+    try {
+      await updateVisitLogSalesOrderId(logId, salesOrderId);
+    } catch (err) {
+      console.error(`Gagal menautkan SO ${salesOrderId} ke kunjungan ${logId}:`, err);
+    }
   });
 }
 
@@ -564,8 +647,6 @@ export interface PesananSayaRow {
   tahap: TahapPesananSaya;
 }
 
-// Batas atas tanggal kirim — mencegah salah ketik tahun/bulan.
-const PESANAN_MAKS_HARI_KE_DEPAN = 30;
 const PESANAN_SAYA_HARI = 30;
 
 // Harga info per varian (PriceLevel mitra) untuk sheet "Buat Pesanan" —
@@ -604,59 +685,16 @@ export async function buatPesananMarketingAction(input: {
     const akunId = String(session.user.id);
 
     if (!input.businessPartnerId) throw new AppError("Mitra belum dipilih.");
-    if (input.variant !== "10kg" && input.variant !== "5kg") throw new AppError("Varian kantong tidak valid.");
-    const qty = Number(input.qtyKantong);
-    if (!Number.isInteger(qty) || qty <= 0) throw new AppError("Qty harus bilangan bulat lebih dari 0.");
-    if (qty > 100000) throw new AppError("Qty terlalu besar.");
-    const tanggal = String(input.tanggalKirim ?? "");
-    const jam = String(input.jamKirim ?? "");
-    const cekTanggal = new Date(`${tanggal}T00:00:00Z`);
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(tanggal) ||
-      Number.isNaN(cekTanggal.getTime()) ||
-      cekTanggal.toISOString().slice(0, 10) !== tanggal
-    ) {
-      throw new AppError("Tanggal kirim tidak valid.");
-    }
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(jam)) throw new AppError("Jam kirim tidak valid.");
-
     // Tidak boleh di masa lalu — dibanding tanggal operasional hari ini
-    // (WIB, rollover 14.00, dihitung di server). Toleransi hari ini: jam
-    // berapa pun pada tanggal hari ini tetap diterima.
-    const hariIni = getBusinessDateISO();
-    if (tanggal < hariIni) throw new AppError("Tanggal kirim tidak boleh sebelum hari ini.");
-    if (tanggal > shiftDateISO(hariIni, PESANAN_MAKS_HARI_KE_DEPAN)) {
-      throw new AppError(`Tanggal kirim paling jauh ${PESANAN_MAKS_HARI_KE_DEPAN} hari ke depan.`);
-    }
+    // (WIB, rollover 14.00, dihitung di server).
+    const pesanan = periksaPesanan(input, getBusinessDateISO());
 
     await pastikanBolehLihatMitra(session.user, input.businessPartnerId);
     const mitra = await getMitraDetail(input.businessPartnerId);
     if (!mitra) throw new AppError("Mitra tidak ditemukan.");
     if (mitra.IsSuspended) throw new AppError("Mitra nonaktif — pesanan tidak bisa dibuat.");
 
-    // `tanggal` = label tanggal operasional (rollover 14.00 WIB, seperti di
-    // seluruh aplikasi): jam ≥ 14.00 jatuh di hari kalender sebelumnya, jadi
-    // tanggalOperasionalSo(DueDate) === tanggal. Dihitung tanpa bergantung
-    // zona proses server (resolveBusinessDateTimeWib).
-    const deliveryDateTime = resolveBusinessDateTimeWib(tanggal, jam);
-
-    const salesOrderId = await createSalesOrderManual({
-      businessPartnerId: input.businessPartnerId,
-      variant: input.variant,
-      qtyKantong: qty,
-      bonusQty: 0,
-      deliveryDateTime,
-    });
-    // createSalesOrderManual memakai pool-nya sendiri (tanpa transaksi yang
-    // bisa dibagi), jadi sumber dicatat tepat sesudahnya — pola sama dengan
-    // createPemesanan: bila gagal, SO di-soft-delete agar tidak ada SO
-    // marketing tanpa sumber (tidak akan muncul di "Pesanan saya").
-    try {
-      await catatSumberSo(await getPool(), salesOrderId, "MARKETING", akunId);
-    } catch (err) {
-      await softDeleteSalesOrder(salesOrderId);
-      throw err;
-    }
+    const salesOrderId = await terbitkanSoMarketing(input.businessPartnerId, pesanan, akunId);
 
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/pemasaran-app/pemasaran");
