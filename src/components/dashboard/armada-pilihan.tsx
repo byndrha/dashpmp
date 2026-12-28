@@ -160,8 +160,14 @@ export function ArmadaPilihan({
 }) {
   const terpilih = armadaList.find((a) => String(a.ArmadaID) === value) ?? null;
   const infoTerpilih = terpilih ? infoKapasitas(terpilih, ketersediaan.get(terpilih.ArmadaID), candidateQty) : null;
-  // Tersedia duluan; selama data belum dimuat (Map kosong) urut nama.
-  const terurut = sortArmadaByKetersediaan(armadaList, ketersediaan, candidateQty);
+  // Tersedia duluan; selama data belum dimuat (Map kosong) urut nama. Tanpa
+  // jam kirim, data batch yang ada milik "sekarang" — tidak dipakai mengurutkan,
+  // hanya status operasional.
+  const terurut = sortArmadaByKetersediaan(
+    armadaList,
+    tanpaWaktu ? new Map([...ketersediaan].map(([id, k]) => [id, { ...k, batch: null }])) : ketersediaan,
+    tanpaWaktu ? 0 : candidateQty
+  );
 
   return (
     <div className="flex flex-col gap-1.5">
