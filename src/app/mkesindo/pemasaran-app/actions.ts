@@ -10,7 +10,13 @@ import {
   type MarketingScopeAllMitra,
 } from "@/lib/queries/marketing-performance";
 import { getPemasaranWilayahDelivery, type PemasaranWilayahDeliveryRow } from "@/lib/queries/pemasaran-wilayah-delivery";
-import { getPengajuanList, createPengajuan, type PengajuanRow, type PengajuanInput } from "@/lib/queries/mitra-pengajuan";
+import {
+  getPengajuanList,
+  createPengajuan,
+  createPengajuanDariKunjungan,
+  type PengajuanRow,
+  type PengajuanInput,
+} from "@/lib/queries/mitra-pengajuan";
 import {
   getMitraList,
   getMitraDetail,
@@ -293,9 +299,8 @@ export async function tambahKompetitorAction(bisnis: BisnisKompetitor, nama: str
   });
 }
 
-// Validasi ulang posisi GPS dari client (jangan percaya client): koordinat
-// finit & dalam rentang, bukan 0,0 (GPS belum dapat fix), akurasi ≤ 50 m.
-function validasiPosisiGps(latitude: number, longitude: number, akurasiM: number): void {
+// Koordinat dari client: finit & dalam rentang, bukan 0,0 (GPS belum dapat fix).
+function validasiKoordinat(latitude: number, longitude: number): void {
   if (
     typeof latitude !== "number" ||
     typeof longitude !== "number" ||
@@ -307,6 +312,12 @@ function validasiPosisiGps(latitude: number, longitude: number, akurasiM: number
   ) {
     throw new AppError("Posisi GPS tidak valid. Coba ambil ulang posisi Anda.");
   }
+}
+
+// Validasi ulang posisi GPS dari client (jangan percaya client): koordinat
+// sah dan akurasi ≤ 50 m.
+function validasiPosisiGps(latitude: number, longitude: number, akurasiM: number): void {
+  validasiKoordinat(latitude, longitude);
   if (!gpsCukupAkurat(akurasiM)) {
     throw new AppError(`Akurasi GPS kurang baik (harus ±${AKURASI_MAKS_M} m atau lebih baik). Coba lagi di tempat terbuka.`);
   }
@@ -490,11 +501,54 @@ export type ConfirmKunjunganInput = HasilKunjunganInput & {
   fotoPenagihanPath: string;
   latitude: number;
   longitude: number;
+  // Terisi = calon mitra yang belum terdaftar (businessPartnerId diabaikan).
+  mitraBaru?: {
+    nama: string;
+    noHP?: string;
+  };
 };
+
+// Kunjungan ke calon mitra: belum ada BusinessPartnerID maupun pin, jadi tanpa
+// cek roster/jarak, tanpa VisitLog dan SO — hanya pengajuan mitra untuk
+// disetujui admin. Batas panjang mengikuti kolom DashboardMitraPengajuan.
+async function ajukanMitraBaruDariKunjungan(
+  input: ConfirmKunjunganInput,
+  mitraBaru: NonNullable<ConfirmKunjunganInput["mitraBaru"]>,
+  marketingUserId: string
+): Promise<void> {
+  const namaCalon = String(mitraBaru.nama ?? "").trim();
+  if (!namaCalon) throw new AppError("Nama calon mitra wajib diisi.");
+  if (namaCalon.length > 128) throw new AppError("Nama calon mitra maksimal 128 karakter.");
+  const noHP = String(mitraBaru.noHP ?? "").trim();
+  if (noHP.length > 50) throw new AppError("No. HP maksimal 50 karakter.");
+  validasiKoordinat(input.latitude, input.longitude);
+  if ([input.fotoTampakDepanPath, input.fotoPenagihanPath].some((path) => (path?.length ?? 0) > 512)) {
+    throw new AppError("Path foto tidak valid.");
+  }
+  const hasil = periksaHasilKunjungan(input);
+
+  await createPengajuanDariKunjungan(
+    {
+      namaCalon,
+      noHP: noHP || null,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      fotoDepanPath: input.fotoTampakDepanPath,
+      fotoPenagihanPath: input.fotoPenagihanPath,
+      subJenisLainnya: hasil.subJenisLainnya?.join(","),
+      catatanKunjungan: hasil.catatan,
+    },
+    marketingUserId
+  );
+}
 
 export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Promise<ActionResult<void>> {
   return runAction(async () => {
     const session = await requireMarketing();
+    if (input.mitraBaru) {
+      await ajukanMitraBaruDariKunjungan(input, input.mitraBaru, session.user.id);
+      return;
+    }
     // "Hari ini" (LogDate) dihitung SERVER-SIDE via getBusinessDateISO (WIB,
     // rollover 14:00 — konvensi "today" yang sama persis dipakai
     // getMarketingPerformance()'s todayISO), bukan dari input client seperti
@@ -549,6 +603,7 @@ export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Prom
           metodeBayar: hasil.metodeBayar,
           fotoBuktiTransferPath: hasil.fotoBuktiTransferPath,
           catatan: hasil.catatan,
+          subJenisLainnya: hasil.subJenisLainnya?.join(","),
           fotoTampakDepanPath: input.fotoTampakDepanPath,
           fotoPenagihanPath: input.fotoPenagihanPath,
           latitude: input.latitude,
