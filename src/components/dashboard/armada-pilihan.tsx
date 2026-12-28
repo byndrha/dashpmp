@@ -5,9 +5,11 @@
 // (tersedia / dalam pengiriman / ...), kapasitas total, dan sisa kapasitas
 // kantong pada keberangkatan (batch) di jam pengiriman yang dipilih.
 // Kapasitas penuh HANYA diperingatkan — armada tetap bisa dipilih.
+import { Fragment } from "react";
 import { AlertTriangle, Truck } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { sortArmadaByKetersediaan, type GrupArmada } from "@/lib/armada-sort";
 import type { ArmadaRow } from "@/lib/queries/armada";
 import type { ArmadaKetersediaan, ArmadaOperationalStatus } from "@/lib/queries/pengiriman-jadwal";
 
@@ -84,6 +86,19 @@ function Foto({ armada, kecil }: { armada: ArmadaRow; kecil?: boolean }) {
   );
 }
 
+const LABEL_GRUP: Record<GrupArmada, string> = {
+  tersedia: "Tersedia",
+  penuh: "Kapasitas penuh",
+  dipakai: "Sedang dipakai",
+  nonaktif: "Tidak beroperasi",
+};
+
+// Pemisah antar grup di daftar — sengaja bukan SelectItem, jadi tidak bisa
+// disorot atau dipilih.
+function LabelGrup({ grup }: { grup: GrupArmada }) {
+  return <div className="px-1 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">{LABEL_GRUP[grup]}</div>;
+}
+
 function BarisKapasitas({ info, candidateQty, memuat }: { info: InfoKapasitas; candidateQty: number; memuat: boolean }) {
   if (info.maks == null) return <span className="text-muted-foreground">Kapasitas belum diatur</span>;
   const persen = Math.min(100, ((info.terisi + candidateQty) / info.maks) * 100);
@@ -145,6 +160,8 @@ export function ArmadaPilihan({
 }) {
   const terpilih = armadaList.find((a) => String(a.ArmadaID) === value) ?? null;
   const infoTerpilih = terpilih ? infoKapasitas(terpilih, ketersediaan.get(terpilih.ArmadaID), candidateQty) : null;
+  // Tersedia duluan; selama data belum dimuat (Map kosong) urut nama.
+  const terurut = sortArmadaByKetersediaan(armadaList, ketersediaan, candidateQty);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -168,79 +185,81 @@ export function ArmadaPilihan({
             tidak melebihi dialog Buat Pemesanan. alignItemWithTrigger=false:
             daftar muncul di bawah pemicu, tidak menimpa isian di atasnya. */}
         <SelectContent alignItemWithTrigger={false} className="p-1">
-          {armadaList.map((a) => {
+          {terurut.map(({ armada: a, grup }, i) => {
             const k = ketersediaan.get(a.ArmadaID);
             const info = infoKapasitas(a, k, candidateQty);
             const op = labelOperasional(k?.operasional);
             return (
               // Armada yang kondisinya bukan "Baik" tetap tidak bisa dipilih
               // (aturan lama); kapasitas penuh TIDAK menonaktifkan pilihan.
-              <SelectItem
-                key={a.ArmadaID}
-                value={String(a.ArmadaID)}
-                disabled={a.Status !== "Baik"}
-                className="mb-1 overflow-hidden border py-2 pl-2.5 whitespace-normal last:mb-0 focus:ring-2 focus:ring-primary data-[selected]:ring-2 data-[selected]:ring-primary/60"
-              >
-                {/* Foto armada sebagai latar di ±60% sisi kanan: mode cover di
-                    area itu = sedikit zoom (tidak terlalu dekat, tidak utuh),
-                    dengan fade-out ke kiri lewat mask gradasi supaya foto
-                    menyatu dengan latar kartu di area teks. */}
-                {a.FotoPath && (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-y-0 right-0 w-[62%] bg-cover bg-center [mask-image:linear-gradient(to_right,transparent,black_55%)]"
-                    style={{ backgroundImage: `url(${JSON.stringify(a.FotoPath)})` }}
-                  />
-                )}
-                {/* Tanpa foto: ikon truk besar di sisi kanan sebagai pengganti,
-                    di tempat yang sama dengan foto, dengan fade yang sama. */}
-                {!a.FotoPath && (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-y-0 right-0 flex w-[38%] items-center justify-center text-muted-foreground/40"
-                  >
-                    <Truck className="size-12" strokeWidth={1.4} />
-                  </span>
-                )}
-                <span className="relative flex w-full min-w-0 items-start gap-2.5 whitespace-normal">
-                  <span className="flex min-w-0 flex-1 flex-col gap-1 text-xs">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold">{a.Nama}</span>
-                      {a.PlatNomor && <Plat nomor={a.PlatNomor} />}
+              <Fragment key={a.ArmadaID}>
+                {grup !== terurut[i - 1]?.grup && <LabelGrup grup={grup} />}
+                <SelectItem
+                  value={String(a.ArmadaID)}
+                  disabled={a.Status !== "Baik"}
+                  className="mb-1 overflow-hidden border py-2 pl-2.5 whitespace-normal last:mb-0 focus:ring-2 focus:ring-primary data-[selected]:ring-2 data-[selected]:ring-primary/60"
+                >
+                  {/* Foto armada sebagai latar di ±60% sisi kanan: mode cover di
+                      area itu = sedikit zoom (tidak terlalu dekat, tidak utuh),
+                      dengan fade-out ke kiri lewat mask gradasi supaya foto
+                      menyatu dengan latar kartu di area teks. */}
+                  {a.FotoPath && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0 right-0 w-[62%] bg-cover bg-center [mask-image:linear-gradient(to_right,transparent,black_55%)]"
+                      style={{ backgroundImage: `url(${JSON.stringify(a.FotoPath)})` }}
+                    />
+                  )}
+                  {/* Tanpa foto: ikon truk besar di sisi kanan sebagai pengganti,
+                      di tempat yang sama dengan foto, dengan fade yang sama. */}
+                  {!a.FotoPath && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0 right-0 flex w-[38%] items-center justify-center text-muted-foreground/40"
+                    >
+                      <Truck className="size-12" strokeWidth={1.4} />
                     </span>
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium", KONDISI_KELAS[a.Status])}>{a.Status}</span>
-                      <span className={cn("truncate text-[11px] font-medium", memuat ? "text-muted-foreground" : op.kelas)}>
-                        {memuat && !k ? "Memuat status…" : op.teks}
+                  )}
+                  <span className="relative flex w-full min-w-0 items-start gap-2.5 whitespace-normal">
+                    <span className="flex min-w-0 flex-1 flex-col gap-1 text-xs">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold">{a.Nama}</span>
+                        {a.PlatNomor && <Plat nomor={a.PlatNomor} />}
                       </span>
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {tanpaWaktu ? (
-                        <span className="flex flex-col gap-0.5">
-                          <span>
-                            Kapasitas{" "}
-                            <span className="font-semibold text-foreground">
-                              {a.KapasitasMaks != null ? a.KapasitasMaks.toLocaleString("id-ID") : "-"}
-                            </span>{" "}
-                            kantong
-                          </span>
-                          <span>Isi tanggal & jam kirim untuk melihat sisa</span>
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium", KONDISI_KELAS[a.Status])}>{a.Status}</span>
+                        <span className={cn("truncate text-[11px] font-medium", memuat ? "text-muted-foreground" : op.kelas)}>
+                          {memuat && !k ? "Memuat status…" : op.teks}
                         </span>
-                      ) : (
-                        <BarisKapasitas info={info} candidateQty={candidateQty} memuat={memuat && !k} />
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {tanpaWaktu ? (
+                          <span className="flex flex-col gap-0.5">
+                            <span>
+                              Kapasitas{" "}
+                              <span className="font-semibold text-foreground">
+                                {a.KapasitasMaks != null ? a.KapasitasMaks.toLocaleString("id-ID") : "-"}
+                              </span>{" "}
+                              kantong
+                            </span>
+                            <span>Isi tanggal & jam kirim untuk melihat sisa</span>
+                          </span>
+                        ) : (
+                          <BarisKapasitas info={info} candidateQty={candidateQty} memuat={memuat && !k} />
+                        )}
+                      </span>
+                      {!memuat && !tanpaWaktu && (info.melebihi || info.bentrokTerbit) && (
+                        <span className="flex items-center gap-1 text-[11px] font-medium text-destructive">
+                          <AlertTriangle className="size-3 shrink-0" />
+                          {info.bentrokTerbit
+                            ? "Batch di jam ini sudah berangkat"
+                            : `Penuh — pesanan ini melebihi ${(info.terisi + candidateQty - (info.maks ?? 0)).toLocaleString("id-ID")} kantong`}
+                        </span>
                       )}
                     </span>
-                    {!memuat && !tanpaWaktu && (info.melebihi || info.bentrokTerbit) && (
-                      <span className="flex items-center gap-1 text-[11px] font-medium text-destructive">
-                        <AlertTriangle className="size-3 shrink-0" />
-                        {info.bentrokTerbit
-                          ? "Batch di jam ini sudah berangkat"
-                          : `Penuh — pesanan ini melebihi ${(info.terisi + candidateQty - (info.maks ?? 0)).toLocaleString("id-ID")} kantong`}
-                      </span>
-                    )}
                   </span>
-                </span>
-              </SelectItem>
+                </SelectItem>
+              </Fragment>
             );
           })}
         </SelectContent>
