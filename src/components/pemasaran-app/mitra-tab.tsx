@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { History, Loader2, Pencil, Plus, Search } from "lucide-react";
+import { History, Loader2, Pencil, Search } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -115,9 +115,6 @@ export function MitraTab() {
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">{mitra.length} mitra terdaftar</p>
         <div className="flex items-center gap-1.5">
-          <Button size="sm" render={<Link href="/mkesindo/pemasaran-app/pengajuan/baru" />} className="gap-1.5">
-            <Plus className="size-3.5" /> Ajukan Mitra
-          </Button>
           <Button size="icon" variant="outline" onClick={() => setRiwayatOpen(true)} title="Riwayat Pengajuan">
             <History className="size-4" />
           </Button>

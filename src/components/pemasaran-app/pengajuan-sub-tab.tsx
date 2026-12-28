@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import dynamic from "next/dynamic";
-import { Loader2, Plus } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FotoThumbnail } from "@/components/produksi/foto-thumbnail";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { formatDate, formatRupiah, formatTime } from "@/lib/format";
@@ -25,6 +25,11 @@ const MitraLocationMap = dynamic(
   () => import("@/components/dashboard/mitra-location-map").then((m) => m.MitraLocationMap),
   { ssr: false, loading: () => <Skeleton className="h-[260px] w-full rounded-lg" /> }
 );
+
+const LABEL_SUB_JENIS: Record<string, string> = {
+  PEMBINAAN: "Pembinaan",
+  ESKALASI: "Eskalasi",
+};
 
 const STATUS_VARIANT: Record<PengajuanStatus, "default" | "outline" | "destructive"> = {
   Menunggu: "outline",
@@ -74,9 +79,9 @@ export function PengajuanSubTab() {
 
   return (
     <div className="flex flex-col gap-2 p-4">
-      <Button render={<Link href="/mkesindo/pemasaran-app/pengajuan/baru" />} className="w-full gap-1.5">
-        <Plus className="size-4" /> Pengajuan Baru
-      </Button>
+      <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+        Untuk mengajukan mitra baru, gunakan tombol Tambah Kunjungan (+) lalu pilih &quot;Mitra Baru&quot;.
+      </p>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {!rows && !error && (
@@ -106,6 +111,13 @@ export function PengajuanSubTab() {
                       {partnerType}
                     </Badge>
                   )}
+                  {r.SubJenisLainnya?.split(",")
+                    .filter(Boolean)
+                    .map((s) => (
+                      <Badge key={s} variant="outline" className="text-[10px]">
+                        {LABEL_SUB_JENIS[s] ?? s}
+                      </Badge>
+                    ))}
                   {r.QtyKantong != null && (
                     <Badge variant="secondary" className="text-[10px]">
                       Potensial
@@ -130,6 +142,16 @@ export function PengajuanSubTab() {
               <p className="text-xs text-muted-foreground">
                 {r.QtyKantong != null ? `${r.QtyKantong.toLocaleString("id-ID")} kantong` : "-"} · {harga}
               </p>
+              {r.CatatanKunjungan?.trim() && (
+                <p className="text-xs whitespace-pre-wrap text-muted-foreground">Catatan: {r.CatatanKunjungan}</p>
+              )}
+              {(r.FotoDepanPath || r.FotoPenagihanPath) && (
+                // Klik foto (dan dialog pratinjaunya) tidak boleh ikut membuka peta kartu.
+                <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                  {r.FotoDepanPath && <FotoThumbnail path={r.FotoDepanPath} alt="Tampak depan" size={64} />}
+                  {r.FotoPenagihanPath && <FotoThumbnail path={r.FotoPenagihanPath} alt="Penagihan/penawaran" size={64} />}
+                </div>
+              )}
               {r.Status !== "Menunggu" && (r.Keterangan ?? r.CatatanTolak) && (
                 <p
                   className={cn(

@@ -14,7 +14,12 @@ function formatDateLong(dateISO: string): string {
 const LABEL_JENIS: Record<string, string> = {
   PENAGIHAN: "Penagihan",
   PEMESANAN: "Pemesanan",
-  MAINTENANCE: "Maintenance",
+  LAINNYA: "Lainnya",
+  MAINTENANCE: "Pembinaan", // backward compat
+};
+const LABEL_SUB_JENIS: Record<string, string> = {
+  PEMBINAAN: "Pembinaan",
+  ESKALASI: "Eskalasi",
 };
 
 // Hanya untuk baris terstruktur (JenisKunjungan terisi). Varian, qty, dan
@@ -22,15 +27,23 @@ const LABEL_JENIS: Record<string, string> = {
 // "Pesanan ..." di HasilKunjungan (lihat buildRingkasanKunjungan).
 function RincianKunjungan({ entry: e }: { entry: VisitLogHistoryEntry }) {
   const jenis = (e.JenisKunjungan ?? "").split(",").filter(Boolean);
+  // LAINNYA (dan MAINTENANCE, data lama) tidak tampil sendiri -- diganti chip
+  // sub-jenisnya. Tanpa sub-jenis tersimpan dibaca sebagai Pembinaan.
+  const adaLainnya = jenis.some((j) => j === "LAINNYA" || j === "MAINTENANCE");
+  const subJenis = (e.SubJenisLainnya ?? "").split(",").filter(Boolean);
+  const chips = [
+    ...jenis.filter((j) => j !== "LAINNYA" && j !== "MAINTENANCE").map((j) => LABEL_JENIS[j] ?? j),
+    ...(adaLainnya ? (subJenis.length ? subJenis : ["PEMBINAAN"]).map((s) => LABEL_SUB_JENIS[s] ?? s) : []),
+  ];
   const pesanan = e.HasilKunjungan?.split(" | ").find((bagian) => bagian.startsWith("Pesanan"));
   const pesananGagal = pesanan?.startsWith("Pesanan GAGAL") ?? false;
 
   return (
     <div className="mt-2 flex flex-col gap-1.5 text-xs">
       <div className="flex flex-wrap gap-1">
-        {jenis.map((j) => (
-          <span key={j} className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium">
-            {LABEL_JENIS[j] ?? j}
+        {chips.map((label) => (
+          <span key={label} className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium">
+            {label}
           </span>
         ))}
       </div>
