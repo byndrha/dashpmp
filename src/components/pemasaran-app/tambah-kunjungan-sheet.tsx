@@ -488,9 +488,13 @@ export function TambahKunjunganSheet() {
   useEffect(() => {
     if (!mitraButuhHarga || harga.untuk === mitraButuhHarga) return;
     let batal = false;
-    getHargaPesananMitraAction(mitraButuhHarga).then((res) => {
-      if (!batal) setHarga({ untuk: mitraButuhHarga, data: res.success ? res.data : null, gagal: !res.success });
-    });
+    getHargaPesananMitraAction(mitraButuhHarga)
+      .then((res) => {
+        if (!batal) setHarga({ untuk: mitraButuhHarga, data: res.success ? res.data : null, gagal: !res.success });
+      })
+      .catch(() => {
+        if (!batal) setHarga({ untuk: mitraButuhHarga, data: null, gagal: true });
+      });
     return () => {
       batal = true;
     };
