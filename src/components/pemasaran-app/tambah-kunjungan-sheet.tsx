@@ -45,8 +45,10 @@ import { getBusinessDateISO, getWibTimeHHmm, resolveBusinessDateTimeWib, shiftDa
 import {
   JENIS_KUNJUNGAN,
   PESANAN_MAKS_HARI_KE_DEPAN,
+  SUB_JENIS_LAINNYA,
   type JenisKunjungan,
   type MetodeBayar,
+  type SubJenisLainnya,
 } from "@/lib/kunjungan-terstruktur";
 import type { KantongVariant } from "@/lib/queries/sales-order";
 
@@ -55,8 +57,15 @@ const RADIUS_METERS = RADIUS_TIBA_M;
 const LABEL_JENIS: Record<JenisKunjungan, string> = {
   PENAGIHAN: "Penagihan",
   PEMESANAN: "Pemesanan",
-  MAINTENANCE: "Maintenance",
+  LAINNYA: "Lainnya",
 };
+const LABEL_SUB_JENIS: Record<SubJenisLainnya, string> = {
+  PEMBINAAN: "Pembinaan",
+  ESKALASI: "Eskalasi",
+};
+// Calon mitra belum punya BusinessPartnerID; fotonya dikumpulkan di folder ini
+// (route upload mewajibkan isian businessPartnerId).
+const FOLDER_FOTO_MITRA_BARU = "mitra-baru";
 const LABEL_METODE: Record<MetodeBayar, string> = { TUNAI: "Tunai", TRANSFER: "Transfer" };
 const VARIAN: { key: KantongVariant; label: string }[] = [
   { key: "10kg", label: "10 KG" },
@@ -318,6 +327,10 @@ export function TambahKunjunganSheet() {
   const [open, setOpen] = useState(false);
   const [mitraOptions, setMitraOptions] = useState<MitraRow[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Mode calon mitra yang belum terdaftar — dikirim sebagai pengajuan mitra.
+  const [modeMitraBaru, setModeMitraBaru] = useState(false);
+  const [namaMitraBaru, setNamaMitraBaru] = useState("");
+  const [noHPMitraBaru, setNoHPMitraBaru] = useState("");
   // Pin utama yang BERHASIL disimpan/diperbarui sesi ini (pasang titik via
   // GPS, atau pembetulan titik saat kunjungan) — belum refresh mitraOptions.
   const [savedPin, setSavedPin] = useState<{ lat: number; lng: number } | null>(null);
@@ -332,6 +345,7 @@ export function TambahKunjunganSheet() {
   const [fotoDepan, setFotoDepan] = useState<File | null>(null);
   const [fotoPenagihan, setFotoPenagihan] = useState<File | null>(null);
   const [jenisKunjungan, setJenisKunjungan] = useState<Set<JenisKunjungan>>(new Set());
+  const [subJenisLainnya, setSubJenisLainnya] = useState<Set<SubJenisLainnya>>(new Set());
   // Penagihan
   const [hasilPenagihan, setHasilPenagihan] = useState<boolean | null>(null);
   const [jumlahBayar, setJumlahBayar] = useState("");
@@ -370,6 +384,7 @@ export function TambahKunjunganSheet() {
     setFotoDepan(null);
     setFotoPenagihan(null);
     setJenisKunjungan(new Set());
+    setSubJenisLainnya(new Set());
     setHasilPenagihan(null);
     setJumlahBayar("");
     setMetodeBayar("TUNAI");
@@ -394,7 +409,19 @@ export function TambahKunjunganSheet() {
 
   function resetState() {
     setSelectedId(null);
+    setModeMitraBaru(false);
+    setNamaMitraBaru("");
+    setNoHPMitraBaru("");
     resetStateMitra();
+  }
+
+  // Masuk/keluar mode Mitra Baru selalu mulai dari formulir kosong. Calon mitra
+  // hanya bisa berjenis Lainnya (belum ada piutang maupun harga).
+  function handleModeMitraBaru(aktif: boolean) {
+    resetState();
+    if (!aktif) return;
+    setModeMitraBaru(true);
+    setJenisKunjungan(new Set(["LAINNYA"]));
   }
 
   function handleOpenChange(next: boolean) {
@@ -441,8 +468,9 @@ export function TambahKunjunganSheet() {
   const mitraLng = pinTampil?.lng ?? null;
 
   const distanceMeters = terdekat?.jarakMeter ?? null;
-  const withinRadius = distanceMeters != null && distanceMeters <= RADIUS_METERS;
   const gpsPinAkurat = gpsPin != null && gpsCukupAkurat(gpsPin.akurasiM);
+  // Calon mitra belum punya pin untuk dibandingkan: cukup GPS yang akurat.
+  const withinRadius = modeMitraBaru ? gpsPinAkurat : distanceMeters != null && distanceMeters <= RADIUS_METERS;
   const marketingGpsAkurat = gpsCukupAkurat(marketingAkurasiM);
   const gpsTidakDidukung = typeof navigator !== "undefined" && !("geolocation" in navigator);
 
@@ -473,15 +501,16 @@ export function TambahKunjunganSheet() {
     );
   }
 
-  // Sekali per mitra terpilih yang butuh titik: minta GPS marketing saat ini
-  // supaya akurasinya sudah tampil sebelum tombol "Pakai posisi saya" ditekan.
+  // Sekali per mitra terpilih yang butuh titik (atau sekali per mode Mitra
+  // Baru): minta GPS marketing saat ini supaya akurasinya langsung tampil.
   // setState hanya di callback geolocation (asinkron).
+  const butuhGps = needsPin || modeMitraBaru;
   useEffect(() => {
-    if (!needsPin || pinGeoRequestedRef.current) return;
+    if (!butuhGps || pinGeoRequestedRef.current) return;
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) return;
     pinGeoRequestedRef.current = true;
     mintaPosisiPin();
-  }, [needsPin]);
+  }, [butuhGps]);
 
   // Harga hanya dimuat bila bagian Pemesanan dibuka.
   const mitraButuhHarga = jenisKunjungan.has("PEMESANAN") ? selectedId : null;
@@ -504,6 +533,15 @@ export function TambahKunjunganSheet() {
     setJenisKunjungan((prev) => {
       const next = new Set(prev);
       if (!next.delete(jenis)) next.add(jenis);
+      return next;
+    });
+    if (jenis === "LAINNYA" && jenisKunjungan.has(jenis)) setSubJenisLainnya(new Set());
+  }
+
+  function toggleSubJenis(subJenis: SubJenisLainnya) {
+    setSubJenisLainnya((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(subJenis)) next.add(subJenis);
       return next;
     });
   }
@@ -609,7 +647,7 @@ export function TambahKunjunganSheet() {
   async function uploadPhoto(file: File, slot: "depan" | "penagihan" | "bukti-transfer"): Promise<string> {
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("businessPartnerId", selectedMitra!.BusinessPartnerID);
+    formData.append("businessPartnerId", modeMitraBaru ? FOLDER_FOTO_MITRA_BARU : selectedMitra!.BusinessPartnerID);
     formData.append("slot", slot);
     const res = await fetch("/api/mkesindo/upload/marketing-kunjungan", { method: "POST", body: formData });
     const data = await res.json();
@@ -619,6 +657,7 @@ export function TambahKunjunganSheet() {
 
   const adaPenagihan = jenisKunjungan.has("PENAGIHAN");
   const adaPemesanan = jenisKunjungan.has("PEMESANAN");
+  const adaLainnya = jenisKunjungan.has("LAINNYA");
 
   const jumlahAngka = Number(jumlahBayar);
   const jumlahValid = Number.isFinite(jumlahAngka) && jumlahAngka > 0 && jumlahAngka <= 1e12;
@@ -644,11 +683,13 @@ export function TambahKunjunganSheet() {
 
   const canConfirm =
     withinRadius &&
+    (modeMitraBaru ? !!namaMitraBaru.trim() : !!selectedMitra) &&
     !!fotoDepan &&
     !!fotoPenagihan &&
     jenisKunjungan.size > 0 &&
     (!adaPenagihan || penagihanValid) &&
-    (!adaPemesanan || pesananValid);
+    (!adaPemesanan || pesananValid) &&
+    (!adaLainnya || subJenisLainnya.size > 0);
 
   // Tutup sheet setelah kunjungan tersimpan di server.
   function selesaiKunjungan() {
@@ -661,7 +702,9 @@ export function TambahKunjunganSheet() {
   }
 
   function handleConfirm() {
-    if (!canConfirm || !selectedMitra || !marketingPosition || !fotoDepan || !fotoPenagihan) return;
+    // Calon mitra memakai GPS single-shot; mitra terdaftar memakai posisi di peta rute.
+    const posisi: [number, number] | null = modeMitraBaru ? (gpsPin ? [gpsPin.lat, gpsPin.lng] : null) : marketingPosition;
+    if (!canConfirm || !posisi || !fotoDepan || !fotoPenagihan) return;
     setConfirmError(null);
     const berhasilMenagih = adaPenagihan && hasilPenagihan === true;
     const buktiTransfer = berhasilMenagih && metodeBayar === "TRANSFER" ? fotoBuktiTransfer : null;
@@ -676,8 +719,12 @@ export function TambahKunjunganSheet() {
         // confirmKunjunganAction lewat getBusinessDateISO() (WIB-aware),
         // bukan dari jam device client (final review Finding 3).
         const result = await confirmKunjunganAction({
-          businessPartnerId: selectedMitra.BusinessPartnerID,
+          businessPartnerId: modeMitraBaru ? "" : selectedMitra!.BusinessPartnerID,
+          mitraBaru: modeMitraBaru
+            ? { nama: namaMitraBaru.trim(), noHP: noHPMitraBaru.trim() || undefined }
+            : undefined,
           jenisKunjungan: JENIS_KUNJUNGAN.filter((j) => jenisKunjungan.has(j)),
+          subJenisLainnya: adaLainnya ? [...subJenisLainnya] : undefined,
           hasilPenagihan: adaPenagihan ? (hasilPenagihan ?? undefined) : undefined,
           jumlahBayar: berhasilMenagih ? jumlahAngka : undefined,
           metodeBayar: berhasilMenagih ? metodeBayar : undefined,
@@ -686,8 +733,8 @@ export function TambahKunjunganSheet() {
           catatan: catatan.trim() || undefined,
           fotoTampakDepanPath,
           fotoPenagihanPath,
-          latitude: marketingPosition[0],
-          longitude: marketingPosition[1],
+          latitude: posisi[0],
+          longitude: posisi[1],
         });
         if (!result.success) {
           // Sukses sebagian: kunjungan sudah tersimpan, hanya pesanannya gagal.
@@ -700,7 +747,11 @@ export function TambahKunjunganSheet() {
           return;
         }
         toast.success(
-          adaPemesanan ? "Kunjungan dikonfirmasi dan pesanan dibuat." : "Kunjungan berhasil dikonfirmasi."
+          modeMitraBaru
+            ? "Pengajuan mitra baru terkirim, menunggu persetujuan admin."
+            : adaPemesanan
+              ? "Kunjungan dikonfirmasi dan pesanan dibuat."
+              : "Kunjungan berhasil dikonfirmasi."
         );
         selesaiKunjungan();
       } catch (err) {
@@ -734,17 +785,71 @@ export function TambahKunjunganSheet() {
 
           <div className="flex-1 overflow-y-auto p-4">
             <div className="flex flex-col gap-4">
-              <MitraSelector
-                mitraOptions={mitraOptions}
-                selectedMitra={selectedMitra}
-                onSelect={handleSelectMitra}
-                onChangeMitra={handleChangeMitra}
-              />
+              {modeMitraBaru ? (
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium">Mitra Baru</p>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => handleModeMitraBaru(false)} disabled={pending}>
+                      Kembali ke daftar mitra
+                    </Button>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mitra-baru-nama" className="text-xs">
+                      Nama calon mitra
+                    </Label>
+                    <Input
+                      id="mitra-baru-nama"
+                      value={namaMitraBaru}
+                      onChange={(e) => setNamaMitraBaru(e.target.value)}
+                      maxLength={128}
+                      placeholder="Nama mitra / toko"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mitra-baru-hp" className="text-xs">
+                      No. HP (opsional)
+                    </Label>
+                    <Input
+                      id="mitra-baru-hp"
+                      type="tel"
+                      inputMode="tel"
+                      value={noHPMitraBaru}
+                      onChange={(e) => setNoHPMitraBaru(e.target.value)}
+                      maxLength={50}
+                      placeholder="08..."
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <MitraSelector
+                    mitraOptions={mitraOptions}
+                    selectedMitra={selectedMitra}
+                    onSelect={handleSelectMitra}
+                    onChangeMitra={handleChangeMitra}
+                  />
+                  {!selectedMitra && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      // Tahan blur input cari: daftar yang menutup akan menggeser tombol ini saat diklik.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleModeMitraBaru(true)}
+                      className="w-full gap-1.5"
+                    >
+                      <Plus className="size-3.5" /> Mitra Baru
+                    </Button>
+                  )}
+                </>
+              )}
 
-              {needsPin && (
+              {butuhGps && (
                 <div className="flex flex-col gap-2">
                   <p className="flex items-center gap-1.5 text-xs text-warning">
-                    <MapPin className="size-3.5 shrink-0" /> Mitra ini belum punya titik tersimpan. Berdiri di lokasi mitra, lalu pakai posisi GPS Anda.
+                    <MapPin className="size-3.5 shrink-0" />{" "}
+                    {modeMitraBaru
+                      ? "Berdiri di lokasi calon mitra. Posisi GPS Anda disimpan sebagai titiknya."
+                      : "Mitra ini belum punya titik tersimpan. Berdiri di lokasi mitra, lalu pakai posisi GPS Anda."}
                   </p>
                   {gpsPin ? (
                     // key per posisi: peta dipasang ulang supaya terpusat di posisi GPS terbaru.
@@ -777,25 +882,27 @@ export function TambahKunjunganSheet() {
                         : ` — terlalu lebar (maks ±${AKURASI_MAKS_M} m). Pindah ke tempat terbuka lalu ambil ulang GPS.`}
                     </p>
                   )}
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={cn("grid gap-2", !modeMitraBaru && "grid-cols-2")}>
                     <Button
                       type="button"
                       variant="outline"
                       onClick={handleAmbilUlangGpsPin}
-                      disabled={gpsTidakDidukung || mencariGpsPin || savingPin}
+                      disabled={gpsTidakDidukung || mencariGpsPin || savingPin || pending}
                       className="gap-1.5"
                     >
                       <RefreshCw className={cn("size-3.5", mencariGpsPin && "animate-spin")} /> Ambil ulang GPS
                     </Button>
-                    <Button
-                      type="button"
-                      onClick={handlePakaiPosisiSaya}
-                      disabled={!gpsPinAkurat || mencariGpsPin || savingPin || pending}
-                      className="gap-1.5"
-                    >
-                      {savingPin ? <Loader2 className="size-3.5 animate-spin" /> : <LocateFixed className="size-3.5" />}
-                      {savingPin ? "Menyimpan..." : "Pakai posisi saya"}
-                    </Button>
+                    {!modeMitraBaru && (
+                      <Button
+                        type="button"
+                        onClick={handlePakaiPosisiSaya}
+                        disabled={!gpsPinAkurat || mencariGpsPin || savingPin || pending}
+                        className="gap-1.5"
+                      >
+                        {savingPin ? <Loader2 className="size-3.5 animate-spin" /> : <LocateFixed className="size-3.5" />}
+                        {savingPin ? "Menyimpan..." : "Pakai posisi saya"}
+                      </Button>
+                    )}
                   </div>
                   <p className="text-[11px] text-muted-foreground">Peta hanya pratinjau — titik diambil dari GPS, tidak bisa digeser manual.</p>
                 </div>
@@ -844,204 +951,223 @@ export function TambahKunjunganSheet() {
                       </Button>
                     </div>
                   )}
+                </>
+              )}
 
-                  {withinRadius && (
-                    <div className="flex flex-col gap-4 border-t pt-4">
-                      {/* Grid 2 kolom + aspect-square di PhotoSlot -- kedua
-                          foto berdampingan 1:1, label dipersingkat sesuai
-                          permintaan user 2026-09-23. */}
-                      <div className="grid grid-cols-2 gap-3">
-                        <PhotoSlot label="Foto Lokasi" facingMode="user" allowToggle file={fotoDepan} onCapture={setFotoDepan} />
-                        <PhotoSlot label="Foto Hasil" facingMode="environment" file={fotoPenagihan} onCapture={setFotoPenagihan} />
+              {withinRadius && (
+                <div className="flex flex-col gap-4 border-t pt-4">
+                  {/* Grid 2 kolom + aspect-square di PhotoSlot -- kedua
+                      foto berdampingan 1:1, label dipersingkat sesuai
+                      permintaan user 2026-09-23. */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <PhotoSlot label="Foto Lokasi" facingMode="user" allowToggle file={fotoDepan} onCapture={setFotoDepan} />
+                    <PhotoSlot label="Foto Hasil" facingMode="environment" file={fotoPenagihan} onCapture={setFotoPenagihan} />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-xs">Jenis Kunjungan</Label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(modeMitraBaru ? JENIS_KUNJUNGAN.filter((j) => j === "LAINNYA") : JENIS_KUNJUNGAN).map((jenis) => (
+                        <Button
+                          key={jenis}
+                          type="button"
+                          size="sm"
+                          variant={jenisKunjungan.has(jenis) ? "default" : "outline"}
+                          onClick={() => toggleJenis(jenis)}
+                          aria-pressed={jenisKunjungan.has(jenis)}
+                        >
+                          {LABEL_JENIS[jenis]}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {adaLainnya && (
+                    <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+                      <p className="text-sm font-medium">Lainnya</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {SUB_JENIS_LAINNYA.map((subJenis) => (
+                          <Button
+                            key={subJenis}
+                            type="button"
+                            variant={subJenisLainnya.has(subJenis) ? "default" : "outline"}
+                            onClick={() => toggleSubJenis(subJenis)}
+                            aria-pressed={subJenisLainnya.has(subJenis)}
+                          >
+                            {LABEL_SUB_JENIS[subJenis]}
+                          </Button>
+                        ))}
                       </div>
+                    </div>
+                  )}
 
+                  {adaPenagihan && (
+                    <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+                      <p className="text-sm font-medium">Penagihan</p>
                       <div className="flex flex-col gap-1.5">
-                        <Label className="text-xs">Jenis Kunjungan</Label>
-                        <div className="grid grid-cols-3 gap-2">
-                          {JENIS_KUNJUNGAN.map((jenis) => (
+                        <Label className="text-xs">Berhasil menagih?</Label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {[true, false].map((ya) => (
                             <Button
-                              key={jenis}
+                              key={String(ya)}
                               type="button"
-                              size="sm"
-                              variant={jenisKunjungan.has(jenis) ? "default" : "outline"}
-                              onClick={() => toggleJenis(jenis)}
-                              aria-pressed={jenisKunjungan.has(jenis)}
+                              variant={hasilPenagihan === ya ? "default" : "outline"}
+                              onClick={() => setHasilPenagihan(ya)}
+                              aria-pressed={hasilPenagihan === ya}
                             >
-                              {LABEL_JENIS[jenis]}
+                              {ya ? "Ya" : "Tidak"}
                             </Button>
                           ))}
                         </div>
                       </div>
 
-                      {adaPenagihan && (
-                        <div className="flex flex-col gap-3 rounded-md border border-border p-3">
-                          <p className="text-sm font-medium">Penagihan</p>
+                      {hasilPenagihan && (
+                        <>
                           <div className="flex flex-col gap-1.5">
-                            <Label className="text-xs">Berhasil menagih?</Label>
-                            <div className="grid grid-cols-2 gap-2">
-                              {[true, false].map((ya) => (
-                                <Button
-                                  key={String(ya)}
-                                  type="button"
-                                  variant={hasilPenagihan === ya ? "default" : "outline"}
-                                  onClick={() => setHasilPenagihan(ya)}
-                                  aria-pressed={hasilPenagihan === ya}
-                                >
-                                  {ya ? "Ya" : "Tidak"}
-                                </Button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {hasilPenagihan && (
-                            <>
-                              <div className="flex flex-col gap-1.5">
-                                <Label htmlFor="kunjungan-jumlah-bayar" className="text-xs">
-                                  Jumlah bayar (Rp)
-                                </Label>
-                                <Input
-                                  id="kunjungan-jumlah-bayar"
-                                  type="number"
-                                  inputMode="numeric"
-                                  min={1}
-                                  value={jumlahBayar}
-                                  onChange={(e) => setJumlahBayar(e.target.value)}
-                                  placeholder="0"
-                                />
-                                {jumlahValid && <p className="text-xs text-muted-foreground">{formatRupiah(jumlahAngka)}</p>}
-                              </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                {(["TUNAI", "TRANSFER"] as const).map((metode) => (
-                                  <Button
-                                    key={metode}
-                                    type="button"
-                                    variant={metodeBayar === metode ? "default" : "outline"}
-                                    onClick={() => setMetodeBayar(metode)}
-                                    aria-pressed={metodeBayar === metode}
-                                  >
-                                    {LABEL_METODE[metode]}
-                                  </Button>
-                                ))}
-                              </div>
-                              {metodeBayar === "TRANSFER" && (
-                                <div className="grid grid-cols-2 gap-3">
-                                  <PhotoSlot
-                                    label="Bukti Transfer"
-                                    facingMode="environment"
-                                    file={fotoBuktiTransfer}
-                                    onCapture={setFotoBuktiTransfer}
-                                  />
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {adaPemesanan && (
-                        <div className="flex flex-col gap-3 rounded-md border border-border p-3">
-                          <p className="text-sm font-medium">Pemesanan</p>
-                          <div className="flex flex-col gap-1.5">
-                            <Label className="text-xs">Varian kantong</Label>
-                            <div className="grid grid-cols-2 gap-2">
-                              {VARIAN.map((v) => (
-                                <Button
-                                  key={v.key}
-                                  type="button"
-                                  variant={variant === v.key ? "default" : "outline"}
-                                  onClick={() => setVariant(v.key)}
-                                  aria-pressed={variant === v.key}
-                                >
-                                  {v.label}
-                                </Button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <Label htmlFor="kunjungan-qty" className="text-xs">
-                              Jumlah (kantong)
+                            <Label htmlFor="kunjungan-jumlah-bayar" className="text-xs">
+                              Jumlah bayar (Rp)
                             </Label>
                             <Input
-                              id="kunjungan-qty"
+                              id="kunjungan-jumlah-bayar"
                               type="number"
                               inputMode="numeric"
                               min={1}
-                              step={1}
-                              value={qtyPesanan}
-                              onChange={(e) => setQtyPesanan(e.target.value)}
+                              value={jumlahBayar}
+                              onChange={(e) => setJumlahBayar(e.target.value)}
                               placeholder="0"
                             />
-                            <p className="text-xs text-muted-foreground">
-                              {memuatHarga ? (
-                                "Memuat harga…"
-                              ) : hargaSatuan != null ? (
-                                <>
-                                  Harga {formatRupiah(hargaSatuan)}/kantong
-                                  {qtyValid && <> · Total {formatRupiah(hargaSatuan * qtyAngka)}</>}
-                                </>
-                              ) : harga.gagal ? (
-                                "Harga tidak dapat dimuat."
-                              ) : (
-                                "Harga varian ini untuk mitra belum diatur — hubungi admin."
-                              )}
-                            </p>
+                            {jumlahValid && <p className="text-xs text-muted-foreground">{formatRupiah(jumlahAngka)}</p>}
                           </div>
-
-                          <div className="grid grid-cols-2 gap-3">
-                            <div className="flex flex-col gap-1.5">
-                              <Label htmlFor="kunjungan-tanggal" className="text-xs">
-                                Tanggal operasional
-                              </Label>
-                              <Input
-                                id="kunjungan-tanggal"
-                                type="date"
-                                min={hariIni}
-                                max={tanggalMaks}
-                                value={tanggalKirim}
-                                onChange={(e) => setTanggalKirim(e.target.value)}
+                          <div className="grid grid-cols-2 gap-2">
+                            {(["TUNAI", "TRANSFER"] as const).map((metode) => (
+                              <Button
+                                key={metode}
+                                type="button"
+                                variant={metodeBayar === metode ? "default" : "outline"}
+                                onClick={() => setMetodeBayar(metode)}
+                                aria-pressed={metodeBayar === metode}
+                              >
+                                {LABEL_METODE[metode]}
+                              </Button>
+                            ))}
+                          </div>
+                          {metodeBayar === "TRANSFER" && (
+                            <div className="grid grid-cols-2 gap-3">
+                              <PhotoSlot
+                                label="Bukti Transfer"
+                                facingMode="environment"
+                                file={fotoBuktiTransfer}
+                                onCapture={setFotoBuktiTransfer}
                               />
                             </div>
-                            <div className="flex flex-col gap-1.5">
-                              <Label htmlFor="kunjungan-jam" className="text-xs">
-                                Jam kirim
-                              </Label>
-                              <TimeInput id="kunjungan-jam" value={jamKirim} onChange={setJamKirim} />
-                            </div>
-                          </div>
-
-                          <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
-                            Jam 14.00 ke atas = tanggal penjualan berikutnya (tutup hari 14.00 WIB). Pastikan tanggal yang
-                            dipilih sudah benar.
-                          </p>
-                          {jamLewat && (
-                            <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
-                              Jam {jamKirim.replace(":", ".")} hari ini sudah lewat. Pesanan tetap bisa dikirim (dianggap
-                              secepatnya) — pastikan jamnya benar.
-                            </p>
                           )}
-                          {tanggalKirim && !tanggalValid && (
-                            <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
-                              {tanggalLewat
-                                ? "Tanggal operasional sudah lewat — pilih hari ini atau sesudahnya."
-                                : `Tanggal kirim paling jauh ${PESANAN_MAKS_HARI_KE_DEPAN} hari ke depan.`}
-                            </p>
-                          )}
-                        </div>
+                        </>
                       )}
-
-                      <Textarea
-                        value={catatan}
-                        onChange={(e) => setCatatan(e.target.value)}
-                        rows={3}
-                        maxLength={500}
-                        placeholder="Catatan tambahan (opsional)"
-                        aria-label="Catatan tambahan"
-                        className="resize-none"
-                      />
                     </div>
                   )}
-                </>
+
+                  {adaPemesanan && (
+                    <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+                      <p className="text-sm font-medium">Pemesanan</p>
+                      <div className="flex flex-col gap-1.5">
+                        <Label className="text-xs">Varian kantong</Label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {VARIAN.map((v) => (
+                            <Button
+                              key={v.key}
+                              type="button"
+                              variant={variant === v.key ? "default" : "outline"}
+                              onClick={() => setVariant(v.key)}
+                              aria-pressed={variant === v.key}
+                            >
+                              {v.label}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="kunjungan-qty" className="text-xs">
+                          Jumlah (kantong)
+                        </Label>
+                        <Input
+                          id="kunjungan-qty"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          step={1}
+                          value={qtyPesanan}
+                          onChange={(e) => setQtyPesanan(e.target.value)}
+                          placeholder="0"
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          {memuatHarga ? (
+                            "Memuat harga…"
+                          ) : hargaSatuan != null ? (
+                            <>
+                              Harga {formatRupiah(hargaSatuan)}/kantong
+                              {qtyValid && <> · Total {formatRupiah(hargaSatuan * qtyAngka)}</>}
+                            </>
+                          ) : harga.gagal ? (
+                            "Harga tidak dapat dimuat."
+                          ) : (
+                            "Harga varian ini untuk mitra belum diatur — hubungi admin."
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="kunjungan-tanggal" className="text-xs">
+                            Tanggal operasional
+                          </Label>
+                          <Input
+                            id="kunjungan-tanggal"
+                            type="date"
+                            min={hariIni}
+                            max={tanggalMaks}
+                            value={tanggalKirim}
+                            onChange={(e) => setTanggalKirim(e.target.value)}
+                          />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="kunjungan-jam" className="text-xs">
+                            Jam kirim
+                          </Label>
+                          <TimeInput id="kunjungan-jam" value={jamKirim} onChange={setJamKirim} />
+                        </div>
+                      </div>
+
+                      <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                        Jam 14.00 ke atas = tanggal penjualan berikutnya (tutup hari 14.00 WIB). Pastikan tanggal yang
+                        dipilih sudah benar.
+                      </p>
+                      {jamLewat && (
+                        <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                          Jam {jamKirim.replace(":", ".")} hari ini sudah lewat. Pesanan tetap bisa dikirim (dianggap
+                          secepatnya) — pastikan jamnya benar.
+                        </p>
+                      )}
+                      {tanggalKirim && !tanggalValid && (
+                        <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+                          {tanggalLewat
+                            ? "Tanggal operasional sudah lewat — pilih hari ini atau sesudahnya."
+                            : `Tanggal kirim paling jauh ${PESANAN_MAKS_HARI_KE_DEPAN} hari ke depan.`}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <Textarea
+                    value={catatan}
+                    onChange={(e) => setCatatan(e.target.value)}
+                    rows={3}
+                    maxLength={500}
+                    placeholder="Catatan tambahan (opsional)"
+                    aria-label="Catatan tambahan"
+                    className="resize-none"
+                  />
+                </div>
               )}
             </div>
           </div>
@@ -1055,7 +1181,7 @@ export function TambahKunjunganSheet() {
               {confirmError && <p className="text-xs text-destructive">{confirmError}</p>}
               <Button type="button" disabled={!canConfirm || pending} onClick={handleConfirm} className="w-full gap-1.5">
                 {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-                Konfirmasi Kunjungan
+                {modeMitraBaru ? "Kirim Pengajuan" : "Konfirmasi Kunjungan"}
               </Button>
             </div>
           )}
