@@ -4,11 +4,61 @@ import { useEffect, useState } from "react";
 import { Loader2, CheckCircle2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FotoThumbnail } from "@/components/produksi/foto-thumbnail";
-import { formatDate, formatTime } from "@/lib/format";
+import { formatDate, formatRupiah, formatTime } from "@/lib/format";
 import { getVisitLogHistoryForMitraAction, type VisitLogHistoryEntry } from "@/app/mkesindo/pemasaran-app/actions";
 
 function formatDateLong(dateISO: string): string {
   return `${dateISO.slice(8, 10)}/${dateISO.slice(5, 7)}/${dateISO.slice(0, 4)}`;
+}
+
+const LABEL_JENIS: Record<string, string> = {
+  PENAGIHAN: "Penagihan",
+  PEMESANAN: "Pemesanan",
+  MAINTENANCE: "Maintenance",
+};
+
+// Hanya untuk baris terstruktur (JenisKunjungan terisi). Varian, qty, dan
+// status gagal pesanan tidak punya kolom sendiri — diambil dari segmen
+// "Pesanan ..." di HasilKunjungan (lihat buildRingkasanKunjungan).
+function RincianKunjungan({ entry: e }: { entry: VisitLogHistoryEntry }) {
+  const jenis = (e.JenisKunjungan ?? "").split(",").filter(Boolean);
+  const pesanan = e.HasilKunjungan?.split(" | ").find((bagian) => bagian.startsWith("Pesanan"));
+  const pesananGagal = pesanan?.startsWith("Pesanan GAGAL") ?? false;
+
+  return (
+    <div className="mt-2 flex flex-col gap-1.5 text-xs">
+      <div className="flex flex-wrap gap-1">
+        {jenis.map((j) => (
+          <span key={j} className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium">
+            {LABEL_JENIS[j] ?? j}
+          </span>
+        ))}
+      </div>
+      {e.HasilPenagihan != null && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-muted-foreground">Penagihan:</span>
+          <span
+            className={
+              e.HasilPenagihan
+                ? "rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                : "rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-medium text-destructive"
+            }
+          >
+            {e.HasilPenagihan ? "Berhasil" : "Tidak berhasil"}
+          </span>
+          {e.JumlahBayar != null && <span className="font-medium">{formatRupiah(e.JumlahBayar)}</span>}
+          {e.MetodeBayar && (
+            <span className="text-muted-foreground">{e.MetodeBayar === "TRANSFER" ? "Transfer" : "Tunai"}</span>
+          )}
+        </div>
+      )}
+      {pesanan && <p className={pesananGagal ? "text-destructive" : undefined}>{pesanan}</p>}
+      {/* Terpisah dari baris pesanan: nomor SO dipertahankan saat kunjungan hari
+          yang sama disimpan ulang, jadi bisa ada tanpa (atau sebelum) pesanan ini. */}
+      {e.PemesananSalesOrderID && <p className="font-medium">SO #{e.PemesananSalesOrderID}</p>}
+      {e.Catatan?.trim() && <p className="whitespace-pre-wrap text-muted-foreground">Catatan: {e.Catatan}</p>}
+    </div>
+  );
 }
 
 export function RiwayatKunjunganDialog({
@@ -70,11 +120,18 @@ export function RiwayatKunjunganDialog({
                     </span>
                   )}
                 </div>
-                <p className="mt-1 text-xs whitespace-pre-wrap text-muted-foreground">{e.HasilKunjungan}</p>
-                {e.IsTerverifikasi && (e.FotoTampakDepanPath || e.FotoPenagihanPath) && (
+                {e.JenisKunjungan ? (
+                  <RincianKunjungan entry={e} />
+                ) : (
+                  <p className="mt-1 text-xs whitespace-pre-wrap text-muted-foreground">{e.HasilKunjungan}</p>
+                )}
+                {e.IsTerverifikasi && (e.FotoTampakDepanPath || e.FotoPenagihanPath || e.FotoBuktiTransferPath) && (
                   <div className="mt-2 flex gap-2">
                     <FotoThumbnail path={e.FotoTampakDepanPath} alt="Tampak depan" size={64} />
                     <FotoThumbnail path={e.FotoPenagihanPath} alt="Penagihan/penawaran" size={64} />
+                    {e.FotoBuktiTransferPath && (
+                      <FotoThumbnail path={e.FotoBuktiTransferPath} alt="Bukti transfer" size={64} />
+                    )}
                   </div>
                 )}
                 <p className="mt-2 text-[11px] text-muted-foreground">
