@@ -33,7 +33,14 @@ import {
 } from "@/lib/queries/sales-order";
 import { getMitraPiutangSummary, type MitraPiutangSummary } from "@/lib/queries/mitra-piutang";
 import type { AturanBonus } from "@/lib/bonus-otomatis";
-import { getAturanBonusByBpId } from "@/lib/queries/bonus-aturan";
+import {
+  deleteAturanBonus,
+  getAllAturanBonus,
+  getAturanBonusByBpId,
+  upsertAturanBonus,
+  type UpsertBonusAturanInput,
+} from "@/lib/queries/bonus-aturan";
+import { periksaAturanBonus } from "@/lib/bonus-aturan-validasi";
 import { AppError, runAction, type ActionResult } from "@/lib/action-result";
 import {
   aturUrutanDrop,
@@ -194,6 +201,26 @@ export async function getAturanBonusMitraOoAction(
 ): Promise<ActionResult<AturanBonus | null>> {
   await requireModuleAccess("pemesanan");
   return runAction(() => getAturanBonusByBpId(String(businessPartnerId)));
+}
+
+// Panel "Aturan Bonus" di halaman Pemesanan.
+export async function getAllAturanBonusAction(): Promise<ActionResult<AturanBonus[]>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(() => getAllAturanBonus());
+}
+
+export async function upsertAturanBonusAction(input: UpsertBonusAturanInput): Promise<ActionResult<void>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(async () => {
+    const hasil = periksaAturanBonus(input);
+    if ("galat" in hasil) throw new AppError(hasil.galat);
+    await upsertAturanBonus(hasil.aturan);
+  });
+}
+
+export async function deleteAturanBonusAction(kunci: string): Promise<ActionResult<void>> {
+  await requireModuleAccess("pemesanan");
+  return runAction(() => deleteAturanBonus(String(kunci)));
 }
 
 export async function createPemesananAction(input: CreatePemesananInput): Promise<ActionResult<CreatePemesananResult>> {

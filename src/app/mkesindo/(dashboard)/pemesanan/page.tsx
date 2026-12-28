@@ -16,6 +16,7 @@ import { IsiTampilanPemesanan, TombolTampilanPemesanan } from "@/components/dash
 import { PemesananPapanKendaraan } from "@/components/dashboard/pemesanan-papan-kendaraan";
 import { KotakCariPemesanan } from "@/components/dashboard/pemesanan-cari";
 import { EksporPemesanan } from "@/components/dashboard/pemesanan-ekspor";
+import { BonusAturanPanel } from "@/components/dashboard/bonus-aturan-panel";
 
 function docFilterValue(value: string | undefined): "yes" | "no" | undefined {
   return value === "yes" || value === "no" ? value : undefined;
@@ -121,6 +122,14 @@ export default async function PemesananPage({
       <div className="empty:hidden">
         <PemesananDocFilterDaftar />
       </div>
+
+      <BonusAturanPanel
+        mitraList={mitraList.map((m) => ({
+          BusinessPartnerID: m.BusinessPartnerID,
+          Name: m.Name,
+          Wilayah: m.Wilayah ?? "",
+        }))}
+      />
 
       {/* Tampilan Kendaraan memuat datanya sendiri dari klien (tanggal
           operasional tunggal, bukan rentang filter) — daftar di bawah tidak
