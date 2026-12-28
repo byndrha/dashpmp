@@ -25,6 +25,7 @@ export interface MarketingVisitLogEntry {
   FotoBuktiTransferPath: string | null;
   PemesananSalesOrderID: string | null;
   Catatan: string | null;
+  SubJenisLainnya: string | null; // dipisah koma, mis. "PEMBINAAN,ESKALASI"
 }
 
 // Same lazy, one-mitra-one-date shape as mitra-contact-log.ts's Transaksi
@@ -44,7 +45,7 @@ export async function getMarketingVisitLogForDate(
       SELECT LogID, BusinessPartnerID, LogDate, HasilKunjungan, CreatedByUserID, CreatedAt, ModifiedAt,
              FotoTampakDepanPath, FotoPenagihanPath, Latitude, Longitude, IsTerverifikasi, VerifiedAt,
              JenisKunjungan, HasilPenagihan, JumlahBayar, MetodeBayar, FotoBuktiTransferPath,
-             PemesananSalesOrderID, Catatan
+             PemesananSalesOrderID, Catatan, SubJenisLainnya
       FROM DashboardMarketingVisitLog
       WHERE BusinessPartnerID = @businessPartnerId AND LogDate = @logDate
     `);
@@ -113,6 +114,7 @@ export async function saveVerifiedKunjungan(input: {
   fotoBuktiTransferPath?: string | null;
   pemesananSalesOrderId?: string | null;
   catatan?: string | null;
+  subJenisLainnya?: string | null; // dipisah koma
 }): Promise<number> {
   const pool = await getPool();
   const result = await pool
@@ -131,6 +133,7 @@ export async function saveVerifiedKunjungan(input: {
     .input("fotoBukti", sql.VarChar(512), input.fotoBuktiTransferPath ?? null)
     .input("salesOrderId", sql.VarChar(16), input.pemesananSalesOrderId ?? null)
     .input("catatan", sql.NVarChar(500), input.catatan ?? null)
+    .input("subJenisLainnya", sql.VarChar(32), input.subJenisLainnya ?? null)
     .input("userId", sql.VarChar(16), input.userId).query(`
       MERGE DashboardMarketingVisitLog AS target
       USING (SELECT @businessPartnerId AS BusinessPartnerID, @logDate AS LogDate) AS src
@@ -151,12 +154,13 @@ export async function saveVerifiedKunjungan(input: {
           MetodeBayar = @metodeBayar,
           FotoBuktiTransferPath = @fotoBukti,
           PemesananSalesOrderID = COALESCE(@salesOrderId, PemesananSalesOrderID),
-          Catatan = @catatan
+          Catatan = @catatan,
+          SubJenisLainnya = @subJenisLainnya
       WHEN NOT MATCHED THEN
         INSERT (BusinessPartnerID, LogDate, HasilKunjungan, FotoTampakDepanPath, FotoPenagihanPath, Latitude, Longitude, IsTerverifikasi, VerifiedAt, CreatedByUserID,
-                JenisKunjungan, HasilPenagihan, JumlahBayar, MetodeBayar, FotoBuktiTransferPath, PemesananSalesOrderID, Catatan)
+                JenisKunjungan, HasilPenagihan, JumlahBayar, MetodeBayar, FotoBuktiTransferPath, PemesananSalesOrderID, Catatan, SubJenisLainnya)
         VALUES (@businessPartnerId, @logDate, @hasilKunjungan, @fotoDepan, @fotoPenagihan, @lat, @lng, 1, GETDATE(), @userId,
-                @jenisKunjungan, @hasilPenagihan, @jumlahBayar, @metodeBayar, @fotoBukti, @salesOrderId, @catatan)
+                @jenisKunjungan, @hasilPenagihan, @jumlahBayar, @metodeBayar, @fotoBukti, @salesOrderId, @catatan, @subJenisLainnya)
       OUTPUT inserted.LogID;
     `);
   return (result.recordset[0] as { LogID: number }).LogID;
@@ -203,7 +207,7 @@ export async function getVisitLogHistoryForMitra(businessPartnerId: string): Pro
       SELECT LogID, BusinessPartnerID, LogDate, HasilKunjungan, CreatedByUserID, CreatedAt, ModifiedAt,
              FotoTampakDepanPath, FotoPenagihanPath, Latitude, Longitude, IsTerverifikasi, VerifiedAt,
              JenisKunjungan, HasilPenagihan, JumlahBayar, MetodeBayar, FotoBuktiTransferPath,
-             PemesananSalesOrderID, Catatan
+             PemesananSalesOrderID, Catatan, SubJenisLainnya
       FROM DashboardMarketingVisitLog
       WHERE BusinessPartnerID = @businessPartnerId
         AND (LTRIM(RTRIM(ISNULL(HasilKunjungan, ''))) <> '' OR IsTerverifikasi = 1)

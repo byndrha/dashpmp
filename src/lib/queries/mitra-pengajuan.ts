@@ -65,6 +65,11 @@ export interface PengajuanRow {
   Keterangan: string | null;
   ConvertedBusinessPartnerID: string | null;
   CreatedAt: string;
+  // Terisi hanya untuk pengajuan dari Kunjungan mitra baru.
+  FotoDepanPath: string | null;
+  FotoPenagihanPath: string | null;
+  SubJenisLainnya: string | null; // dipisah koma
+  CatatanKunjungan: string | null;
 }
 
 // MarketingUserID -> nama can't be joined in one SQL statement since
@@ -95,7 +100,11 @@ export async function getPengajuanList(): Promise<PengajuanRow[]> {
         dmp.CatatanTolak,
         dmp.Keterangan,
         dmp.ConvertedBusinessPartnerID,
-        dmp.CreatedAt
+        dmp.CreatedAt,
+        dmp.FotoDepanPath,
+        dmp.FotoPenagihanPath,
+        dmp.SubJenisLainnya,
+        dmp.CatatanKunjungan
     FROM DashboardMitraPengajuan dmp
     ORDER BY dmp.CreatedAt DESC
   `);
@@ -245,6 +254,47 @@ export async function createPengajuan(
         (@marketingUserId, @namaCalon, @noHP, @waktu, @qty, @priceLevel,
          @wilayah, @kecamatan, @alamat, @lat, @lng, @kapasitas, @kompetitor, @kompetitorIds, 'Menunggu', GETDATE())
     `);
+}
+
+export interface PengajuanDariKunjunganInput {
+  namaCalon: string;
+  noHP?: string | null;
+  latitude: number;
+  longitude: number;
+  fotoDepanPath?: string | null;
+  fotoPenagihanPath?: string | null;
+  subJenisLainnya?: string | null; // dipisah koma
+  catatanKunjungan?: string | null;
+}
+
+// Pengajuan mitra baru dari alur Kunjungan. Qty, harga, wilayah, dan alamat
+// belum diketahui saat itu (kolomnya dibiarkan NULL), jadi approvePengajuan
+// membuat mitra tanpa Sales Order.
+export async function createPengajuanDariKunjungan(
+  input: PengajuanDariKunjunganInput,
+  marketingUserId: string
+): Promise<number> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input("marketingUserId", sql.VarChar(16), marketingUserId)
+    .input("namaCalon", sql.VarChar(128), input.namaCalon)
+    .input("noHP", sql.VarChar(50), input.noHP ?? null)
+    .input("lat", sql.Decimal(10, 7), input.latitude)
+    .input("lng", sql.Decimal(10, 7), input.longitude)
+    .input("fotoDepan", sql.VarChar(512), input.fotoDepanPath ?? null)
+    .input("fotoPenagihan", sql.VarChar(512), input.fotoPenagihanPath ?? null)
+    .input("subJenisLainnya", sql.VarChar(32), input.subJenisLainnya ?? null)
+    .input("catatanKunjungan", sql.NVarChar(500), input.catatanKunjungan ?? null).query(`
+      INSERT INTO DashboardMitraPengajuan
+        (MarketingUserID, NamaCalon, NoHP, Latitude, Longitude,
+         FotoDepanPath, FotoPenagihanPath, SubJenisLainnya, CatatanKunjungan, Status, CreatedAt)
+      OUTPUT inserted.PengajuanID
+      VALUES
+        (@marketingUserId, @namaCalon, @noHP, @lat, @lng,
+         @fotoDepan, @fotoPenagihan, @subJenisLainnya, @catatanKunjungan, 'Menunggu', GETDATE())
+    `);
+  return (result.recordset[0] as { PengajuanID: number }).PengajuanID;
 }
 
 /**

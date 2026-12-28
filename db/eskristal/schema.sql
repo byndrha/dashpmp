@@ -931,6 +931,7 @@ CREATE TABLE [dbo].[DashboardMarketingVisitLog] (
   [FotoBuktiTransferPath] varchar(512) NULL,
   [PemesananSalesOrderID] varchar(16) NULL,
   [Catatan] nvarchar(500) NULL,
+  [SubJenisLainnya] varchar(32) NULL,
   PRIMARY KEY CLUSTERED ([LogID]),
   CONSTRAINT [UQ_DashboardMarketingVisitLog_Mitra_Date] UNIQUE NONCLUSTERED ([BusinessPartnerID], [LogDate])
 );
@@ -1055,6 +1056,10 @@ CREATE TABLE [dbo].[DashboardMitraPengajuan] (
   [Kompetitor] varchar(1024) NULL,
   [Keterangan] varchar(500) NULL,
   [KompetitorIDs] varchar(512) NULL,
+  [FotoDepanPath] varchar(512) NULL,
+  [FotoPenagihanPath] varchar(512) NULL,
+  [SubJenisLainnya] varchar(32) NULL,
+  [CatatanKunjungan] nvarchar(500) NULL,
   PRIMARY KEY CLUSTERED ([PengajuanID])
 );
 GO
