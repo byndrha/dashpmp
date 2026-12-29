@@ -545,6 +545,8 @@ async function ajukanMitraBaruDariKunjungan(
     throw new AppError("Path foto tidak valid.");
   }
   const hasil = periksaHasilKunjungan(input);
+  const dateISO = getBusinessDateISO();
+  if (hasil.pemesanan) hasil.pemesanan = periksaPesanan(hasil.pemesanan, dateISO);
 
   await createPengajuanDariKunjungan(
     {
@@ -559,6 +561,10 @@ async function ajukanMitraBaruDariKunjungan(
       namaPJ: namaPJ || null,
       nik: nik || null,
       fotoNIKPath: fotoNIKPath || null,
+      qtyKantong: hasil.pemesanan?.qtyKantong ?? null,
+      waktuPermintaanSampai: hasil.pemesanan
+        ? resolveBusinessDateTimeWib(hasil.pemesanan.tanggalKirim, hasil.pemesanan.jamKirim)
+        : null,
     },
     marketingUserId
   );

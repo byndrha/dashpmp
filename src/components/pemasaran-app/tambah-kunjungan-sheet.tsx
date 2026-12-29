@@ -674,7 +674,7 @@ export function TambahKunjunganSheet() {
   const qtyAngka = Number(qtyPesanan);
   const qtyValid = Number.isInteger(qtyAngka) && qtyAngka > 0 && qtyAngka <= 100000;
   const hargaSatuan = harga.data?.[variant] ?? null;
-  const memuatHarga = harga.untuk !== selectedId;
+  const memuatHarga = !modeMitraBaru && harga.untuk !== selectedId;
   const tanggalLewat = !!tanggalKirim && tanggalKirim < hariIni;
   const tanggalValid = !!tanggalKirim && !tanggalLewat && tanggalKirim <= tanggalMaks;
   const jamValid = /^\d{2}:\d{2}$/.test(jamKirim);
@@ -761,7 +761,9 @@ export function TambahKunjunganSheet() {
         }
         toast.success(
           modeMitraBaru
-            ? "Pengajuan mitra baru terkirim, menunggu persetujuan admin."
+            ? adaPemesanan
+              ? "Pengajuan mitra baru + pesanan terkirim, menunggu persetujuan admin."
+              : "Pengajuan mitra baru terkirim, menunggu persetujuan admin."
             : adaPemesanan
               ? "Kunjungan dikonfirmasi dan pesanan dibuat."
               : "Kunjungan berhasil dikonfirmasi."
@@ -1006,7 +1008,7 @@ export function TambahKunjunganSheet() {
                   <div className="flex flex-col gap-1.5">
                     <Label className="text-xs">Jenis Kunjungan</Label>
                     <div className="grid grid-cols-3 gap-2">
-                      {(modeMitraBaru ? JENIS_KUNJUNGAN.filter((j) => j === "LAINNYA") : JENIS_KUNJUNGAN).map((jenis) => (
+                      {(modeMitraBaru ? JENIS_KUNJUNGAN.filter((j) => j !== "PENAGIHAN") : JENIS_KUNJUNGAN).map((jenis) => (
                         <Button
                           key={jenis}
                           type="button"
@@ -1140,7 +1142,9 @@ export function TambahKunjunganSheet() {
                           placeholder="0"
                         />
                         <p className="text-xs text-muted-foreground">
-                          {memuatHarga ? (
+                          {modeMitraBaru ? (
+                            "Harga ditentukan saat pengajuan disetujui."
+                          ) : memuatHarga ? (
                             "Memuat harga…"
                           ) : hargaSatuan != null ? (
                             <>
