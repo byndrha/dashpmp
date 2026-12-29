@@ -12,7 +12,8 @@ async function main() {
   const pool = await getPool();
 
   // LokasiPengirimanID NULL = titik utama (DashboardMitraLocation).
-  // LatLama/LngLama NULL = saat diajukan belum ada titik.
+  // LatLama/LngLama = titik saat diajukan, diganti titik yang ditimpa saat disetujui;
+  // NULL = belum ada titik.
   await pool.request().query(`
     IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='DashboardMitraTitikPengajuan' AND xtype='U')
     CREATE TABLE DashboardMitraTitikPengajuan (

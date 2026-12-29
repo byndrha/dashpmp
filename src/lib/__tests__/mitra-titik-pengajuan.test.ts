@@ -18,7 +18,8 @@ const contoh: AjukanTitikInput = {
   olehAkunId: "1",
 };
 
-function execPalsu() {
+/** `titikSaatIni` = titik yang "tersimpan" di DB palsu (null = belum ada). */
+function execPalsu(titikSaatIni: { Latitude: number; Longitude: number } | null = null) {
   const panggilan: { sql: string; input: Record<string, unknown> }[] = [];
   const exec = {
     request() {
@@ -30,7 +31,8 @@ function execPalsu() {
         },
         async query(q: string) {
           panggilan.push({ sql: q, input });
-          return { recordset: [{ id: panggilan.length }] };
+          if (/SELECT Latitude, Longitude/.test(q)) return { recordset: titikSaatIni ? [titikSaatIni] : [] };
+          return { recordset: [{ id: panggilan.length }], rowsAffected: [1] };
         },
       };
       return req;
@@ -72,6 +74,23 @@ describe("mitra-titik-pengajuan", () => {
     await assert.rejects(modul.ajukanPerubahanTitik({ ...contoh, latBaru: Number.NaN }, exec), /Koordinat/);
     await assert.rejects(modul.ajukanPerubahanTitik({ ...contoh, lngBaru: 181 }, exec), /Koordinat/);
     assert.equal(panggilan.length, 0);
+  });
+
+  for (const [nama, lokasiPengirimanId] of [["pin utama", null], ["lokasi pengiriman", 5]] as const) {
+    it(`menyimpan titik lama saat disetujui, bukan saat diajukan (${nama})`, async () => {
+      // Diajukan ketika titik masih A (-7.1); saat disetujui titik sudah B (-7.3).
+      const { exec, panggilan } = execPalsu({ Latitude: -7.3, Longitude: 111.3 });
+      await modul.terapkanPengajuan(exec, 42, { ...contoh, lokasiPengirimanId }, "9");
+      const u = panggilan.find((p) => /UPDATE DashboardMitraTitikPengajuan/.test(p.sql));
+      assert.deepEqual(u?.input, { id: 42, latLama: -7.3, lngLama: 111.3 });
+    });
+  }
+
+  it("titik lama jadi NULL bila saat disetujui belum ada titik", async () => {
+    const { exec, panggilan } = execPalsu();
+    await modul.terapkanPengajuan(exec, 42, contoh, "9");
+    const u = panggilan.find((p) => /UPDATE DashboardMitraTitikPengajuan/.test(p.sql));
+    assert.deepEqual(u?.input, { id: 42, latLama: null, lngLama: null });
   });
 
   it("test_kembalikan_buat_revert_pengajuan", () => {

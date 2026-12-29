@@ -9,7 +9,7 @@ import type { Exec } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
 import { denganTransaksi, ubahTitikMitra } from "@/lib/queries/mitra-titik-log";
 import { getAkunNamaMap } from "@/lib/queries/akun";
-import type { SumberTitik } from "@/lib/titik-mitra";
+import type { Koordinat, SumberTitik } from "@/lib/titik-mitra";
 
 export type StatusPengajuan = "MENUNGGU" | "DISETUJUI" | "DITOLAK";
 
@@ -30,6 +30,7 @@ export interface AjukanTitikInput {
 export interface PengajuanTitikRow {
   pengajuanId: number;
   lokasiPengirimanId: number | null;
+  /** Saat diajukan; setelah disetujui = titik yang benar-benar ditimpa. */
   latLama: number | null;
   lngLama: number | null;
   latBaru: number;
@@ -136,8 +137,12 @@ async function bacaUntukDiputuskan(
   };
 }
 
-/** Tulis titik pengajuan ke mitra (+ log) atas nama `akunId`. */
-async function terapkanTitik(exec: Exec, p: AjukanTitikInput, akunId: string): Promise<void> {
+/** Tulis titik pengajuan ke mitra (+ log) atas nama `akunId`; kembalikan titik yang ditimpa. */
+async function terapkanTitik(
+  exec: Exec,
+  p: AjukanTitikInput,
+  akunId: string
+): Promise<{ lama: Koordinat | null }> {
   const ref = {
     sumber: p.sumber,
     akurasiM: p.akurasiM,
@@ -145,13 +150,12 @@ async function terapkanTitik(exec: Exec, p: AjukanTitikInput, akunId: string): P
     visitLogId: p.visitLogRef,
   };
   if (p.lokasiPengirimanId == null) {
-    await setMitraLocation(
+    return setMitraLocation(
       { businessPartnerId: p.businessPartnerId, latitude: p.latBaru, longitude: p.lngBaru, userId: akunId, ...ref },
       exec
     );
-    return;
   }
-  await ubahTitikMitra(
+  return ubahTitikMitra(
     {
       businessPartnerId: p.businessPartnerId,
       lokasiPengirimanId: p.lokasiPengirimanId,
@@ -162,6 +166,29 @@ async function terapkanTitik(exec: Exec, p: AjukanTitikInput, akunId: string): P
     },
     exec
   );
+}
+
+/**
+ * Terapkan titik pengajuan, lalu simpan titik yang benar-benar ditimpa ke
+ * LatLama/LngLama (menggantikan nilai saat diajukan) supaya "Kembalikan"
+ * memulihkan keadaan tepat sebelum disetujui. Harus dalam transaksi pemanggil.
+ */
+export async function terapkanPengajuan(
+  exec: Exec,
+  pengajuanId: number,
+  p: AjukanTitikInput,
+  akunId: string
+): Promise<void> {
+  const { lama } = await terapkanTitik(exec, p, akunId);
+  await exec
+    .request()
+    .input("id", sql.Int, pengajuanId)
+    .input("latLama", sql.Decimal(10, 7), lama?.lat ?? null)
+    .input("lngLama", sql.Decimal(10, 7), lama?.lng ?? null).query(`
+      UPDATE DashboardMitraTitikPengajuan
+      SET LatLama = @latLama, LngLama = @lngLama
+      WHERE PengajuanID = @id
+    `);
 }
 
 async function tandaiDiputuskan(
@@ -187,7 +214,7 @@ async function tandaiDiputuskan(
 export async function setujuiPengajuan(pengajuanId: number, akunId: string): Promise<void> {
   await denganTransaksi(undefined, async (x) => {
     const p = await bacaUntukDiputuskan(x, pengajuanId, "MENUNGGU");
-    await terapkanTitik(x, p, akunId);
+    await terapkanPengajuan(x, pengajuanId, p, akunId);
     await tandaiDiputuskan(x, pengajuanId, "DISETUJUI", akunId, null);
   });
 }
@@ -218,15 +245,15 @@ export function susunPengajuanRevert(asal: AjukanTitikInput, akunId: string): Aj
 
 /**
  * Kembalikan pengajuan DISETUJUI: buat pengajuan REVERT yang langsung
- * disetujui dan terapkan. Selalu memakai titik lama pengajuan itu, walau titik
- * mitra sudah berubah lagi sesudahnya.
+ * disetujui dan terapkan. Tujuannya selalu titik lama pengajuan itu (nilai saat
+ * disetujui), walau titik mitra sudah berubah lagi sesudahnya.
  */
 export async function kembalikanPengajuan(pengajuanId: number, akunId: string): Promise<number> {
   return denganTransaksi(undefined, async (x) => {
     const asal = await bacaUntukDiputuskan(x, pengajuanId, "DISETUJUI");
     const revert = susunPengajuanRevert(asal, akunId);
     const idBaru = await sisipkan(x, revert, "DISETUJUI", akunId);
-    await terapkanTitik(x, revert, akunId);
+    await terapkanPengajuan(x, idBaru, revert, akunId);
     return idBaru;
   });
 }
