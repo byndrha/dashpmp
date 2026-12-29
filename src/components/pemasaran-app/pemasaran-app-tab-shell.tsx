@@ -8,6 +8,8 @@ import { UserMenu } from "@/components/dashboard/user-menu";
 import type { OwnProfile } from "@/components/dashboard/account-settings-dialog";
 import { TambahKunjunganSheet } from "@/components/pemasaran-app/tambah-kunjungan-sheet";
 import { TambahPesananSheet } from "@/components/pemasaran-app/tambah-pesanan-sheet";
+import { FabMenu } from "@/components/pemasaran-app/fab-menu";
+import { bukaKunjunganSheet, bukaPesananSheet } from "@/lib/pemasaran-sheet-bus";
 
 export type PemasaranAppTabKey = "beranda" | "mitra" | "pemasaran";
 
@@ -44,11 +46,10 @@ export function PemasaranAppTabShell({
   return (
     <div className="relative flex h-dvh flex-col bg-background [&_*::-webkit-scrollbar]:hidden [&_*]:[scrollbar-width:none]">
       <h1 className="sr-only">Aplikasi Pemasaran</h1>
-      <div className="pointer-events-none absolute right-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 flex items-center gap-2">
-        <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
+      <div className="pointer-events-none absolute right-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-30">
+        <div className="pointer-events-auto flex items-center rounded-full border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-full">
           <AppearanceMenu />
-        </div>
-        <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
+          <div className="h-5 w-px bg-border" />
           <UserMenu name={userName} profile={profile} />
         </div>
       </div>
@@ -64,6 +65,7 @@ export function PemasaranAppTabShell({
         )}
         <TambahPesananSheet />
         <TambahKunjunganSheet />
+        <FabMenu onKunjungan={bukaKunjunganSheet} onPesanan={bukaPesananSheet} />
       </div>
       <PemasaranAppBottomNav activeTab={activeTab} onChange={handleChangeTab} />
     </div>

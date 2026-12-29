@@ -6,6 +6,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Loader2, Search, ShoppingCart } from "lucide-react";
+import { subscribeBukaPesanan } from "@/lib/pemasaran-sheet-bus";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,16 +26,12 @@ const MODE: { key: Mode; label: string }[] = [
 export function TambahPesananSheet() {
   const [open, setOpen] = useState(false);
 
+  useEffect(() => {
+    return subscribeBukaPesanan(() => setOpen(true));
+  }, []);
+
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="absolute bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] left-4 z-30 flex items-center gap-2 rounded-full border bg-card px-4 py-3 text-sm font-medium text-foreground shadow-lg transition-transform hover:scale-105"
-      >
-        <ShoppingCart className="size-4" /> Pesan / Tawar
-      </button>
-
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="bottom" className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl">
           {/* Isi dipasang baru tiap dibuka, jadi pilihan & isian selalu kosong. */}

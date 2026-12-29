@@ -40,6 +40,7 @@ import {
 } from "@/app/mkesindo/pemasaran-app/actions";
 import type { MitraRow } from "@/lib/queries/mitra";
 import { notifyKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
+import { subscribeBukaKunjungan } from "@/lib/pemasaran-sheet-bus";
 import { formatRupiah } from "@/lib/format";
 import { getBusinessDateISO, getWibTimeHHmm, resolveBusinessDateTimeWib, shiftDateISO } from "@/lib/business-date";
 import {
@@ -775,16 +776,13 @@ export function TambahKunjunganSheet() {
     });
   }
 
+  useEffect(() => {
+    return subscribeBukaKunjungan(() => handleOpenChange(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <>
-      <button
-        type="button"
-        onClick={() => handleOpenChange(true)}
-        className="absolute right-4 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-30 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg transition-transform hover:scale-105"
-      >
-        <Plus className="size-4" /> Tambah Kunjungan
-      </button>
-
       {open && (
         // fixed (bukan absolute) inset-0 -- supaya sheet ini menutupi
         // navbar atas (header shell) DAN navbar bawah (bottom nav), bukan

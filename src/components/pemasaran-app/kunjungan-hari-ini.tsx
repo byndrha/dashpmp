@@ -6,7 +6,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Kosong } from "@/components/ui/kosong";
 import { formatRupiah, formatTime } from "@/lib/format";
-import { getKunjunganHariIniAction, type KunjunganHariIniRow } from "@/app/mkesindo/pemasaran-app/actions";
+import { getKunjunganHariIniAction } from "@/app/mkesindo/pemasaran-app/actions";
+import type { KunjunganHariIniRow } from "@/lib/queries/marketing-visit-log";
 import { subscribeKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
 
 const LABEL_JENIS: Record<string, string> = {

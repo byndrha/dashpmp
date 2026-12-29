@@ -81,6 +81,7 @@ import { deletePemesanan, getSalesOrderList } from "@/lib/queries/pemesanan";
 import { getCurrentAssignment } from "@/lib/queries/pengiriman-jadwal";
 import { catatSumberSo, getSoSumberMilikAkun, getSumberSo } from "@/lib/queries/pemesanan-sumber";
 import { getPool } from "@/lib/db";
+import { getStokEsRingkasan, type StokEsRingkasan } from "@/lib/queries/stok-es-ringkasan";
 import { revalidatePath } from "next/cache";
 
 function ownMitra(all: MitraRow[], marketingName: string): MitraRow[] {
@@ -904,9 +905,12 @@ export async function batalkanPesananSayaAction(salesOrderId: string): Promise<A
   });
 }
 
-export type { KunjunganHariIniRow };
-
 export async function getKunjunganHariIniAction(): Promise<KunjunganHariIniRow[]> {
   const session = await requireMarketing();
   return getKunjunganHariIni(session.user.id, getBusinessDateISO());
+}
+
+export async function getStokEsAction(): Promise<StokEsRingkasan> {
+  await requireMarketing();
+  return getStokEsRingkasan();
 }

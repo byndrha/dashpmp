@@ -18,6 +18,7 @@ import type { TopMitraPiutangRow } from "@/lib/queries/top-mitra-piutang";
 import type { PiutangStatus } from "@/lib/queries/aging";
 import type { PemasaranWilayahDeliveryRow } from "@/lib/queries/pemasaran-wilayah-delivery";
 import { cn } from "@/lib/utils";
+import { StokEsPanel } from "@/components/pemasaran-app/stok-es-panel";
 
 function formatQty(value: number): string {
   return value.toLocaleString("id-ID", { maximumFractionDigits: 1 });
@@ -140,7 +141,8 @@ export function BerandaTab() {
   const today = sales.comparisons[0]?.current;
 
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex flex-col gap-4 p-4 pt-0">
+      <StokEsPanel />
       <div className="grid grid-cols-2 gap-3">
         <Card>
           <CardContent className="flex flex-col gap-1 p-3">
