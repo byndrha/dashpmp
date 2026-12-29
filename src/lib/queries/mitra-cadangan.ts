@@ -1,4 +1,5 @@
 import { getPool, sql } from "@/lib/db";
+import type { Exec } from "@/lib/queries/mitra";
 import { bacaTitik, catatPerubahanTitik } from "@/lib/queries/mitra-titik-log";
 
 // Mitra Cadangan (DashboardMitraCadangan, lihat scripts/create-mitra-cadangan-table.ts):
@@ -7,9 +8,8 @@ import { bacaTitik, catatPerubahanTitik } from "@/lib/queries/mitra-titik-log";
 // dan Aplikasi Driver (STOP_LOKASI_COLUMNS → StopIsCadangan), dan tidak
 // membutuhkan titik lokasi.
 
-export async function isMitraCadangan(businessPartnerId: string): Promise<boolean> {
-  const pool = await getPool();
-  const r = await pool
+export async function isMitraCadangan(businessPartnerId: string, exec?: Exec): Promise<boolean> {
+  const r = await (exec ?? (await getPool()))
     .request()
     .input("bpId", sql.VarChar(16), businessPartnerId)
     .query(`SELECT 1 AS Ada FROM DashboardMitraCadangan WHERE BusinessPartnerID = @bpId`);

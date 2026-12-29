@@ -19,7 +19,10 @@ const contoh: AjukanTitikInput = {
 };
 
 /** `titikSaatIni` = titik yang "tersimpan" di DB palsu (null = belum ada). */
-function execPalsu(titikSaatIni: { Latitude: number; Longitude: number } | null = null) {
+function execPalsu(
+  titikSaatIni: { Latitude: number; Longitude: number } | null = null,
+  { cadangan = false, menunggu = [] as { LatBaru: number; LngBaru: number }[] } = {}
+) {
   const panggilan: { sql: string; input: Record<string, unknown> }[] = [];
   const exec = {
     request() {
@@ -31,6 +34,8 @@ function execPalsu(titikSaatIni: { Latitude: number; Longitude: number } | null 
         },
         async query(q: string) {
           panggilan.push({ sql: q, input });
+          if (/FROM DashboardMitraCadangan/.test(q)) return { recordset: cadangan ? [{ Ada: 1 }] : [] };
+          if (/SELECT LatBaru, LngBaru/.test(q)) return { recordset: menunggu };
           if (/SELECT Latitude, Longitude/.test(q)) return { recordset: titikSaatIni ? [titikSaatIni] : [] };
           return { recordset: [{ id: panggilan.length }], rowsAffected: [1] };
         },
@@ -80,7 +85,7 @@ describe("mitra-titik-pengajuan", () => {
     it(`menyimpan titik lama saat disetujui, bukan saat diajukan (${nama})`, async () => {
       // Diajukan ketika titik masih A (-7.1); saat disetujui titik sudah B (-7.3).
       const { exec, panggilan } = execPalsu({ Latitude: -7.3, Longitude: 111.3 });
-      await modul.terapkanPengajuan(exec, 42, { ...contoh, lokasiPengirimanId }, "9");
+      await modul.terapkanPengajuan(exec, 42, { ...contoh, lokasiPengirimanId });
       const u = panggilan.find((p) => /UPDATE DashboardMitraTitikPengajuan/.test(p.sql));
       assert.deepEqual(u?.input, { id: 42, latLama: -7.3, lngLama: 111.3 });
     });
@@ -88,7 +93,7 @@ describe("mitra-titik-pengajuan", () => {
 
   it("titik lama jadi NULL bila saat disetujui belum ada titik", async () => {
     const { exec, panggilan } = execPalsu();
-    await modul.terapkanPengajuan(exec, 42, contoh, "9");
+    await modul.terapkanPengajuan(exec, 42, contoh);
     const u = panggilan.find((p) => /UPDATE DashboardMitraTitikPengajuan/.test(p.sql));
     assert.deepEqual(u?.input, { id: 42, latLama: null, lngLama: null });
   });
@@ -115,10 +120,34 @@ describe("mitra-titik-pengajuan", () => {
     assert.equal(LABEL_SUMBER_TITIK.REVERT, "Kembalikan");
   });
 
+  it("menolak menerapkan titik ke mitra Cadangan tanpa menulis", async () => {
+    const { exec, panggilan } = execPalsu(null, { cadangan: true });
+    await assert.rejects(modul.terapkanPengajuan(exec, 42, contoh), /Cadangan/);
+    assert.equal(panggilan.length, 1);
+  });
+
+  it("log titik mencatat pengaju, bukan approver", async () => {
+    const { exec, panggilan } = execPalsu({ Latitude: -7.3, Longitude: 111.3 });
+    await modul.terapkanPengajuan(exec, 42, { ...contoh, olehAkunId: "77" });
+    const log = panggilan.find((p) => /INSERT INTO DashboardMitraTitikLog/.test(p.sql));
+    assert.equal(log?.input.akunId, "77");
+  });
+
   describe("confirmKunjungan bypass", () => {
-    it("adaPengajuanMenungguDariAkun is callable", async () => {
-      const { adaPengajuanMenungguDariAkun } = await import("../queries/mitra-titik-pengajuan");
-      assert.equal(typeof adaPengajuanMenungguDariAkun, "function");
+    const menunggu = [{ LatBaru: -7.2, LngBaru: 111.2 }];
+    const cek = (lat: number, daftar = menunggu) =>
+      modul.adaPengajuanMenungguDariAkun("BP-UJI", "1", { lat, lng: 111.2 }, 100, execPalsu(null, { menunggu: daftar }).exec);
+
+    it("lolos bila dalam 100 m dari titik yang diajukan", async () => {
+      assert.equal(await cek(-7.2005), true); // ~56 m
+    });
+
+    it("ditolak bila lebih dari 100 m", async () => {
+      assert.equal(await cek(-7.202), false); // ~222 m
+    });
+
+    it("ditolak bila tidak ada pengajuan menunggu", async () => {
+      assert.equal(await cek(-7.2, []), false);
     });
   });
 });

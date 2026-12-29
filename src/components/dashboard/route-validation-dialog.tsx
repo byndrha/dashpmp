@@ -1724,8 +1724,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
           return false;
         }
         const { nama, jarakM } = hasil.data;
-        toast.success(`Titik ${nama} diperbarui`, {
-          description: jarakM != null ? `Pindah ${jarakM.toLocaleString("id-ID")} m dari titik lama.` : "Sebelumnya belum punya titik.",
+        toast.success(`Perubahan titik ${nama} diajukan, menunggu persetujuan`, {
+          description: jarakM != null ? `Usulan pindah ${jarakM.toLocaleString("id-ID")} m dari titik lama.` : "Sebelumnya belum punya titik.",
         });
         if (targetId != null) {
           const rows = await getJadwalDetailAction(targetId);
@@ -1744,8 +1744,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
           return false;
         }
         const { nama, jarakM } = hasil.data;
-        toast.success(`Titik ${nama} diperbarui`, {
-          description: jarakM != null ? `Titik utama pindah ${jarakM.toLocaleString("id-ID")} m dari titik lama.` : "Sebelumnya belum punya titik.",
+        toast.success(`Perubahan titik ${nama} diajukan, menunggu persetujuan`, {
+          description: jarakM != null ? `Usulan pindah titik utama ${jarakM.toLocaleString("id-ID")} m dari titik lama.` : "Sebelumnya belum punya titik.",
         });
         return true;
       },

@@ -582,16 +582,18 @@ export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Prom
     // Focus plan ini). Jarak = jarak ke pin TERDEKAT milik mitra (utama +
     // lokasi pengiriman tambahan aktif, spec §9.4), sama dengan hitungan
     // client di tambah-kunjungan-sheet.tsx.
-    const terdekat = pinTerdekat(await getSemuaPinMitra(input.businessPartnerId), {
-      lat: input.latitude,
-      lng: input.longitude,
-    });
+    const posisi = { lat: input.latitude, lng: input.longitude };
+    const terdekat = pinTerdekat(await getSemuaPinMitra(input.businessPartnerId), posisi);
+    // Pengajuan titik yang masih menunggu hanya meloloskan kunjungan bila posisi
+    // sekarang dalam radius kunjungan dari titik yang diajukan.
+    const lolosPengajuan = () =>
+      adaPengajuanMenungguDariAkun(input.businessPartnerId, session.user.id, posisi, KUNJUNGAN_RADIUS_METERS);
     if (!terdekat) {
-      if (!(await adaPengajuanMenungguDariAkun(input.businessPartnerId, session.user.id))) {
+      if (!(await lolosPengajuan())) {
         throw new AppError("Lokasi mitra belum tersimpan. Silakan pin lokasi mitra terlebih dahulu.");
       }
     } else if (terdekat.jarakMeter > KUNJUNGAN_RADIUS_METERS) {
-      if (!(await adaPengajuanMenungguDariAkun(input.businessPartnerId, session.user.id))) {
+      if (!(await lolosPengajuan())) {
         throw new AppError(
           `Anda berada ${Math.round(terdekat.jarakMeter)}m dari lokasi mitra terdekat (${terdekat.pin.label}) — kunjungan hanya bisa dikonfirmasi dalam radius ${KUNJUNGAN_RADIUS_METERS}m.`
         );

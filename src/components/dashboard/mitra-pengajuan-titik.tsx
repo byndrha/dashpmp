@@ -2,13 +2,14 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Check, X, RotateCcw, Clock, ChevronDown, ChevronUp } from "lucide-react";
+import { Check, X, RotateCcw, Clock, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { konfirmasi } from "@/components/konfirmasi";
-import { LABEL_SUMBER_TITIK } from "@/lib/titik-mitra";
+import { LABEL_SUMBER_TITIK, jarakMeter } from "@/lib/titik-mitra";
+import { formatJarakM } from "@/lib/klasifikasi-berhenti";
 import type { PengajuanTitikRow } from "@/lib/queries/mitra-titik-pengajuan";
 import {
   getPengajuanMitraAction,
@@ -38,6 +39,30 @@ function BarisKoordinat({ label, lat, lng }: { label: string; lat: number | null
     <span>
       {label}: <span className="font-mono tabular-nums">{formatKoordinat(lat, lng)}</span>
     </span>
+  );
+}
+
+function JarakDanPeta({ row }: { row: PengajuanTitikRow }) {
+  const lama = row.latLama != null && row.lngLama != null ? { lat: row.latLama, lng: row.lngLama } : null;
+  const url = lama
+    ? `https://www.google.com/maps/dir/${lama.lat},${lama.lng}/${row.latBaru},${row.lngBaru}`
+    : `https://www.google.com/maps/search/?api=1&query=${row.latBaru},${row.lngBaru}`;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+      <span className="text-muted-foreground">
+        {lama ? (
+          <>
+            Jarak: <span className="font-medium tabular-nums text-foreground">{formatJarakM(jarakMeter(lama, { lat: row.latBaru, lng: row.lngBaru }))}</span>
+          </>
+        ) : (
+          "Belum ada titik sebelumnya"
+        )}
+      </span>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary underline underline-offset-2">
+        <ExternalLink className="size-3" aria-hidden />
+        Lihat di Google Maps
+      </a>
+    </div>
   );
 }
 
@@ -105,6 +130,7 @@ function PengajuanRow({
           <span>→</span>
           <BarisKoordinat label="Baru" lat={row.latBaru} lng={row.lngBaru} />
         </div>
+        {row.status === "MENUNGGU" && <JarakDanPeta row={row} />}
         {row.akurasiM != null && (
           <span className="text-muted-foreground">Akurasi GPS: {row.akurasiM} m</span>
         )}

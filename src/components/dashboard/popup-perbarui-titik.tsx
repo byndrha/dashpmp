@@ -209,8 +209,8 @@ function PilihMitra({
       <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-[12px]">
         <CheckCircle2 className="mt-px size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
         <span>
-          Titik <span className="font-semibold">{tersimpan}</span> dipindah ke sini.
-          <span className="block text-[11px] text-muted-foreground">Berlaku mulai pengiriman berikutnya.</span>
+          Perubahan titik <span className="font-semibold">{tersimpan}</span> diajukan, menunggu persetujuan.
+          <span className="block text-[11px] text-muted-foreground">Titik belum berubah sampai disetujui.</span>
         </span>
       </div>
     );

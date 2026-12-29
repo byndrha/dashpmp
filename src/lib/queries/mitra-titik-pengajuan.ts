@@ -9,7 +9,8 @@ import type { Exec } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
 import { denganTransaksi, ubahTitikMitra } from "@/lib/queries/mitra-titik-log";
 import { getAkunNamaMap } from "@/lib/queries/akun";
-import type { Koordinat, SumberTitik } from "@/lib/titik-mitra";
+import { isMitraCadangan } from "@/lib/queries/mitra-cadangan";
+import { jarakMeter, type Koordinat, type SumberTitik } from "@/lib/titik-mitra";
 
 export type StatusPengajuan = "MENUNGGU" | "DISETUJUI" | "DITOLAK";
 
@@ -137,12 +138,10 @@ async function bacaUntukDiputuskan(
   };
 }
 
-/** Tulis titik pengajuan ke mitra (+ log) atas nama `akunId`; kembalikan titik yang ditimpa. */
-async function terapkanTitik(
-  exec: Exec,
-  p: AjukanTitikInput,
-  akunId: string
-): Promise<{ lama: Koordinat | null }> {
+/** Tulis titik pengajuan ke mitra (+ log) atas nama pengaju; kembalikan titik yang ditimpa. */
+async function terapkanTitik(exec: Exec, p: AjukanTitikInput): Promise<{ lama: Koordinat | null }> {
+  // Log mencatat pengaju; approver sudah tercatat di DiputuskanOleh pengajuan.
+  const akunId = p.olehAkunId;
   const ref = {
     sumber: p.sumber,
     akurasiM: p.akurasiM,
@@ -176,10 +175,12 @@ async function terapkanTitik(
 export async function terapkanPengajuan(
   exec: Exec,
   pengajuanId: number,
-  p: AjukanTitikInput,
-  akunId: string
+  p: AjukanTitikInput
 ): Promise<void> {
-  const { lama } = await terapkanTitik(exec, p, akunId);
+  if (await isMitraCadangan(p.businessPartnerId, exec)) {
+    throw new AppError("Mitra Cadangan tidak memakai titik lokasi.");
+  }
+  const { lama } = await terapkanTitik(exec, p);
   await exec
     .request()
     .input("id", sql.Int, pengajuanId)
@@ -214,7 +215,7 @@ async function tandaiDiputuskan(
 export async function setujuiPengajuan(pengajuanId: number, akunId: string): Promise<void> {
   await denganTransaksi(undefined, async (x) => {
     const p = await bacaUntukDiputuskan(x, pengajuanId, "MENUNGGU");
-    await terapkanPengajuan(x, pengajuanId, p, akunId);
+    await terapkanPengajuan(x, pengajuanId, p);
     await tandaiDiputuskan(x, pengajuanId, "DISETUJUI", akunId, null);
   });
 }
@@ -253,7 +254,7 @@ export async function kembalikanPengajuan(pengajuanId: number, akunId: string): 
     const asal = await bacaUntukDiputuskan(x, pengajuanId, "DISETUJUI");
     const revert = susunPengajuanRevert(asal, akunId);
     const idBaru = await sisipkan(x, revert, "DISETUJUI", akunId);
-    await terapkanPengajuan(x, idBaru, revert, akunId);
+    await terapkanPengajuan(x, idBaru, revert);
     return idBaru;
   });
 }
@@ -328,16 +329,26 @@ export async function hitungPengajuanMenunggu(bpIds: string[]): Promise<Map<stri
   return hasil;
 }
 
-/** True bila akun ini masih punya pengajuan MENUNGGU untuk mitra tersebut. */
-export async function adaPengajuanMenungguDariAkun(bpId: string, akunId: string): Promise<boolean> {
-  const pool = await getPool();
-  const res = await pool
+/**
+ * True bila akun ini punya pengajuan MENUNGGU untuk mitra tersebut yang titik
+ * barunya berjarak maksimal `radiusM` dari `posisi`.
+ */
+export async function adaPengajuanMenungguDariAkun(
+  bpId: string,
+  akunId: string,
+  posisi: Koordinat,
+  radiusM: number,
+  exec?: Exec
+): Promise<boolean> {
+  const res = await (exec ?? (await getPool()))
     .request()
     .input("bpId", sql.VarChar(16), bpId)
     .input("akunId", sql.VarChar(16), akunId).query(`
-      SELECT TOP 1 1 AS Ada
+      SELECT LatBaru, LngBaru
       FROM DashboardMitraTitikPengajuan
       WHERE BusinessPartnerID = @bpId AND Status = 'MENUNGGU' AND OlehAkunID = @akunId
     `);
-  return res.recordset.length > 0;
+  return (res.recordset as { LatBaru: number; LngBaru: number }[]).some(
+    (r) => jarakMeter(posisi, { lat: Number(r.LatBaru), lng: Number(r.LngBaru) }) <= radiusM
+  );
 }

@@ -574,7 +574,7 @@ export function TambahKunjunganSheet() {
       // needsPin jadi false dan mitraLat/Lng ikut pin ini, tanpa perlu
       // refetch getKunjunganMitraOptionsAction.
       setSavedPin({ lat: posisi.lat, lng: posisi.lng });
-      toast.success("Titik mitra tersimpan.");
+      toast.success("Titik mitra diajukan, menunggu persetujuan.");
     });
   }
 
@@ -609,7 +609,7 @@ export function TambahKunjunganSheet() {
       setRouteInfo(null);
       setRouteError(null);
       setKoreksiOpen(false);
-      toast.success("Titik mitra diperbarui. Silakan lanjutkan kunjungan.");
+      toast.success("Perubahan titik diajukan, menunggu persetujuan. Silakan lanjutkan kunjungan.");
     });
   }
 
