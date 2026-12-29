@@ -588,7 +588,26 @@ export function MitraFormDialog({
                   Status titik utama: <ChipStatusTitik status={statusTitik} />
                 </div>
               )}
-              <MitraPengajuanTitik businessPartnerId={bpId} canApprove={canApprove} />
+              <MitraPengajuanTitik
+                businessPartnerId={bpId}
+                canApprove={canApprove}
+                onBerubah={async () => {
+                  const d = await getMitraDetailAction(bpId);
+                  if (d.success && d.data) {
+                    const segar = mitraKeAlamatForm(d.data);
+                    setAlamat((prev) => ({
+                      ...segar,
+                      alamatMitra: {
+                        ...prev.alamatMitra,
+                        latitude: segar.alamatMitra.latitude,
+                        longitude: segar.alamatMitra.longitude,
+                        geoAlamat: segar.alamatMitra.geoAlamat,
+                      },
+                    }));
+                    setVersiAlamat((v) => v + 1);
+                  }
+                }}
+              />
               <RiwayatTitikMitra businessPartnerId={bpId} muat={getRiwayatTitikAction} />
             </div>
           )}

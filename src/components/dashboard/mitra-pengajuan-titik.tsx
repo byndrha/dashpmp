@@ -48,7 +48,7 @@ function PengajuanRow({
 }: {
   row: PengajuanTitikRow;
   canApprove: boolean;
-  onSelesai: () => void;
+  onSelesai: (titikBerubah: boolean) => void;
 }) {
   const [pending, startTransition] = useTransition();
   const [showTolak, setShowTolak] = useState(false);
@@ -62,7 +62,7 @@ function PengajuanRow({
       const r = await setujuiPengajuanAction(row.pengajuanId);
       if (!r.success) { toast.error(r.error); return; }
       toast.success("Pengajuan disetujui.");
-      onSelesai();
+      onSelesai(true);
     });
   }
 
@@ -72,7 +72,7 @@ function PengajuanRow({
       if (!r.success) { toast.error(r.error); return; }
       toast.success("Pengajuan ditolak.");
       setShowTolak(false);
-      onSelesai();
+      onSelesai(false);
     });
   }
 
@@ -82,7 +82,7 @@ function PengajuanRow({
       const r = await kembalikanPengajuanAction(row.pengajuanId);
       if (!r.success) { toast.error(r.error); return; }
       toast.success("Titik dikembalikan.");
-      onSelesai();
+      onSelesai(true);
     });
   }
 
@@ -168,18 +168,20 @@ function PengajuanRow({
 export function MitraPengajuanTitik({
   businessPartnerId,
   canApprove,
+  onBerubah,
 }: {
   businessPartnerId: string;
   canApprove: boolean;
+  onBerubah?: () => void;
 }) {
   const [rows, setRows] = useState<PengajuanTitikRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [terbuka, setTerbuka] = useState(false);
 
   function muat() {
-    setError(null);
     getPengajuanMitraAction(businessPartnerId).then((r) => {
       if (!r.success) { setError(r.error); return; }
+      setError(null);
       setRows(r.data);
     });
   }
@@ -212,7 +214,7 @@ export function MitraPengajuanTitik({
       {terbuka && (
         <div className="flex flex-col gap-2">
           {rows.map((r) => (
-            <PengajuanRow key={r.pengajuanId} row={r} canApprove={canApprove} onSelesai={muat} />
+            <PengajuanRow key={r.pengajuanId} row={r} canApprove={canApprove} onSelesai={(titikBerubah) => { muat(); if (titikBerubah) onBerubah?.(); }} />
           ))}
         </div>
       )}
