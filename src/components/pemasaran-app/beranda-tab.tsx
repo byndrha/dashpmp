@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { RiwayatKunjunganDialog } from "@/components/pemasaran-app/riwayat-kunjungan-dialog";
-import { formatRupiah } from "@/lib/format";
+import { formatRupiah, formatRupiahRingkas } from "@/lib/format";
 import { getBerandaDataAction, getWilayahDeliveryAction, setMitraNoteAction } from "@/app/mkesindo/pemasaran-app/actions";
 import { subscribeKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
 import type { TopMitraPiutangRowWithKunjungan } from "@/app/mkesindo/pemasaran-app/actions";
@@ -146,21 +146,25 @@ export function BerandaTab() {
 
       <div>
         <p className="mb-1.5 text-xs font-medium text-muted-foreground">Perbandingan Penjualan</p>
-        <div className="flex gap-1.5 overflow-x-auto">
-          {sales.comparisons.map((c) => {
+        <div className="grid grid-cols-4 gap-1.5">
+          {/* Query mengurutkan terkini dulu; di sini dibaca kiri ke kanan, terkini paling kanan. */}
+          {[...sales.comparisons].reverse().map((c) => {
             const pct = c.NominalPctChange;
             return (
-              <div key={c.label} className="min-w-0 flex-1 rounded-lg bg-card p-2 shadow-sm">
+              <div key={c.label} className="min-w-0 rounded-lg bg-card p-2 shadow-sm">
                 <p className="truncate text-[10px] text-muted-foreground">{c.label}</p>
-                <p className="text-xs font-semibold tabular-nums">{formatRupiah(c.previous?.NetSales ?? 0)}</p>
-                <p className="text-[9px] tabular-nums text-muted-foreground">
-                  {c.previous?.DOQty.toLocaleString("id-ID") ?? 0} ktg
-                  {pct != null && (
-                    <span className={pct >= 0 ? "text-emerald-600" : "text-destructive"}>
-                      {" "}{pct >= 0 ? "+" : ""}{pct.toFixed(0)}%
-                    </span>
-                  )}
+                <p className="truncate text-[11px] font-semibold tabular-nums">
+                  {c.previous ? formatRupiahRingkas(c.previous.NetSales) : "-"}
                 </p>
+                <p className="truncate text-[9px] tabular-nums text-muted-foreground">
+                  {c.previous ? `${c.previous.DOQty.toLocaleString("id-ID")} ktg` : "-"}
+                </p>
+                {pct != null && (
+                  <p className={cn("text-[9px] tabular-nums", pct >= 0 ? "text-emerald-600" : "text-destructive")}>
+                    {pct >= 0 ? "+" : ""}
+                    {pct.toFixed(0)}%
+                  </p>
+                )}
               </div>
             );
           })}

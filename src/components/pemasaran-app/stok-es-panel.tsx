@@ -7,7 +7,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { getStokEsAction } from "@/app/mkesindo/pemasaran-app/actions";
-import type { StokEsRingkasan } from "@/lib/queries/stok-es-ringkasan";
+import type { StokEsRingkasan, TitikStok6Jam } from "@/lib/queries/stok-es-ringkasan";
+import { formatRupiahRingkas } from "@/lib/format";
 
 function fmt(n: number): string {
   return n.toLocaleString("id-ID");
@@ -26,11 +27,11 @@ function MiniBarChart({
         {data.map((d, i) => (
           <div key={i} className="flex flex-1 items-end gap-px" style={{ height: "100%" }}>
             <div
-              className="flex-1 rounded-t-sm bg-primary/60"
+              className="flex-1 rounded-t-sm bg-primary"
               style={{ height: `${(d.produksi / maxVal) * 100}%`, minHeight: d.produksi > 0 ? 2 : 0 }}
             />
             <div
-              className="flex-1 rounded-t-sm bg-emerald-500/70"
+              className="flex-1 rounded-t-sm bg-amber-500"
               style={{ height: `${(d.terkirim / maxVal) * 100}%`, minHeight: d.terkirim > 0 ? 2 : 0 }}
             />
           </div>
@@ -47,46 +48,45 @@ function MiniBarChart({
   );
 }
 
-function StokSparkline({ data }: { data: { tanggal: string; stok: number }[] }) {
-  const vals = data.map((d) => d.stok);
-  const max = Math.max(...vals, 1);
-  const min = Math.min(...vals, 0);
-  const range = max - min || 1;
-  const h = 32;
-  const w = 72;
-  const step = w / Math.max(vals.length - 1, 1);
-  const points = vals.map((v, i) => `${i * step},${h - ((v - min) / range) * h}`).join(" ");
+function StokSparkline({ data }: { data: TitikStok6Jam[] }) {
+  const w = 150;
+  const h = 34;
+  const max = Math.max(...data.map((d) => d.stok), 1);
+  const step = w / Math.max(data.length - 1, 1);
+  const x = (i: number) => i * step;
+  const y = (stok: number) => h - (stok / max) * h;
+  const garis = data.map((d, i) => `${x(i)},${y(d.stok)}`).join(" ");
+  const akhir = data.length - 1;
+  // Garis tipis + tanggal tepat di tengah malam WIB, penanda pergantian hari.
+  const tengahMalam = data.flatMap((d, i) => (d.waktu?.endsWith("00:00") ? [{ i, tgl: d.waktu.slice(8, 10) }] : []));
 
   return (
-    <div className="flex flex-col items-end">
-      <svg width={w} height={h} className="overflow-visible">
-        <polyline
-          points={points}
-          fill="none"
-          stroke="currentColor"
-          className="text-primary"
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {vals.map((v, i) => (
-          <circle
-            key={i}
-            cx={i * step}
-            cy={h - ((v - min) / range) * h}
-            r={2.5}
-            className={i === vals.length - 1 ? "fill-primary" : "fill-muted-foreground/40"}
-          />
-        ))}
-      </svg>
-      <div className="mt-0.5 flex w-full justify-between">
-        {data.map((d, i) => (
-          <span key={i} className="text-[8px] tabular-nums text-muted-foreground">
-            {d.tanggal.slice(8)}
-          </span>
-        ))}
-      </div>
-    </div>
+    <svg
+      width={w}
+      height={h + 12}
+      className="shrink-0 overflow-visible"
+      role="img"
+      aria-label={`Tren stok 5 hari terakhir per 6 jam, tertinggi ${fmt(max)} kantong, sekarang ${fmt(data[akhir].stok)} kantong`}
+    >
+      {tengahMalam.map(({ i, tgl }) => (
+        <g key={i}>
+          <line x1={x(i)} x2={x(i)} y1={0} y2={h} className="stroke-border" strokeWidth={1} />
+          <text x={x(i)} y={h + 10} textAnchor="middle" className="fill-muted-foreground text-[9px] tabular-nums">
+            {tgl}
+          </text>
+        </g>
+      ))}
+      <polygon points={`0,${h} ${garis} ${w},${h}`} className="fill-primary/10" />
+      <polyline
+        points={garis}
+        fill="none"
+        className="stroke-primary"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx={x(akhir)} cy={y(data[akhir].stok)} r={2.5} className="fill-primary" />
+    </svg>
   );
 }
 
@@ -135,13 +135,16 @@ export function StokEsPanel({
         <div className="flex items-center gap-1.5 text-xs font-medium">
           <Snowflake className="size-3.5" />
           Stok Coldstorage
+          {data.trenStok5Hari.length > 0 && (
+            <span className="ml-auto text-[10px] font-normal text-muted-foreground">5 hari, per 6 jam</span>
+          )}
         </div>
-        <div className="mt-1 flex items-end justify-between">
+        <div className="mt-1.5 flex items-end justify-between gap-3">
           <div>
             <span className="text-xl font-semibold tabular-nums">{fmt(data.stokTotal)}</span>
             <span className="ml-1.5 text-[11px] text-muted-foreground">kantong 10KG</span>
           </div>
-          {data.trenStok3Hari.length > 0 && <StokSparkline data={data.trenStok3Hari} />}
+          {data.trenStok5Hari.length > 0 && <StokSparkline data={data.trenStok5Hari} />}
         </div>
       </div>
 
@@ -220,11 +223,11 @@ export function StokEsPanel({
           </div>
           <div className="mt-2 flex gap-3">
             <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-              <span className="inline-block size-2 rounded-full bg-primary/60" />
+              <span className="inline-block size-2 rounded-full bg-primary" />
               Produksi
             </span>
             <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-              <span className="inline-block size-2 rounded-full bg-emerald-500/70" />
+              <span className="inline-block size-2 rounded-full bg-amber-500" />
               Terkirim
             </span>
           </div>
@@ -243,18 +246,11 @@ export function StokEsPanel({
         <div className="rounded-xl border bg-card p-2.5 text-center">
           <p className="text-[11px] text-muted-foreground">Penjualan</p>
           <p className="text-lg font-semibold tabular-nums">
-            {formatRp(todayNetSales ?? 0)}
+            {formatRupiahRingkas(todayNetSales ?? 0)}
           </p>
           <p className="text-[10px] text-muted-foreground">hari ini</p>
         </div>
       </div>
     </section>
   );
-}
-
-function formatRp(n: number): string {
-  if (n >= 1_000_000_000) return `Rp ${(n / 1_000_000_000).toFixed(1).replace(".", ",")}M`;
-  if (n >= 1_000_000) return `Rp ${(n / 1_000_000).toFixed(1).replace(".", ",")}jt`;
-  if (n >= 1_000) return `Rp ${(n / 1_000).toFixed(0).replace(".", ",")}rb`;
-  return `Rp ${n.toLocaleString("id-ID")}`;
 }

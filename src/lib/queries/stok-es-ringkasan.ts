@@ -12,8 +12,9 @@ export interface TrenHarian {
   terkirim: number;
 }
 
-export interface TrenStokHarian {
-  tanggal: string;
+export interface TitikStok6Jam {
+  /** Jam dinding WIB, "YYYY-MM-DD HH:mm"; null = titik "sekarang". */
+  waktu: string | null;
   stok: number;
 }
 
@@ -23,13 +24,65 @@ export interface StokEsRingkasan {
   sisaNonAlokasi: number;
   alokasiPerItem: AlokasiSOPerItem[];
   tren7Hari: TrenHarian[];
-  trenStok3Hari: TrenStokHarian[];
+  trenStok5Hari: TitikStok6Jam[];
   pctAlokasi: number;
+}
+
+// Stok cold storage pada 20 batas 6-jam terakhir (00/06/12/18 WIB, 5 hari),
+// dihitung mundur dari log pergerakan pallet yang sebenarnya:
+//   stok(T) = sisa sekarang + diambil setelah T - masuk pallet setelah T
+// Sengaja BUKAN dari DeliveryOrder: TransDate tidak memuat jam muat nyata, dan
+// kantong 5kg / es yang belum dipallet tidak pernah mengurangi stok pallet.
+// Semua kolom waktu di sini diisi GETDATE() server (UTC), jadi batas WIB
+// digeser -7 jam. Dicocokkan 2026-12-29 dengan 20 snapshot akhir shift
+// (DashboardLaporanShiftStokEsSnapshot): 17 persis sama, sisanya selisih
+// 40-115 kantong.
+async function getTrenStokPer6Jam(): Promise<TitikStok6Jam[]> {
+  try {
+    const pool = await getPool();
+    const result = await pool.request().query(`
+      WITH batas AS (
+        SELECT DATEADD(HOUR,
+          DATEDIFF(HOUR, 0, DATEADD(HOUR, 7, GETUTCDATE())) / 6 * 6 - v.number * 6, 0) AS wib
+        FROM master.dbo.spt_values v
+        WHERE v.type = 'P' AND v.number BETWEEN 0 AND 19
+      ),
+      gerak AS (
+        SELECT TanggalProduksi AS waktu, -Qty10KG AS qty
+        FROM DashboardProduksiBatch
+        WHERE IsDeleted = 0 AND TanggalProduksi >= DATEADD(DAY, -6, GETUTCDATE())
+        UNION ALL
+        SELECT d.ModifiedDate, d.Qty10KGDiambil
+        FROM DashboardProduksiMuatanDetail d
+        JOIN DashboardProduksiBatch b ON b.BatchID = d.BatchID AND b.IsDeleted = 0
+        WHERE d.ModifiedDate >= DATEADD(DAY, -6, GETUTCDATE())
+        UNION ALL
+        SELECT CreatedDate, Qty
+        FROM DashboardTakeAwayAlokasi
+        WHERE SumberTipe = 'BATCH' AND CreatedDate >= DATEADD(DAY, -6, GETUTCDATE())
+      )
+      SELECT CONVERT(VARCHAR(16), batas.wib, 120) AS waktu,
+        (SELECT ISNULL(SUM(SisaQty10KG), 0) FROM DashboardProduksiBatch WHERE IsDeleted = 0 AND SisaQty10KG > 0)
+        + ISNULL(SUM(g.qty), 0) AS stok
+      FROM batas
+      LEFT JOIN gerak g ON g.waktu > DATEADD(HOUR, -7, batas.wib)
+      GROUP BY batas.wib
+      ORDER BY batas.wib ASC
+    `);
+    return (result.recordset as { waktu: string; stok: number }[]).map((r) => ({
+      waktu: r.waktu,
+      stok: Math.max(r.stok, 0),
+    }));
+  } catch (err) {
+    // Sparkline hanya pelengkap: jangan sampai menjatuhkan seluruh panel stok.
+    console.error("[stok-es] gagal menghitung tren stok per 6 jam", err);
+    return [];
+  }
 }
 
 export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
   const pool = await getPool();
-  const [stokResult, alokasiResult, alokasiDetailResult, trenResult] = await Promise.all([
+  const [stokResult, alokasiResult, alokasiDetailResult, trenResult, trenStok5Hari] = await Promise.all([
     pool.request().query(`
       SELECT ISNULL(SUM(SisaQty10KG), 0) AS Total
       FROM DashboardProduksiBatch
@@ -86,12 +139,15 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
         WHERE v.type = 'P' AND v.number BETWEEN 0 AND 6
       ) dt
       LEFT JOIN (
-        SELECT TanggalProduksi, SUM(Qty10KG) AS produksi
+        -- TanggalLabel (DATE), bukan TanggalProduksi: yang terakhir itu waktu
+        -- input lengkap dengan jam (UTC) sehingga tidak pernah sama dengan dt.d.
+        -- TanggalLabel juga berganti hari pukul 14:00 WIB, sama dengan TransDate DO.
+        SELECT TanggalLabel, SUM(Qty10KG) AS produksi
         FROM DashboardProduksiBatch
         WHERE IsDeleted = 0
-          AND TanggalProduksi >= DATEADD(DAY, -6, CAST(GETDATE() AS DATE))
-        GROUP BY TanggalProduksi
-      ) p ON p.TanggalProduksi = dt.d
+          AND TanggalLabel >= DATEADD(DAY, -6, CAST(GETDATE() AS DATE))
+        GROUP BY TanggalLabel
+      ) p ON p.TanggalLabel = dt.d
       LEFT JOIN (
         SELECT CAST(do2.TransDate AS DATE) AS tgl,
           SUM(CASE WHEN dod.ItemID IN ('0111','0113') THEN CAST(dod.Delivered AS FLOAT) * 0.5
@@ -105,6 +161,7 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
       ) k ON k.tgl = dt.d
       ORDER BY dt.d ASC
     `),
+    getTrenStokPer6Jam(),
   ]);
 
   const stokTotal = (stokResult.recordset[0] as { Total: number }).Total;
@@ -129,15 +186,14 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
 
   const pctAlokasi = stokTotal > 0 ? Math.round((alokasiSO / stokTotal) * 100) : 0;
 
-  // Tren stok 3 hari: hitung mundur dari stok sekarang menggunakan delta harian
-  // stok(hari) = stokSekarang + sum(terkirim - produksi) untuk hari-hari setelahnya
-  const last3 = tren7Hari.slice(-3);
-  const trenStok3Hari: TrenStokHarian[] = [];
-  let akkumulasi = stokTotal;
-  for (let i = last3.length - 1; i >= 0; i--) {
-    trenStok3Hari.unshift({ tanggal: last3[i].tanggal, stok: Math.max(akkumulasi, 0) });
-    akkumulasi = akkumulasi + last3[i].terkirim - last3[i].produksi;
-  }
-
-  return { stokTotal, alokasiSO, sisaNonAlokasi, alokasiPerItem, tren7Hari, trenStok3Hari, pctAlokasi };
+  return {
+    stokTotal,
+    alokasiSO,
+    sisaNonAlokasi,
+    alokasiPerItem,
+    tren7Hari,
+    // Tanpa riwayat, satu titik "sekarang" saja bukan tren.
+    trenStok5Hari: trenStok5Hari.length > 0 ? [...trenStok5Hari, { waktu: null, stok: stokTotal }] : [],
+    pctAlokasi,
+  };
 }

@@ -8,6 +8,14 @@ export function formatRupiah(value: number): string {
   return rupiahFormatter.format(value ?? 0);
 }
 
+/** Nominal singkat untuk ruang sempit (kartu ponsel): "Rp 41,3jt", "Rp 1,2M". */
+export function formatRupiahRingkas(n: number): string {
+  if (n >= 1_000_000_000) return `Rp ${(n / 1_000_000_000).toFixed(1).replace(".", ",")}M`;
+  if (n >= 1_000_000) return `Rp ${(n / 1_000_000).toFixed(1).replace(".", ",")}jt`;
+  if (n >= 1_000) return `Rp ${(n / 1_000).toFixed(0)}rb`;
+  return `Rp ${n.toLocaleString("id-ID")}`;
+}
+
 export function formatPercent(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
 }
