@@ -331,6 +331,9 @@ export function TambahKunjunganSheet() {
   const [modeMitraBaru, setModeMitraBaru] = useState(false);
   const [namaMitraBaru, setNamaMitraBaru] = useState("");
   const [noHPMitraBaru, setNoHPMitraBaru] = useState("");
+  const [namaPJMitraBaru, setNamaPJMitraBaru] = useState("");
+  const [nikMitraBaru, setNikMitraBaru] = useState("");
+  const [fotoNIK, setFotoNIK] = useState<File | null>(null);
   // Pin utama yang BERHASIL disimpan/diperbarui sesi ini (pasang titik via
   // GPS, atau pembetulan titik saat kunjungan) — belum refresh mitraOptions.
   const [savedPin, setSavedPin] = useState<{ lat: number; lng: number } | null>(null);
@@ -412,6 +415,9 @@ export function TambahKunjunganSheet() {
     setModeMitraBaru(false);
     setNamaMitraBaru("");
     setNoHPMitraBaru("");
+    setNamaPJMitraBaru("");
+    setNikMitraBaru("");
+    setFotoNIK(null);
     resetStateMitra();
   }
 
@@ -644,7 +650,7 @@ export function TambahKunjunganSheet() {
       .finally(() => setRouteLoading(false));
   }
 
-  async function uploadPhoto(file: File, slot: "depan" | "penagihan" | "bukti-transfer"): Promise<string> {
+  async function uploadPhoto(file: File, slot: "depan" | "penagihan" | "bukti-transfer" | "nik"): Promise<string> {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("businessPartnerId", modeMitraBaru ? FOLDER_FOTO_MITRA_BARU : selectedMitra!.BusinessPartnerID);
@@ -710,10 +716,11 @@ export function TambahKunjunganSheet() {
     const buktiTransfer = berhasilMenagih && metodeBayar === "TRANSFER" ? fotoBuktiTransfer : null;
     startTransition(async () => {
       try {
-        const [fotoTampakDepanPath, fotoPenagihanPath, fotoBuktiTransferPath] = await Promise.all([
+        const [fotoTampakDepanPath, fotoPenagihanPath, fotoBuktiTransferPath, fotoNIKPath] = await Promise.all([
           uploadPhoto(fotoDepan, "depan"),
           uploadPhoto(fotoPenagihan, "penagihan"),
           buktiTransfer ? uploadPhoto(buktiTransfer, "bukti-transfer") : undefined,
+          modeMitraBaru && fotoNIK ? uploadPhoto(fotoNIK, "nik") : undefined,
         ]);
         // dateISO TIDAK dikirim lagi dari sini — dihitung server-side di
         // confirmKunjunganAction lewat getBusinessDateISO() (WIB-aware),
@@ -721,7 +728,13 @@ export function TambahKunjunganSheet() {
         const result = await confirmKunjunganAction({
           businessPartnerId: modeMitraBaru ? "" : selectedMitra!.BusinessPartnerID,
           mitraBaru: modeMitraBaru
-            ? { nama: namaMitraBaru.trim(), noHP: noHPMitraBaru.trim() || undefined }
+            ? {
+                nama: namaMitraBaru.trim(),
+                noHP: noHPMitraBaru.trim() || undefined,
+                namaPJ: namaPJMitraBaru.trim() || undefined,
+                nik: nikMitraBaru.trim() || undefined,
+                fotoNIKPath,
+              }
             : undefined,
           jenisKunjungan: JENIS_KUNJUNGAN.filter((j) => jenisKunjungan.has(j)),
           subJenisLainnya: adaLainnya ? [...subJenisLainnya] : undefined,
@@ -818,6 +831,32 @@ export function TambahKunjunganSheet() {
                       maxLength={50}
                       placeholder="08..."
                     />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mitra-baru-pj" className="text-xs">
+                      Nama Penanggung Jawab (opsional)
+                    </Label>
+                    <Input
+                      id="mitra-baru-pj"
+                      value={namaPJMitraBaru}
+                      onChange={(e) => setNamaPJMitraBaru(e.target.value)}
+                      maxLength={200}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mitra-baru-nik" className="text-xs">
+                      No. NIK (opsional)
+                    </Label>
+                    <Input
+                      id="mitra-baru-nik"
+                      inputMode="numeric"
+                      value={nikMitraBaru}
+                      onChange={(e) => setNikMitraBaru(e.target.value)}
+                      maxLength={20}
+                    />
+                  </div>
+                  <div className="w-1/2">
+                    <PhotoSlot label="Foto NIK (opsional)" facingMode="environment" file={fotoNIK} onCapture={setFotoNIK} />
                   </div>
                 </div>
               ) : (

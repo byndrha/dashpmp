@@ -3,6 +3,7 @@ import { getPgPool } from "@/lib/pg";
 import { getBusinessDate, monthBoundary } from "@/lib/business-date";
 import { createMitra, type MitraInput } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
+import { simpanIdentitasMitra } from "@/lib/queries/mitra-identitas";
 import {
   getKompetitorIdsMitra,
   listKompetitor,
@@ -70,6 +71,9 @@ export interface PengajuanRow {
   FotoPenagihanPath: string | null;
   SubJenisLainnya: string | null; // dipisah koma
   CatatanKunjungan: string | null;
+  NamaPJ: string | null;
+  NIK: string | null; // sensitif: saring sebelum dikirim ke pengguna tanpa izin
+  FotoNIKPath: string | null; // sensitif
 }
 
 // MarketingUserID -> nama can't be joined in one SQL statement since
@@ -104,7 +108,10 @@ export async function getPengajuanList(): Promise<PengajuanRow[]> {
         dmp.FotoDepanPath,
         dmp.FotoPenagihanPath,
         dmp.SubJenisLainnya,
-        dmp.CatatanKunjungan
+        dmp.CatatanKunjungan,
+        dmp.NamaPJ,
+        dmp.NIK,
+        dmp.FotoNIKPath
     FROM DashboardMitraPengajuan dmp
     ORDER BY dmp.CreatedAt DESC
   `);
@@ -265,6 +272,9 @@ export interface PengajuanDariKunjunganInput {
   fotoPenagihanPath?: string | null;
   subJenisLainnya?: string | null; // dipisah koma
   catatanKunjungan?: string | null;
+  namaPJ?: string | null;
+  nik?: string | null;
+  fotoNIKPath?: string | null;
 }
 
 // Pengajuan mitra baru dari alur Kunjungan. Qty, harga, wilayah, dan alamat
@@ -285,14 +295,17 @@ export async function createPengajuanDariKunjungan(
     .input("fotoDepan", sql.VarChar(512), input.fotoDepanPath ?? null)
     .input("fotoPenagihan", sql.VarChar(512), input.fotoPenagihanPath ?? null)
     .input("subJenisLainnya", sql.VarChar(32), input.subJenisLainnya ?? null)
-    .input("catatanKunjungan", sql.NVarChar(500), input.catatanKunjungan ?? null).query(`
+    .input("catatanKunjungan", sql.NVarChar(500), input.catatanKunjungan ?? null)
+    .input("namaPJ", sql.VarChar(200), input.namaPJ ?? null)
+    .input("nik", sql.VarChar(20), input.nik ?? null)
+    .input("fotoNIK", sql.VarChar(512), input.fotoNIKPath ?? null).query(`
       INSERT INTO DashboardMitraPengajuan
         (MarketingUserID, NamaCalon, NoHP, Latitude, Longitude,
-         FotoDepanPath, FotoPenagihanPath, SubJenisLainnya, CatatanKunjungan, Status, CreatedAt)
+         FotoDepanPath, FotoPenagihanPath, SubJenisLainnya, CatatanKunjungan, NamaPJ, NIK, FotoNIKPath, Status, CreatedAt)
       OUTPUT inserted.PengajuanID
       VALUES
         (@marketingUserId, @namaCalon, @noHP, @lat, @lng,
-         @fotoDepan, @fotoPenagihan, @subJenisLainnya, @catatanKunjungan, 'Menunggu', GETDATE())
+         @fotoDepan, @fotoPenagihan, @subJenisLainnya, @catatanKunjungan, @namaPJ, @nik, @fotoNIK, 'Menunggu', GETDATE())
     `);
   return (result.recordset[0] as { PengajuanID: number }).PengajuanID;
 }
@@ -353,7 +366,8 @@ export async function approvePengajuan(
       SET Status = 'Diproses'
       OUTPUT inserted.NamaCalon, inserted.NoHP, inserted.Alamat, inserted.Wilayah,
              inserted.Kecamatan, inserted.PriceLevel, inserted.Latitude, inserted.Longitude,
-             inserted.Kapasitas, inserted.Kompetitor, inserted.KompetitorIDs, inserted.QtyKantong, inserted.WaktuPermintaanSampai
+             inserted.Kapasitas, inserted.Kompetitor, inserted.KompetitorIDs, inserted.QtyKantong, inserted.WaktuPermintaanSampai,
+             inserted.NamaPJ, inserted.NIK
       WHERE PengajuanID = @id AND Status = 'Menunggu'
     `);
 
@@ -372,6 +386,8 @@ export async function approvePengajuan(
         KompetitorIDs: string | null;
         QtyKantong: number | null;
         WaktuPermintaanSampai: Date | null;
+        NamaPJ: string | null;
+        NIK: string | null;
       }
     | undefined;
   if (!row) throw new AppError("Pengajuan tidak ditemukan atau sudah diproses");
@@ -449,6 +465,23 @@ export async function approvePengajuan(
     throw err;
   }
 
+  // Identitas (Postgres mitra_identitas), juga SETELAH Disetujui dengan alasan
+  // yang sama seperti kompetitor di bawah. Kegagalannya ditunda supaya
+  // kompetitor tetap tersimpan. Foto NIK tetap di baris pengajuan.
+  let identitasGagal = false;
+  if (row.NamaPJ || row.NIK) {
+    try {
+      await simpanIdentitasMitra(
+        { perusahaanKode: k.perusahaanKode, sumber: "utama", partnerId: businessPartnerId },
+        { namaPenanggungJawab: row.NamaPJ, nik: row.NIK },
+        reviewerUserId
+      );
+    } catch (err) {
+      console.error("[approvePengajuan] identitas gagal disimpan setelah mitra dibuat:", businessPartnerId, err);
+      identitasGagal = true;
+    }
+  }
+
   // Kompetitor terstruktur (Postgres mitra_kompetitor), bukan lagi teks
   // DashboardMitraCompetitor. Ditulis SETELAH pengajuan berstatus Disetujui:
   // mitra sudah ada, jadi kegagalan di sini tidak boleh mengembalikan status
@@ -465,6 +498,12 @@ export async function approvePengajuan(
         "Pengajuan disetujui dan mitra sudah dibuat, tetapi daftar kompetitor gagal disimpan — tambahkan lewat Edit Mitra."
       );
     }
+  }
+
+  if (identitasGagal) {
+    throw new AppError(
+      "Pengajuan disetujui dan mitra sudah dibuat, tetapi identitas (nama penanggung jawab/NIK) gagal disimpan — tambahkan lewat Edit Mitra."
+    );
   }
 }
 

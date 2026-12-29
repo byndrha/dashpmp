@@ -133,6 +133,8 @@ export function PengajuanSubTab() {
                 {r.Kecamatan ? ` - ${r.Kecamatan}` : ""} · {formatDate(r.CreatedAt)}
               </p>
               {r.NoHP && <p className="text-xs text-muted-foreground">{r.NoHP}</p>}
+              {r.NamaPJ && <p className="text-xs text-muted-foreground">Penanggung jawab: {r.NamaPJ}</p>}
+              {r.NIK && <p className="text-xs text-muted-foreground">NIK: {r.NIK}</p>}
               <p className="text-xs text-muted-foreground">
                 Diminta sampai{" "}
                 {r.WaktuPermintaanSampai
@@ -145,11 +147,12 @@ export function PengajuanSubTab() {
               {r.CatatanKunjungan?.trim() && (
                 <p className="text-xs whitespace-pre-wrap text-muted-foreground">Catatan: {r.CatatanKunjungan}</p>
               )}
-              {(r.FotoDepanPath || r.FotoPenagihanPath) && (
+              {(r.FotoDepanPath || r.FotoPenagihanPath || r.FotoNIKPath) && (
                 // Klik foto (dan dialog pratinjaunya) tidak boleh ikut membuka peta kartu.
                 <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                   {r.FotoDepanPath && <FotoThumbnail path={r.FotoDepanPath} alt="Tampak depan" size={64} />}
                   {r.FotoPenagihanPath && <FotoThumbnail path={r.FotoPenagihanPath} alt="Penagihan/penawaran" size={64} />}
+                  {r.FotoNIKPath && <FotoThumbnail path={r.FotoNIKPath} alt="Foto NIK" size={64} />}
                 </div>
               )}
               {r.Status !== "Menunggu" && (r.Keterangan ?? r.CatatanTolak) && (

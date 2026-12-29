@@ -514,6 +514,9 @@ export type ConfirmKunjunganInput = HasilKunjunganInput & {
   mitraBaru?: {
     nama: string;
     noHP?: string;
+    namaPJ?: string;
+    nik?: string;
+    fotoNIKPath?: string;
   };
 };
 
@@ -530,8 +533,13 @@ async function ajukanMitraBaruDariKunjungan(
   if (namaCalon.length > 128) throw new AppError("Nama calon mitra maksimal 128 karakter.");
   const noHP = String(mitraBaru.noHP ?? "").trim();
   if (noHP.length > 50) throw new AppError("No. HP maksimal 50 karakter.");
+  const namaPJ = String(mitraBaru.namaPJ ?? "").trim();
+  if (namaPJ.length > 200) throw new AppError("Nama penanggung jawab maksimal 200 karakter.");
+  const nik = String(mitraBaru.nik ?? "").trim();
+  if (nik.length > 20) throw new AppError("NIK maksimal 20 karakter.");
+  const fotoNIKPath = String(mitraBaru.fotoNIKPath ?? "");
   validasiKoordinat(input.latitude, input.longitude);
-  if ([input.fotoTampakDepanPath, input.fotoPenagihanPath].some((path) => (path?.length ?? 0) > 512)) {
+  if ([input.fotoTampakDepanPath, input.fotoPenagihanPath, fotoNIKPath].some((path) => (path?.length ?? 0) > 512)) {
     throw new AppError("Path foto tidak valid.");
   }
   const hasil = periksaHasilKunjungan(input);
@@ -546,6 +554,9 @@ async function ajukanMitraBaruDariKunjungan(
       fotoPenagihanPath: input.fotoPenagihanPath,
       subJenisLainnya: hasil.subJenisLainnya?.join(","),
       catatanKunjungan: hasil.catatan,
+      namaPJ: namaPJ || null,
+      nik: nik || null,
+      fotoNIKPath: fotoNIKPath || null,
     },
     marketingUserId
   );

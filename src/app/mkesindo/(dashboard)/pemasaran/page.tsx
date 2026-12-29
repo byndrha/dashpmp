@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { canAccessAllPT, requireModuleAccess } from "@/lib/require-access";
+import { aksesIdentitasMitra } from "@/lib/permissions";
 import { getPengajuanList, getMarketingKPI, APPROVER_ROLE_IDS, MARKETING_ROLE_ID } from "@/lib/queries/mitra-pengajuan";
 import { getPriceLevelOptions } from "@/lib/queries/mitra";
 import {
@@ -108,7 +109,11 @@ export default async function PemasaranPage() {
   // still see every submission, since they're the ones who approve/reject
   // and need visibility across the whole team (unaffected: isPlainMarketing
   // is false for APPROVER_ROLE_IDS/WILAYAH_MANAGER_ROLE_IDS by definition).
-  const pengajuanRowsForSession = isPlainMarketing ? rows.filter((r) => r.MarketingUserID === session.user.id) : rows;
+  // NIK & foto NIK tidak dikirim ke browser tanpa izin lihat identitas mitra.
+  const bolehLihatNik = aksesIdentitasMitra(session.user).lihat;
+  const pengajuanRowsForSession = (
+    isPlainMarketing ? rows.filter((r) => r.MarketingUserID === session.user.id) : rows
+  ).map((r) => (bolehLihatNik ? r : { ...r, NIK: null, FotoNIKPath: null }));
 
   return (
     <div className="flex flex-col gap-4">
