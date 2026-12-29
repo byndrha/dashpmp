@@ -522,6 +522,10 @@ export type ConfirmKunjunganInput = HasilKunjunganInput & {
     namaPJ?: string;
     nik?: string;
     fotoNIKPath?: string;
+    wilayah?: string;
+    kecamatan?: string;
+    alamat?: string;
+    priceLevel?: number;
   };
 };
 
@@ -543,6 +547,10 @@ async function ajukanMitraBaruDariKunjungan(
   const nik = String(mitraBaru.nik ?? "").trim();
   if (nik.length > 20) throw new AppError("NIK maksimal 20 karakter.");
   const fotoNIKPath = String(mitraBaru.fotoNIKPath ?? "");
+  const wilayah = String(mitraBaru.wilayah ?? "").trim();
+  const kecamatan = String(mitraBaru.kecamatan ?? "").trim();
+  const alamat = String(mitraBaru.alamat ?? "").trim();
+  const priceLevel = mitraBaru.priceLevel ?? null;
   validasiKoordinat(input.latitude, input.longitude);
   if ([input.fotoTampakDepanPath, input.fotoPenagihanPath, fotoNIKPath].some((path) => (path?.length ?? 0) > 512)) {
     throw new AppError("Path foto tidak valid.");
@@ -564,6 +572,10 @@ async function ajukanMitraBaruDariKunjungan(
       namaPJ: namaPJ || null,
       nik: nik || null,
       fotoNIKPath: fotoNIKPath || null,
+      wilayah: wilayah || null,
+      kecamatan: kecamatan || null,
+      alamat: alamat || null,
+      priceLevel: priceLevel,
       qtyKantong: hasil.pemesanan?.qtyKantong ?? null,
       waktuPermintaanSampai: hasil.pemesanan
         ? resolveBusinessDateTimeWib(hasil.pemesanan.tanggalKirim, hasil.pemesanan.jamKirim)

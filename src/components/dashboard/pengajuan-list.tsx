@@ -3,7 +3,7 @@
 import { konfirmasi } from "@/components/konfirmasi";
 import dynamic from "next/dynamic";
 import { useMemo, useState, useTransition } from "react";
-import { MapPin, Phone, Calendar, Package, Wallet, Trash2, ExternalLink } from "lucide-react";
+import { MapPin, Phone, Calendar, Package, Wallet, Trash2, ExternalLink, User, CreditCard } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { FotoThumbnail } from "@/components/produksi/foto-thumbnail";
 import { formatDate, formatRupiah, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { PengajuanRow } from "@/lib/queries/mitra-pengajuan";
@@ -279,6 +280,18 @@ export function PengajuanList({
                   </span>
                 </span>
                 {row.Alamat && <span className="col-span-2 truncate pl-[18px]">{row.Alamat}</span>}
+                {row.NamaPJ && (
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <User className="size-3 shrink-0" />
+                    <span className="truncate">PJ: {row.NamaPJ}</span>
+                  </span>
+                )}
+                {row.NIK && (
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <CreditCard className="size-3 shrink-0" />
+                    <span className="truncate">NIK: {row.NIK}</span>
+                  </span>
+                )}
                 <span className="col-span-2 inline-flex items-center gap-1.5">
                   <Calendar className="size-3 shrink-0" />
                   Diminta sampai{" "}
@@ -287,6 +300,14 @@ export function PengajuanList({
                     : "-"}
                 </span>
               </div>
+
+              {(row.FotoDepanPath || row.FotoPenagihanPath || row.FotoNIKPath) && (
+                <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                  {row.FotoDepanPath && <FotoThumbnail path={row.FotoDepanPath} alt="Tampak depan" size={64} />}
+                  {row.FotoPenagihanPath && <FotoThumbnail path={row.FotoPenagihanPath} alt="Penagihan" size={64} />}
+                  {row.FotoNIKPath && <FotoThumbnail path={row.FotoNIKPath} alt="Foto NIK" size={64} />}
+                </div>
+              )}
 
               <p className="border-t pt-2 text-[11px] text-muted-foreground">
                 Input {formatDate(row.CreatedAt)} {formatTime(row.CreatedAt)}

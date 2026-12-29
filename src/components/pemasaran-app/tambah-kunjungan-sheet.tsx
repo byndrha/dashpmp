@@ -8,9 +8,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TimeInput } from "@/components/ui/time-input";
 import { cn } from "@/lib/utils";
+import { WilayahSelect } from "@/components/dashboard/wilayah-select";
+import { KecamatanSelect } from "@/components/dashboard/kecamatan-select";
 import { daftarPinMitra, pinTerdekat } from "@/lib/pin-mitra";
 import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat } from "@/lib/titik-mitra";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -37,8 +46,9 @@ import {
   confirmKunjunganAction,
   perbaruiTitikKunjunganAction,
   getHargaPesananMitraAction,
+  getPriceLevelOptionsAction,
 } from "@/app/mkesindo/pemasaran-app/actions";
-import type { MitraRow } from "@/lib/queries/mitra";
+import type { MitraRow, PriceLevelOption } from "@/lib/queries/mitra";
 import { notifyKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
 import { subscribeBukaKunjungan } from "@/lib/pemasaran-sheet-bus";
 import { formatRupiah } from "@/lib/format";
@@ -335,6 +345,12 @@ export function TambahKunjunganSheet() {
   const [namaPJMitraBaru, setNamaPJMitraBaru] = useState("");
   const [nikMitraBaru, setNikMitraBaru] = useState("");
   const [fotoNIK, setFotoNIK] = useState<File | null>(null);
+  const [wilayahBaru, setWilayahBaru] = useState("");
+  const [regencyCodeBaru, setRegencyCodeBaru] = useState<string | null>(null);
+  const [kecamatanBaru, setKecamatanBaru] = useState("");
+  const [alamatBaru, setAlamatBaru] = useState("");
+  const [priceLevelBaru, setPriceLevelBaru] = useState("");
+  const [priceLevelOptions, setPriceLevelOptions] = useState<PriceLevelOption[]>([]);
   // Pin utama yang BERHASIL disimpan/diperbarui sesi ini (pasang titik via
   // GPS, atau pembetulan titik saat kunjungan) — belum refresh mitraOptions.
   const [savedPin, setSavedPin] = useState<{ lat: number; lng: number } | null>(null);
@@ -419,6 +435,11 @@ export function TambahKunjunganSheet() {
     setNamaPJMitraBaru("");
     setNikMitraBaru("");
     setFotoNIK(null);
+    setWilayahBaru("");
+    setRegencyCodeBaru(null);
+    setKecamatanBaru("");
+    setAlamatBaru("");
+    setPriceLevelBaru("");
     resetStateMitra();
   }
 
@@ -436,6 +457,11 @@ export function TambahKunjunganSheet() {
     if (next && mitraOptions == null) {
       getKunjunganMitraOptionsAction().then((result) => {
         if (result.success) setMitraOptions(result.data);
+      });
+    }
+    if (next && priceLevelOptions.length === 0) {
+      getPriceLevelOptionsAction().then((result) => {
+        if (result.success) setPriceLevelOptions(result.data);
       });
     }
     if (!next) resetState();
@@ -735,6 +761,10 @@ export function TambahKunjunganSheet() {
                 namaPJ: namaPJMitraBaru.trim() || undefined,
                 nik: nikMitraBaru.trim() || undefined,
                 fotoNIKPath,
+                wilayah: wilayahBaru.trim() || undefined,
+                kecamatan: kecamatanBaru.trim() || undefined,
+                alamat: alamatBaru.trim() || undefined,
+                priceLevel: priceLevelBaru ? Number(priceLevelBaru) : undefined,
               }
             : undefined,
           jenisKunjungan: JENIS_KUNJUNGAN.filter((j) => jenisKunjungan.has(j)),
@@ -857,6 +887,57 @@ export function TambahKunjunganSheet() {
                   </div>
                   <div className="w-1/2">
                     <PhotoSlot label="Foto NIK (opsional)" facingMode="environment" file={fotoNIK} onCapture={setFotoNIK} />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-xs">Kab/Kota</Label>
+                    <WilayahSelect
+                      value={wilayahBaru}
+                      onChange={(name, code) => {
+                        if (name !== wilayahBaru) setKecamatanBaru("");
+                        setWilayahBaru(name);
+                        setRegencyCodeBaru(code);
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-xs">Kecamatan</Label>
+                    <KecamatanSelect
+                      regencyCode={regencyCodeBaru}
+                      value={kecamatanBaru}
+                      onChange={setKecamatanBaru}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mitra-baru-alamat" className="text-xs">
+                      Alamat (opsional)
+                    </Label>
+                    <Input
+                      id="mitra-baru-alamat"
+                      value={alamatBaru}
+                      onChange={(e) => setAlamatBaru(e.target.value)}
+                      maxLength={500}
+                      placeholder="Jl. ..."
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-xs">Permintaan Harga</Label>
+                    <Select value={priceLevelBaru} onValueChange={(v) => setPriceLevelBaru(v ?? "")}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Pilih harga">
+                          {(v: string) => {
+                            const p = priceLevelOptions.find((pl) => String(pl.Level) === v);
+                            return p ? formatRupiah(p.Price) : "Pilih harga";
+                          }}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {priceLevelOptions.map((p) => (
+                          <SelectItem key={p.Level} value={String(p.Level)}>
+                            {formatRupiah(p.Price)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
               ) : (

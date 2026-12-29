@@ -275,6 +275,10 @@ export interface PengajuanDariKunjunganInput {
   namaPJ?: string | null;
   nik?: string | null;
   fotoNIKPath?: string | null;
+  wilayah?: string | null;
+  kecamatan?: string | null;
+  alamat?: string | null;
+  priceLevel?: number | null;
   qtyKantong?: number | null;
   waktuPermintaanSampai?: Date | null;
 }
@@ -301,16 +305,22 @@ export async function createPengajuanDariKunjungan(
     .input("namaPJ", sql.VarChar(200), input.namaPJ ?? null)
     .input("nik", sql.VarChar(20), input.nik ?? null)
     .input("fotoNIK", sql.VarChar(512), input.fotoNIKPath ?? null)
+    .input("wilayah", sql.NVarChar(100), input.wilayah ?? null)
+    .input("kecamatan", sql.NVarChar(100), input.kecamatan ?? null)
+    .input("alamat", sql.NVarChar(500), input.alamat ?? null)
+    .input("priceLevel", sql.Int, input.priceLevel ?? null)
     .input("qty", sql.Decimal(23, 4), input.qtyKantong ?? null)
     .input("waktu", sql.DateTime, input.waktuPermintaanSampai ?? null).query(`
       INSERT INTO DashboardMitraPengajuan
         (MarketingUserID, NamaCalon, NoHP, Latitude, Longitude,
          FotoDepanPath, FotoPenagihanPath, SubJenisLainnya, CatatanKunjungan, NamaPJ, NIK, FotoNIKPath,
+         Wilayah, Kecamatan, Alamat, PriceLevel,
          QtyKantong, WaktuPermintaanSampai, Status, CreatedAt)
       OUTPUT inserted.PengajuanID
       VALUES
         (@marketingUserId, @namaCalon, @noHP, @lat, @lng,
          @fotoDepan, @fotoPenagihan, @subJenisLainnya, @catatanKunjungan, @namaPJ, @nik, @fotoNIK,
+         @wilayah, @kecamatan, @alamat, @priceLevel,
          @qty, @waktu, 'Menunggu', GETDATE())
     `);
   return (result.recordset[0] as { PengajuanID: number }).PengajuanID;

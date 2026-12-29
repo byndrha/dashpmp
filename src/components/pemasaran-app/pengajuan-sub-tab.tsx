@@ -129,11 +129,12 @@ export function PengajuanSubTab() {
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
-                {r.Wilayah}
+                {r.Wilayah ?? "Belum ada wilayah"}
                 {r.Kecamatan ? ` - ${r.Kecamatan}` : ""} · {formatDate(r.CreatedAt)}
               </p>
+              {r.Alamat && <p className="text-xs text-muted-foreground">{r.Alamat}</p>}
               {r.NoHP && <p className="text-xs text-muted-foreground">{r.NoHP}</p>}
-              {r.NamaPJ && <p className="text-xs text-muted-foreground">Penanggung jawab: {r.NamaPJ}</p>}
+              {r.NamaPJ && <p className="text-xs text-muted-foreground">PJ: {r.NamaPJ}</p>}
               {r.NIK && <p className="text-xs text-muted-foreground">NIK: {r.NIK}</p>}
               <p className="text-xs text-muted-foreground">
                 Diminta sampai{" "}
