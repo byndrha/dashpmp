@@ -261,3 +261,58 @@ export async function getLatestVisitLogSnippets(
   }
   return map;
 }
+
+export interface KunjunganHariIniRow {
+  waktu: string;
+  namaMitra: string;
+  jenisKunjungan: string;
+  catatan: string | null;
+  hasilPenagihan: boolean | null;
+  jumlahBayar: number | null;
+  pemesananSalesOrderId: string | null;
+  subJenisLainnya: string | null;
+  mitraBaru: boolean;
+}
+
+export async function getKunjunganHariIni(userId: string, dateISO: string): Promise<KunjunganHariIniRow[]> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input("userId", sql.VarChar(16), userId)
+    .input("logDate", sql.Date, new Date(dateISO)).query(`
+      SELECT v.VerifiedAt AS Waktu, bp.Name AS NamaMitra,
+             v.JenisKunjungan, v.Catatan,
+             v.HasilPenagihan, v.JumlahBayar,
+             v.PemesananSalesOrderID, v.SubJenisLainnya,
+             CAST(0 AS BIT) AS MitraBaru
+      FROM DashboardMarketingVisitLog v
+      LEFT JOIN BusinessPartner bp ON bp.BusinessPartnerID = v.BusinessPartnerID
+      WHERE v.CreatedByUserID = @userId AND v.LogDate = @logDate AND v.IsTerverifikasi = 1
+      UNION ALL
+      SELECT p.CreatedAt AS Waktu, p.NamaCalon AS NamaMitra,
+             'PEMESANAN' AS JenisKunjungan, p.CatatanKunjungan AS Catatan,
+             NULL AS HasilPenagihan, NULL AS JumlahBayar,
+             NULL AS PemesananSalesOrderID, p.SubJenisLainnya,
+             CAST(1 AS BIT) AS MitraBaru
+      FROM DashboardMitraPengajuan p
+      WHERE p.MarketingUserID = @userId AND CAST(p.CreatedAt AS DATE) = @logDate
+      ORDER BY Waktu DESC
+    `);
+  return (result.recordset as {
+    Waktu: Date | null; NamaMitra: string | null;
+    JenisKunjungan: string | null; Catatan: string | null;
+    HasilPenagihan: boolean | null; JumlahBayar: number | null;
+    PemesananSalesOrderID: string | null; SubJenisLainnya: string | null;
+    MitraBaru: boolean;
+  }[]).map((r) => ({
+    waktu: r.Waktu?.toISOString() ?? "",
+    namaMitra: r.NamaMitra ?? "—",
+    jenisKunjungan: r.JenisKunjungan ?? "",
+    catatan: r.Catatan,
+    hasilPenagihan: r.HasilPenagihan,
+    jumlahBayar: r.JumlahBayar,
+    pemesananSalesOrderId: r.PemesananSalesOrderID,
+    subJenisLainnya: r.SubJenisLainnya,
+    mitraBaru: r.MitraBaru,
+  }));
+}

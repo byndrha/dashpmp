@@ -57,6 +57,8 @@ import {
   updateVisitLogRingkasan,
   getVisitLogHistoryForMitra,
   getLatestVisitLogSnippets,
+  getKunjunganHariIni,
+  type KunjunganHariIniRow,
 } from "@/lib/queries/marketing-visit-log";
 import {
   periksaHasilKunjungan,
@@ -900,4 +902,11 @@ export async function batalkanPesananSayaAction(salesOrderId: string): Promise<A
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/pemasaran-app/pemasaran");
   });
+}
+
+export type { KunjunganHariIniRow };
+
+export async function getKunjunganHariIniAction(): Promise<KunjunganHariIniRow[]> {
+  const session = await requireMarketing();
+  return getKunjunganHariIni(session.user.id, getBusinessDateISO());
 }

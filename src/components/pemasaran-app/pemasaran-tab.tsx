@@ -1,6 +1,7 @@
 "use client";
 
 import { KinerjaMarketingSubTab } from "@/components/pemasaran-app/kinerja-marketing-sub-tab";
+import { KunjunganHariIni } from "@/components/pemasaran-app/kunjungan-hari-ini";
 import { PesananSaya } from "@/components/pemasaran-app/pesanan-saya";
 
 // Dulu punya 2 sub-tab ("Kinerja Marketing" + "Pengajuan") -- "Pengajuan"
@@ -12,6 +13,7 @@ import { PesananSaya } from "@/components/pemasaran-app/pesanan-saya";
 export function PemasaranTab() {
   return (
     <div className="h-full">
+      <KunjunganHariIni />
       <PesananSaya />
       <KinerjaMarketingSubTab />
     </div>
