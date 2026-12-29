@@ -144,28 +144,28 @@ export function BerandaTab() {
     <div className="flex flex-col gap-4 p-4 pt-0">
       <StokEsPanel todayDOQty={today?.DOQty ?? 0} todayNetSales={today?.NetSales ?? 0} />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">Perbandingan Penjualan</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-2">
-          {sales.comparisons.map((c) => (
-            <div key={c.label} className="flex items-center justify-between rounded-md border border-border p-2 text-sm">
-              <div>
-                <p className="font-medium">{c.label}</p>
-                <p className="text-[11px] text-muted-foreground">{c.dateISO}</p>
-              </div>
-              <div className="text-right">
-                <p className="tabular-nums">{formatRupiah(c.previous?.NetSales ?? 0)}</p>
-                <p className="text-[11px] tabular-nums text-muted-foreground">
-                  {c.previous?.DOQty.toLocaleString("id-ID") ?? 0} kantong
-                  {c.NominalPctChange != null && ` · ${c.NominalPctChange >= 0 ? "+" : ""}${c.NominalPctChange.toFixed(0)}%`}
+      <div>
+        <p className="mb-1.5 text-xs font-medium text-muted-foreground">Perbandingan Penjualan</p>
+        <div className="grid grid-cols-2 gap-2">
+          {sales.comparisons.map((c) => {
+            const pct = c.NominalPctChange;
+            return (
+              <div key={c.label} className="rounded-lg bg-card p-2.5 shadow-sm">
+                <p className="text-[11px] text-muted-foreground">{c.label}</p>
+                <p className="text-sm font-semibold tabular-nums">{formatRupiah(c.previous?.NetSales ?? 0)}</p>
+                <p className="text-[10px] tabular-nums text-muted-foreground">
+                  {c.previous?.DOQty.toLocaleString("id-ID") ?? 0} ktg
+                  {pct != null && (
+                    <span className={pct >= 0 ? "text-emerald-600" : "text-destructive"}>
+                      {" "}{pct >= 0 ? "+" : ""}{pct.toFixed(0)}%
+                    </span>
+                  )}
                 </p>
               </div>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+            );
+          })}
+        </div>
+      </div>
 
       <Card>
         <CardHeader>
