@@ -304,6 +304,7 @@ export async function createSalesOrderManual(input: CreateSalesOrderManualInput)
 export interface EditableSalesOrderQty {
   qty10KG: number | null;
   qty5KG: number | null;
+  dueDate: Date | null;
 }
 
 // Only the SOLD row per variant — deliberately excludes the separate bonus
@@ -313,18 +314,24 @@ export interface EditableSalesOrderQty {
 // this function never creates a new row).
 export async function getEditableSalesOrderQty(salesOrderId: string): Promise<EditableSalesOrderQty> {
   const pool = await getPool();
-  const result = await pool
-    .request()
-    .input("soId", sql.VarChar(16), salesOrderId)
-    .input("item10", sql.VarChar(150), KANTONG_ITEM_ID)
-    .input("item5", sql.VarChar(150), KANTONG_VARIANTS["5kg"].itemId)
-    .query(`SELECT ItemID, Qty FROM SalesOrderDetail WHERE SalesOrderID = @soId AND ItemID IN (@item10, @item5)`);
-  const rows = result.recordset as { ItemID: string; Qty: number }[];
+  const [detailResult, headerResult] = await Promise.all([
+    pool.request()
+      .input("soId", sql.VarChar(16), salesOrderId)
+      .input("item10", sql.VarChar(150), KANTONG_ITEM_ID)
+      .input("item5", sql.VarChar(150), KANTONG_VARIANTS["5kg"].itemId)
+      .query(`SELECT ItemID, Qty FROM SalesOrderDetail WHERE SalesOrderID = @soId AND ItemID IN (@item10, @item5)`),
+    pool.request()
+      .input("soId", sql.VarChar(16), salesOrderId)
+      .query(`SELECT DueDate FROM SalesOrder WHERE SalesOrderID = @soId`),
+  ]);
+  const rows = detailResult.recordset as { ItemID: string; Qty: number }[];
   const row10 = rows.find((r) => r.ItemID === KANTONG_ITEM_ID);
   const row5 = rows.find((r) => r.ItemID === KANTONG_VARIANTS["5kg"].itemId);
+  const header = headerResult.recordset[0] as { DueDate: Date | null } | undefined;
   return {
     qty10KG: row10 ? row10.Qty : null,
     qty5KG: row5 ? row5.Qty : null,
+    dueDate: header?.DueDate ?? null,
   };
 }
 

@@ -104,6 +104,12 @@ export function UbahPemesananDialog({
           setTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`);
           setArmadaId(String(assignment.armadaId));
           setSalesmanId(assignment.salesmanId ?? UNSET);
+        } else if (editableQty.dueDate) {
+          const d = new Date(editableQty.dueDate);
+          setDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+          setTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`);
+          setArmadaId(UNSET);
+          setSalesmanId(UNSET);
         } else {
           setDate("");
           setTime("08:00");
