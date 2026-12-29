@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PemasaranAppBottomNav } from "@/components/pemasaran-app/bottom-nav";
 import { AppearanceMenu } from "@/components/dashboard/appearance-menu";
+import { UserMenu } from "@/components/dashboard/user-menu";
+import type { OwnProfile } from "@/components/dashboard/account-settings-dialog";
 import { TambahKunjunganSheet } from "@/components/pemasaran-app/tambah-kunjungan-sheet";
 
 export type PemasaranAppTabKey = "beranda" | "mitra" | "pemasaran";
@@ -19,12 +19,14 @@ const TAB_PATHS: Record<PemasaranAppTabKey, string> = {
 export function PemasaranAppTabShell({
   initialTab,
   userName,
+  profile,
   beranda,
   mitra,
   pemasaran,
 }: {
   initialTab: PemasaranAppTabKey;
   userName: string;
+  profile: OwnProfile | null;
   beranda: React.ReactNode;
   mitra: React.ReactNode;
   pemasaran: React.ReactNode;
@@ -39,18 +41,17 @@ export function PemasaranAppTabShell({
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-background">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b bg-background px-4 py-2.5">
-        <h1 className="font-display text-base font-semibold">Aplikasi Pemasaran</h1>
-        <div className="flex items-center gap-1">
+    <div className="relative flex h-dvh flex-col bg-background [&_*::-webkit-scrollbar]:hidden [&_*]:[scrollbar-width:none]">
+      <h1 className="sr-only">Aplikasi Pemasaran</h1>
+      <div className="pointer-events-none absolute right-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 flex items-center gap-2">
+        <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
           <AppearanceMenu />
-          <Link href="/mkesindo/pemasaran-app/profil" className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm hover:bg-accent">
-            <User className="size-4" />
-            {userName}
-          </Link>
         </div>
-      </header>
-      <div className="relative min-h-0 flex-1">
+        <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
+          <UserMenu name={userName} profile={profile} />
+        </div>
+      </div>
+      <div className="relative min-h-0 flex-1 [&>div.overflow-y-auto]:pb-28 [&>div.overflow-y-auto]:pt-[calc(env(safe-area-inset-top)+3.25rem)]">
         {visited.has("beranda") && (
           <div className={cn("h-full overflow-y-auto", activeTab !== "beranda" && "hidden")}>{beranda}</div>
         )}
