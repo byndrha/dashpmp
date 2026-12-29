@@ -13,7 +13,7 @@ import {
 } from "@/lib/mitra-lokasi";
 import { createMitra, updateMitra, type MitraInput } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
-import { ajukanPerubahanTitik } from "@/lib/queries/mitra-titik-pengajuan";
+import { ajukanPerubahanTitik, type AjukanTitikInput } from "@/lib/queries/mitra-titik-pengajuan";
 import { rapikan, simpanAlamatDanLokasiMitra } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { simpanIdentitasMitra, type IdentitasKunci } from "@/lib/queries/mitra-identitas";
 import { listKompetitor, setKompetitorMitra } from "@/lib/queries/kompetitor";
@@ -47,15 +47,15 @@ async function tulisPinUtamaBilaBerubah(
   bpId: string,
   utama: MitraAlamatTernormalisasi["utama"],
   userId: string
-): Promise<void> {
-  if (utama.latitude == null || utama.longitude == null) return;
+): Promise<AjukanTitikInput | null> {
+  if (utama.latitude == null || utama.longitude == null) return null;
   // Mitra Cadangan (stok es gratis, bukan tujuan) tidak boleh punya titik
   // lokasi — pin dari form diabaikan (lihat mitra-cadangan.ts).
   const cad = await tx
     .request()
     .input("bpId", sql.VarChar(16), bpId)
     .query(`SELECT 1 AS Ada FROM DashboardMitraCadangan WHERE BusinessPartnerID = @bpId`);
-  if (cad.recordset.length > 0) return;
+  if (cad.recordset.length > 0) return null;
   const res = await tx
     .request()
     .input("bpId", sql.VarChar(16), bpId)
@@ -70,7 +70,7 @@ async function tulisPinUtamaBilaBerubah(
     Math.abs(Number(lama.Longitude) - utama.longitude) < SELISIH_KOORDINAT &&
     rapikan(lama.Alamat) === geoAlamat
   ) {
-    return;
+    return null;
   }
   const adaTitikLama = lama && lama.Latitude != null && lama.Longitude != null;
   const koordinatBerubah =
@@ -78,7 +78,7 @@ async function tulisPinUtamaBilaBerubah(
     (Math.abs(Number(lama!.Latitude) - utama.latitude) >= SELISIH_KOORDINAT ||
       Math.abs(Number(lama!.Longitude) - utama.longitude) >= SELISIH_KOORDINAT);
   if (adaTitikLama && koordinatBerubah) {
-    await ajukanPerubahanTitik({
+    return {
       businessPartnerId: bpId,
       lokasiPengirimanId: null,
       latLama: Number(lama!.Latitude),
@@ -87,13 +87,13 @@ async function tulisPinUtamaBilaBerubah(
       lngBaru: utama.longitude,
       sumber: "MITRA_FORM",
       olehAkunId: userId,
-    });
-  } else {
-    await setMitraLocation(
-      { businessPartnerId: bpId, latitude: utama.latitude, longitude: utama.longitude, alamat: geoAlamat, userId, sumber: "MITRA_FORM" },
-      tx
-    );
+    };
   }
+  await setMitraLocation(
+    { businessPartnerId: bpId, latitude: utama.latitude, longitude: utama.longitude, alamat: geoAlamat, userId, sumber: "MITRA_FORM" },
+    tx
+  );
+  return null;
 }
 
 /**
@@ -156,9 +156,17 @@ export async function simpanMitraLengkap(
     } else {
       bpId = await createMitra(mitraInput, tx);
     }
-    await tulisPinUtamaBilaBerubah(tx, bpId, n.utama, k.userId);
+    const pengajuanTitik = await tulisPinUtamaBilaBerubah(tx, bpId, n.utama, k.userId);
     await simpanAlamatDanLokasiMitra(tx, bpId, n, k.userId);
     await tx.commit();
+
+    if (pengajuanTitik) {
+      try {
+        await ajukanPerubahanTitik(pengajuanTitik);
+      } catch (err) {
+        console.error("[simpanMitraLengkap] pengajuan titik gagal setelah commit:", err);
+      }
+    }
   } catch (err) {
     await tx.rollback().catch(() => {});
     throw err;

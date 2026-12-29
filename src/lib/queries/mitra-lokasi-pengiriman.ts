@@ -368,16 +368,20 @@ export async function jadikanLokasiUtama(
     await tx.commit();
 
     if (perluPengajuanTitik) {
-      await ajukanPerubahanTitik({
-        businessPartnerId: bpId,
-        lokasiPengirimanId: null,
-        latLama: titikUtamaLama?.lat ?? null,
-        lngLama: titikUtamaLama?.lng ?? null,
-        latBaru: target.latitude!,
-        lngBaru: target.longitude!,
-        sumber: "JADIKAN_UTAMA",
-        olehAkunId: userId,
-      });
+      try {
+        await ajukanPerubahanTitik({
+          businessPartnerId: bpId,
+          lokasiPengirimanId: null,
+          latLama: titikUtamaLama?.lat ?? null,
+          lngLama: titikUtamaLama?.lng ?? null,
+          latBaru: target.latitude!,
+          lngBaru: target.longitude!,
+          sumber: "JADIKAN_UTAMA",
+          olehAkunId: userId,
+        });
+      } catch (err) {
+        console.error("[jadikanLokasiUtama] pengajuan titik gagal setelah commit:", err);
+      }
     }
 
     return { wilayahLama: rapikan(utama.NPWPName), wilayahBaru };

@@ -587,9 +587,10 @@ export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Prom
       lng: input.longitude,
     });
     if (!terdekat) {
-      throw new AppError("Lokasi mitra belum tersimpan. Silakan pin lokasi mitra terlebih dahulu.");
-    }
-    if (terdekat.jarakMeter > KUNJUNGAN_RADIUS_METERS) {
+      if (!(await adaPengajuanMenungguDariAkun(input.businessPartnerId, session.user.id))) {
+        throw new AppError("Lokasi mitra belum tersimpan. Silakan pin lokasi mitra terlebih dahulu.");
+      }
+    } else if (terdekat.jarakMeter > KUNJUNGAN_RADIUS_METERS) {
       if (!(await adaPengajuanMenungguDariAkun(input.businessPartnerId, session.user.id))) {
         throw new AppError(
           `Anda berada ${Math.round(terdekat.jarakMeter)}m dari lokasi mitra terdekat (${terdekat.pin.label}) — kunjungan hanya bisa dikonfirmasi dalam radius ${KUNJUNGAN_RADIUS_METERS}m.`

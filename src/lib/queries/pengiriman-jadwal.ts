@@ -3408,18 +3408,22 @@ export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<numb
     await tx.commit();
 
     if (lokasiAktif) {
-      await ajukanPerubahanTitik({
-        businessPartnerId: stop.BusinessPartnerID,
-        lokasiPengirimanId: stop.LokasiPengirimanID,
-        latLama: titikLama?.lat ?? null,
-        lngLama: titikLama?.lng ?? null,
-        latBaru: gps.lat,
-        lngBaru: gps.lng,
-        sumber: "DRIVER_DROP",
-        akurasiM: gps.akurasiM,
-        jadwalDetailId: input.jadwalDetailId,
-        olehAkunId: input.akunId,
-      });
+      try {
+        await ajukanPerubahanTitik({
+          businessPartnerId: stop.BusinessPartnerID,
+          lokasiPengirimanId: stop.LokasiPengirimanID,
+          latLama: titikLama?.lat ?? null,
+          lngLama: titikLama?.lng ?? null,
+          latBaru: gps.lat,
+          lngBaru: gps.lng,
+          sumber: "DRIVER_DROP",
+          akurasiM: gps.akurasiM,
+          jadwalDetailId: input.jadwalDetailId,
+          olehAkunId: input.akunId,
+        });
+      } catch (err) {
+        console.error("[dropDiLokasiIni] pengajuan titik gagal setelah StopDelivery commit:", err);
+      }
     }
 
     return stopDeliveryId;
