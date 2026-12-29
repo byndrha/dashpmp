@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Plus, X, Camera, RefreshCw, SwitchCamera, MapPin, Loader2, Search, LocateFixed } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FloatingInput, FloatingField } from "@/components/ui/floating-input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
@@ -310,14 +311,15 @@ function MitraSelector({
         {onMitraBaru && (
           <Button
             type="button"
-            variant="outline"
-            size="icon"
+            variant="default"
+            size="sm"
             onMouseDown={(e) => e.preventDefault()}
             onClick={onMitraBaru}
             disabled={pending}
             className="shrink-0"
           >
-            <Plus className="size-4" />
+            <Plus className="mr-1 size-3.5" />
+            Mitra Baru
           </Button>
         )}
       </div>
@@ -871,57 +873,39 @@ export function TambahKunjunganSheet() {
                       Kembali ke daftar mitra
                     </Button>
                   </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mitra-baru-nama" className="text-xs">
-                      Nama calon mitra
-                    </Label>
-                    <Input
-                      id="mitra-baru-nama"
-                      value={namaMitraBaru}
-                      onChange={(e) => setNamaMitraBaru(e.target.value)}
-                      maxLength={128}
-                      placeholder="Nama mitra / toko"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mitra-baru-hp" className="text-xs">
-                      No. HP (opsional)
-                    </Label>
-                    <Input
-                      id="mitra-baru-hp"
-                      type="tel"
-                      inputMode="tel"
-                      value={noHPMitraBaru}
-                      onChange={(e) => setNoHPMitraBaru(e.target.value)}
-                      maxLength={50}
-                      placeholder="08..."
-                    />
-                  </div>
+                  <FloatingInput
+                    id="mitra-baru-nama"
+                    label="Nama calon mitra"
+                    value={namaMitraBaru}
+                    onChange={(e) => setNamaMitraBaru(e.target.value)}
+                    maxLength={128}
+                  />
+                  <FloatingInput
+                    id="mitra-baru-hp"
+                    label="No. HP (opsional)"
+                    type="tel"
+                    inputMode="tel"
+                    value={noHPMitraBaru}
+                    onChange={(e) => setNoHPMitraBaru(e.target.value)}
+                    maxLength={50}
+                  />
                   <div className="grid grid-cols-3 gap-2">
                     <div className="col-span-2 flex flex-col gap-2">
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="mitra-baru-pj" className="text-xs">
-                          Nama PJ (opsional)
-                        </Label>
-                        <Input
-                          id="mitra-baru-pj"
-                          value={namaPJMitraBaru}
-                          onChange={(e) => setNamaPJMitraBaru(e.target.value)}
-                          maxLength={200}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="mitra-baru-nik" className="text-xs">
-                          No. NIK (opsional)
-                        </Label>
-                        <Input
-                          id="mitra-baru-nik"
-                          inputMode="numeric"
-                          value={nikMitraBaru}
-                          onChange={(e) => setNikMitraBaru(e.target.value)}
-                          maxLength={20}
-                        />
-                      </div>
+                      <FloatingInput
+                        id="mitra-baru-pj"
+                        label="Nama PJ (opsional)"
+                        value={namaPJMitraBaru}
+                        onChange={(e) => setNamaPJMitraBaru(e.target.value)}
+                        maxLength={200}
+                      />
+                      <FloatingInput
+                        id="mitra-baru-nik"
+                        label="No. NIK (opsional)"
+                        inputMode="numeric"
+                        value={nikMitraBaru}
+                        onChange={(e) => setNikMitraBaru(e.target.value)}
+                        maxLength={20}
+                      />
                     </div>
                     <div className="flex flex-col">
                       <PhotoSlot label="Foto KTP" facingMode="environment" file={fotoNIK} onCapture={setFotoNIK} />
@@ -1009,47 +993,35 @@ export function TambahKunjunganSheet() {
               {modeMitraBaru && (
                 <>
                   <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Kab/Kota</Label>
-                      <WilayahSelect
-                        value={wilayahBaru}
-                        onChange={(name, code) => {
-                          if (name !== wilayahBaru) setKecamatanBaru("");
-                          setWilayahBaru(name);
-                          setRegencyCodeBaru(code);
-                        }}
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Kecamatan</Label>
-                      <KecamatanSelect
-                        regencyCode={regencyCodeBaru}
-                        value={kecamatanBaru}
-                        onChange={setKecamatanBaru}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mitra-baru-alamat" className="text-xs">
-                      Alamat (opsional)
-                    </Label>
-                    <Input
-                      id="mitra-baru-alamat"
-                      value={alamatBaru}
-                      onChange={(e) => setAlamatBaru(e.target.value)}
-                      maxLength={500}
-                      placeholder="Jl. ..."
+                    <WilayahSelect
+                      value={wilayahBaru}
+                      onChange={(name, code) => {
+                        if (name !== wilayahBaru) setKecamatanBaru("");
+                        setWilayahBaru(name);
+                        setRegencyCodeBaru(code);
+                      }}
+                    />
+                    <KecamatanSelect
+                      regencyCode={regencyCodeBaru}
+                      value={kecamatanBaru}
+                      onChange={setKecamatanBaru}
                     />
                   </div>
+                  <FloatingInput
+                    id="mitra-baru-alamat"
+                    label="Alamat (opsional)"
+                    value={alamatBaru}
+                    onChange={(e) => setAlamatBaru(e.target.value)}
+                    maxLength={500}
+                  />
                   <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Permintaan Harga</Label>
+                    <FloatingField label="Permintaan Harga" filled={!!priceLevelBaru}>
                       <Select value={priceLevelBaru} onValueChange={(v) => setPriceLevelBaru(v ?? "")}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Pilih harga">
+                        <SelectTrigger className="h-12 w-full pt-4">
+                          <SelectValue placeholder=" ">
                             {(v: string) => {
                               const p = priceLevelOptions.find((pl) => String(pl.Level) === v);
-                              return p ? formatRupiah(p.Price) : "Pilih harga";
+                              return p ? formatRupiah(p.Price) : "";
                             }}
                           </SelectValue>
                         </SelectTrigger>
@@ -1061,12 +1033,11 @@ export function TambahKunjunganSheet() {
                           ))}
                         </SelectContent>
                       </Select>
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Segmentasi</Label>
+                    </FloatingField>
+                    <FloatingField label="Segmentasi" filled={!!segmentasiBaru}>
                       <Select value={segmentasiBaru} onValueChange={(v) => setSegmentasiBaru(v ?? "")}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Segmentasi" />
+                        <SelectTrigger className="h-12 w-full pt-4">
+                          <SelectValue placeholder=" " />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="Outlet">Outlet</SelectItem>
@@ -1074,10 +1045,9 @@ export function TambahKunjunganSheet() {
                           <SelectItem value="RPA">RPA</SelectItem>
                         </SelectContent>
                       </Select>
-                    </div>
+                    </FloatingField>
                   </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label className="text-xs">Kompetitor</Label>
+                  <FloatingField label="Kompetitor" filled={kompetitorIdsBaru.length > 0}>
                     <KompetitorPicker
                       bisnis="es_kristal"
                       opsi={kompetitorOpsiBaru}
@@ -1086,7 +1056,7 @@ export function TambahKunjunganSheet() {
                       onChange={setKompetitorIdsBaru}
                       onTambah={tambahKompetitorAction}
                     />
-                  </div>
+                  </FloatingField>
                 </>
               )}
 

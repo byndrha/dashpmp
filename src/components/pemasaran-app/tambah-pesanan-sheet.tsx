@@ -5,7 +5,7 @@
 // mitra (BuatPesananForm).
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Loader2, Search, ShoppingCart } from "lucide-react";
+import { Loader2, Search, ListOrdered, MessageCircle } from "lucide-react";
 import { subscribeBukaPesanan } from "@/lib/pemasaran-sheet-bus";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,11 +17,6 @@ import { getMitraListAction, tambahLogPenawaranMarketingAction } from "@/app/mke
 import type { MitraRow } from "@/lib/queries/mitra";
 
 type Mode = "pesanan" | "penawaran";
-
-const MODE: { key: Mode; label: string }[] = [
-  { key: "pesanan", label: "Pesanan" },
-  { key: "penawaran", label: "Penawaran" },
-];
 
 export function TambahPesananSheet() {
   const [open, setOpen] = useState(false);
@@ -47,7 +42,7 @@ export function TambahPesananSheet() {
 }
 
 function IsiSheet({ onSelesai, initialMode = "pesanan" }: { onSelesai: () => void; initialMode?: Mode }) {
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const mode = initialMode;
   const [daftar, setDaftar] = useState<MitraRow[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   const [cari, setCari] = useState("");
@@ -70,37 +65,23 @@ function IsiSheet({ onSelesai, initialMode = "pesanan" }: { onSelesai: () => voi
   }, []);
 
   const q = cari.trim().toLowerCase();
-  // Mitra nonaktif tidak bisa dipesankan, tapi tetap bisa ditawari.
   const pilihan = (daftar ?? []).filter(
     (m) => (mode === "penawaran" || !m.IsSuspended) && (!q || m.Name.toLowerCase().includes(q))
   );
 
-  function gantiMode(next: Mode) {
-    setMode(next);
-    if (next === "pesanan" && mitra?.IsSuspended) setMitra(null);
-  }
-
   return (
     <>
       <SheetHeader className="border-b pr-12">
-        <SheetTitle>Pesanan &amp; Penawaran</SheetTitle>
-        <SheetDescription>Tanpa kunjungan.</SheetDescription>
+        <SheetTitle className="flex items-center gap-2">
+          {mode === "pesanan" ? <ListOrdered className="size-5" /> : <MessageCircle className="size-5" />}
+          {mode === "pesanan" ? "Pemesanan" : "Tawaran"}
+        </SheetTitle>
+        <SheetDescription>
+          {mode === "pesanan" ? "Buat pesanan tanpa kunjungan." : "Catat penawaran via chat/telepon."}
+        </SheetDescription>
       </SheetHeader>
 
       <div className="flex flex-col gap-3 px-4 pt-4">
-        <div className="grid grid-cols-2 gap-2">
-          {MODE.map((m) => (
-            <Button
-              key={m.key}
-              type="button"
-              variant={mode === m.key ? "default" : "outline"}
-              onClick={() => gantiMode(m.key)}
-              aria-pressed={mode === m.key}
-            >
-              {m.label}
-            </Button>
-          ))}
-        </div>
 
         {mitra ? (
           <div className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2">

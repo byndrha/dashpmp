@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, MapPin, ShoppingCart, Handshake, X } from "lucide-react";
+import { Plus, MapPin, ListOrdered, MessageCircle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function FabMenu({
@@ -40,8 +40,8 @@ export function FabMenu({
             }}
             className="flex items-center gap-2.5 rounded-full bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground shadow-lg shadow-primary/20 animate-in fade-in slide-in-from-bottom-2"
           >
-            <MapPin className="size-4" />
             Kunjungan
+            <MapPin className="size-4" />
           </button>
           <button
             type="button"
@@ -51,8 +51,8 @@ export function FabMenu({
             }}
             className="flex items-center gap-2.5 rounded-full border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-lg animate-in fade-in slide-in-from-bottom-2"
           >
-            <ShoppingCart className="size-4" />
-            Pesan
+            Pemesanan
+            <ListOrdered className="size-4" />
           </button>
           <button
             type="button"
@@ -62,8 +62,8 @@ export function FabMenu({
             }}
             className="flex items-center gap-2.5 rounded-full border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-lg animate-in fade-in slide-in-from-bottom-2"
           >
-            <Handshake className="size-4" />
-            Tawar
+            Tawaran
+            <MessageCircle className="size-4" />
           </button>
         </>
       )}
