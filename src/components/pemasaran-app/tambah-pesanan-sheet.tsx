@@ -25,9 +25,13 @@ const MODE: { key: Mode; label: string }[] = [
 
 export function TambahPesananSheet() {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<Mode>("pesanan");
 
   useEffect(() => {
-    return subscribeBukaPesanan(() => setOpen(true));
+    return subscribeBukaPesanan((m) => {
+      if (m) setMode(m);
+      setOpen(true);
+    });
   }, []);
 
   return (
@@ -35,15 +39,15 @@ export function TambahPesananSheet() {
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="bottom" className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl">
           {/* Isi dipasang baru tiap dibuka, jadi pilihan & isian selalu kosong. */}
-          <IsiSheet onSelesai={() => setOpen(false)} />
+          <IsiSheet onSelesai={() => setOpen(false)} initialMode={mode} />
         </SheetContent>
       </Sheet>
     </>
   );
 }
 
-function IsiSheet({ onSelesai }: { onSelesai: () => void }) {
-  const [mode, setMode] = useState<Mode>("pesanan");
+function IsiSheet({ onSelesai, initialMode = "pesanan" }: { onSelesai: () => void; initialMode?: Mode }) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [daftar, setDaftar] = useState<MitraRow[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   const [cari, setCari] = useState("");

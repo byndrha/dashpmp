@@ -1,15 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, MapPin, ShoppingCart, X } from "lucide-react";
+import { Plus, MapPin, ShoppingCart, Handshake, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function FabMenu({
   onKunjungan,
   onPesanan,
+  onPenawaran,
 }: {
   onKunjungan: () => void;
   onPesanan: () => void;
+  onPenawaran: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -39,7 +41,7 @@ export function FabMenu({
             className="flex items-center gap-2.5 rounded-full bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground shadow-lg shadow-primary/20 animate-in fade-in slide-in-from-bottom-2"
           >
             <MapPin className="size-4" />
-            Tambah Kunjungan
+            Kunjungan
           </button>
           <button
             type="button"
@@ -50,7 +52,18 @@ export function FabMenu({
             className="flex items-center gap-2.5 rounded-full border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-lg animate-in fade-in slide-in-from-bottom-2"
           >
             <ShoppingCart className="size-4" />
-            Pesan / Tawar
+            Pesan
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setExpanded(false);
+              onPenawaran();
+            }}
+            className="flex items-center gap-2.5 rounded-full border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-lg animate-in fade-in slide-in-from-bottom-2"
+          >
+            <Handshake className="size-4" />
+            Tawar
           </button>
         </>
       )}

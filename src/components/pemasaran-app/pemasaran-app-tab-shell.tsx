@@ -65,7 +65,7 @@ export function PemasaranAppTabShell({
         )}
         <TambahPesananSheet />
         <TambahKunjunganSheet />
-        <FabMenu onKunjungan={bukaKunjunganSheet} onPesanan={bukaPesananSheet} />
+        <FabMenu onKunjungan={bukaKunjunganSheet} onPesanan={() => bukaPesananSheet("pesanan")} onPenawaran={() => bukaPesananSheet("penawaran")} />
       </div>
       <PemasaranAppBottomNav activeTab={activeTab} onChange={handleChangeTab} />
     </div>

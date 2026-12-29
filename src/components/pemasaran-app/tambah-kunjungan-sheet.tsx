@@ -243,11 +243,15 @@ function MitraSelector({
   selectedMitra,
   onSelect,
   onChangeMitra,
+  onMitraBaru,
+  pending,
 }: {
   mitraOptions: MitraRow[] | null;
   selectedMitra: MitraRow | null;
   onSelect: (id: string) => void;
   onChangeMitra: () => void;
+  onMitraBaru?: () => void;
+  pending?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -287,20 +291,35 @@ function MitraSelector({
       <Label htmlFor="mitra-search" className="text-xs">
         Pilih Mitra
       </Label>
-      <div className="relative">
-        <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          id="mitra-search"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          placeholder="Ketik nama mitra..."
-          className="pl-8"
-        />
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            id="mitra-search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOpen(true);
+            }}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setTimeout(() => setOpen(false), 150)}
+            placeholder="Ketik nama mitra..."
+            className="pl-8"
+          />
+        </div>
+        {onMitraBaru && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onMitraBaru}
+            disabled={pending}
+            className="shrink-0"
+          >
+            <Plus className="size-4" />
+          </Button>
+        )}
       </div>
       {open && (
         <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-card shadow-md">
@@ -836,7 +855,7 @@ export function TambahKunjunganSheet() {
         // (z-20) dan tombol trigger (z-30). Sesuai permintaan user 2026-09-23.
         <div className="fixed inset-0 z-50 flex flex-col bg-background">
           <div className="flex items-center justify-between border-b px-4 py-3">
-            <h2 className="font-display text-base font-semibold">Tambah Kunjungan</h2>
+            <h2 className="font-display text-base font-semibold">Kunjungan</h2>
             <button type="button" onClick={() => handleOpenChange(false)}>
               <X className="size-5" />
             </button>
@@ -916,19 +935,9 @@ export function TambahKunjunganSheet() {
                     selectedMitra={selectedMitra}
                     onSelect={handleSelectMitra}
                     onChangeMitra={handleChangeMitra}
+                    onMitraBaru={() => handleModeMitraBaru(true)}
+                    pending={pending}
                   />
-                  {!selectedMitra && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      // Tahan blur input cari: daftar yang menutup akan menggeser tombol ini saat diklik.
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => handleModeMitraBaru(true)}
-                      className="w-full gap-1.5"
-                    >
-                      <Plus className="size-3.5" /> Mitra Baru
-                    </Button>
-                  )}
                 </>
               )}
 
