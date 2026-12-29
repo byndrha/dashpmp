@@ -20,6 +20,8 @@ import { TimeInput } from "@/components/ui/time-input";
 import { cn } from "@/lib/utils";
 import { WilayahSelect } from "@/components/dashboard/wilayah-select";
 import { KecamatanSelect } from "@/components/dashboard/kecamatan-select";
+import { KompetitorPicker } from "@/components/dashboard/mitra-form/kompetitor-picker";
+import type { Kompetitor } from "@/lib/queries/kompetitor";
 import { daftarPinMitra, pinTerdekat } from "@/lib/pin-mitra";
 import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat } from "@/lib/titik-mitra";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -47,6 +49,8 @@ import {
   perbaruiTitikKunjunganAction,
   getHargaPesananMitraAction,
   getPriceLevelOptionsAction,
+  getKompetitorOpsiAction,
+  tambahKompetitorAction,
 } from "@/app/mkesindo/pemasaran-app/actions";
 import type { MitraRow, PriceLevelOption } from "@/lib/queries/mitra";
 import { notifyKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
@@ -350,6 +354,9 @@ export function TambahKunjunganSheet() {
   const [kecamatanBaru, setKecamatanBaru] = useState("");
   const [alamatBaru, setAlamatBaru] = useState("");
   const [priceLevelBaru, setPriceLevelBaru] = useState("");
+  const [segmentasiBaru, setSegmentasiBaru] = useState("");
+  const [kompetitorOpsiBaru, setKompetitorOpsiBaru] = useState<Kompetitor[]>([]);
+  const [kompetitorIdsBaru, setKompetitorIdsBaru] = useState<number[]>([]);
   const [priceLevelOptions, setPriceLevelOptions] = useState<PriceLevelOption[]>([]);
   // Pin utama yang BERHASIL disimpan/diperbarui sesi ini (pasang titik via
   // GPS, atau pembetulan titik saat kunjungan) — belum refresh mitraOptions.
@@ -440,6 +447,8 @@ export function TambahKunjunganSheet() {
     setKecamatanBaru("");
     setAlamatBaru("");
     setPriceLevelBaru("");
+    setSegmentasiBaru("");
+    setKompetitorIdsBaru([]);
     resetStateMitra();
   }
 
@@ -462,6 +471,11 @@ export function TambahKunjunganSheet() {
     if (next && priceLevelOptions.length === 0) {
       getPriceLevelOptionsAction().then((result) => {
         if (result.success) setPriceLevelOptions(result.data);
+      });
+    }
+    if (next && kompetitorOpsiBaru.length === 0) {
+      getKompetitorOpsiAction().then((result) => {
+        if (result.success) setKompetitorOpsiBaru(result.data);
       });
     }
     if (!next) resetState();
@@ -765,6 +779,8 @@ export function TambahKunjunganSheet() {
                 kecamatan: kecamatanBaru.trim() || undefined,
                 alamat: alamatBaru.trim() || undefined,
                 priceLevel: priceLevelBaru ? Number(priceLevelBaru) : undefined,
+                segmentasi: segmentasiBaru || undefined,
+                kompetitorIds: kompetitorIdsBaru.length > 0 ? kompetitorIdsBaru : undefined,
               }
             : undefined,
           jenisKunjungan: JENIS_KUNJUNGAN.filter((j) => jenisKunjungan.has(j)),
@@ -888,24 +904,26 @@ export function TambahKunjunganSheet() {
                   <div className="w-1/2">
                     <PhotoSlot label="Foto NIK (opsional)" facingMode="environment" file={fotoNIK} onCapture={setFotoNIK} />
                   </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label className="text-xs">Kab/Kota</Label>
-                    <WilayahSelect
-                      value={wilayahBaru}
-                      onChange={(name, code) => {
-                        if (name !== wilayahBaru) setKecamatanBaru("");
-                        setWilayahBaru(name);
-                        setRegencyCodeBaru(code);
-                      }}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label className="text-xs">Kecamatan</Label>
-                    <KecamatanSelect
-                      regencyCode={regencyCodeBaru}
-                      value={kecamatanBaru}
-                      onChange={setKecamatanBaru}
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Kab/Kota</Label>
+                      <WilayahSelect
+                        value={wilayahBaru}
+                        onChange={(name, code) => {
+                          if (name !== wilayahBaru) setKecamatanBaru("");
+                          setWilayahBaru(name);
+                          setRegencyCodeBaru(code);
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Kecamatan</Label>
+                      <KecamatanSelect
+                        regencyCode={regencyCodeBaru}
+                        value={kecamatanBaru}
+                        onChange={setKecamatanBaru}
+                      />
+                    </div>
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="mitra-baru-alamat" className="text-xs">
@@ -919,25 +937,51 @@ export function TambahKunjunganSheet() {
                       placeholder="Jl. ..."
                     />
                   </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Permintaan Harga</Label>
+                      <Select value={priceLevelBaru} onValueChange={(v) => setPriceLevelBaru(v ?? "")}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Pilih harga">
+                            {(v: string) => {
+                              const p = priceLevelOptions.find((pl) => String(pl.Level) === v);
+                              return p ? formatRupiah(p.Price) : "Pilih harga";
+                            }}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {priceLevelOptions.map((p) => (
+                            <SelectItem key={p.Level} value={String(p.Level)}>
+                              {formatRupiah(p.Price)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Segmentasi</Label>
+                      <Select value={segmentasiBaru} onValueChange={(v) => setSegmentasiBaru(v ?? "")}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Segmentasi" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Outlet">Outlet</SelectItem>
+                          <SelectItem value="Agen">Agen</SelectItem>
+                          <SelectItem value="RPA">RPA</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
                   <div className="flex flex-col gap-1.5">
-                    <Label className="text-xs">Permintaan Harga</Label>
-                    <Select value={priceLevelBaru} onValueChange={(v) => setPriceLevelBaru(v ?? "")}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Pilih harga">
-                          {(v: string) => {
-                            const p = priceLevelOptions.find((pl) => String(pl.Level) === v);
-                            return p ? formatRupiah(p.Price) : "Pilih harga";
-                          }}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {priceLevelOptions.map((p) => (
-                          <SelectItem key={p.Level} value={String(p.Level)}>
-                            {formatRupiah(p.Price)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <Label className="text-xs">Kompetitor</Label>
+                    <KompetitorPicker
+                      bisnis="es_kristal"
+                      opsi={kompetitorOpsiBaru}
+                      onOpsiChange={setKompetitorOpsiBaru}
+                      value={kompetitorIdsBaru}
+                      onChange={setKompetitorIdsBaru}
+                      onTambah={tambahKompetitorAction}
+                    />
                   </div>
                 </div>
               ) : (

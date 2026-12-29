@@ -61,6 +61,7 @@ export interface PengajuanRow {
   Longitude: number | null;
   Kapasitas: number | null;
   Kompetitor: string | null;
+  Segmentasi: string | null;
   Status: PengajuanStatus;
   CatatanTolak: string | null;
   Keterangan: string | null;
@@ -100,6 +101,7 @@ export async function getPengajuanList(): Promise<PengajuanRow[]> {
         dmp.Longitude,
         dmp.Kapasitas,
         dmp.Kompetitor,
+        dmp.Segmentasi,
         dmp.Status,
         dmp.CatatanTolak,
         dmp.Keterangan,
@@ -188,13 +190,12 @@ export interface PengajuanInput {
   wilayah: string | null;
   kecamatan: string | null;
   alamat: string | null;
+  segmentasi: string | null;
   latitude: number | null;
   longitude: number | null;
   kapasitas: number | null;
-  // ID master kompetitor (Postgres `kompetitor`, bisnis es_kristal, holding
-  // akun pengaju). Disimpan ke DashboardMitraPengajuan.KompetitorIDs (CSV);
-  // kolom teks Kompetitor diisi nama-namanya untuk tampilan daftar.
   kompetitorIds: number[];
+  kompetitorTeks: string | null;
 }
 
 // Konteks holding/perusahaan untuk kompetitor terstruktur — diisi server
@@ -291,6 +292,8 @@ export async function createPengajuanDariKunjungan(
   marketingUserId: string
 ): Promise<number> {
   const pool = await getPool();
+  const kompetitorIdsCsv = input.kompetitorIds.length > 0 ? input.kompetitorIds.join(",") : null;
+  const kompetitorTeks = input.kompetitorTeks ?? null;
   const result = await pool
     .request()
     .input("marketingUserId", sql.VarChar(16), marketingUserId)
@@ -309,18 +312,21 @@ export async function createPengajuanDariKunjungan(
     .input("kecamatan", sql.NVarChar(100), input.kecamatan ?? null)
     .input("alamat", sql.NVarChar(500), input.alamat ?? null)
     .input("priceLevel", sql.Int, input.priceLevel ?? null)
+    .input("segmentasi", sql.VarChar(20), input.segmentasi ?? null)
+    .input("kompetitorIds", sql.VarChar(512), kompetitorIdsCsv)
+    .input("kompetitorTeks", sql.NVarChar(1024), kompetitorTeks)
     .input("qty", sql.Decimal(23, 4), input.qtyKantong ?? null)
     .input("waktu", sql.DateTime, input.waktuPermintaanSampai ?? null).query(`
       INSERT INTO DashboardMitraPengajuan
         (MarketingUserID, NamaCalon, NoHP, Latitude, Longitude,
          FotoDepanPath, FotoPenagihanPath, SubJenisLainnya, CatatanKunjungan, NamaPJ, NIK, FotoNIKPath,
-         Wilayah, Kecamatan, Alamat, PriceLevel,
+         Wilayah, Kecamatan, Alamat, PriceLevel, Segmentasi, KompetitorIDs, Kompetitor,
          QtyKantong, WaktuPermintaanSampai, Status, CreatedAt)
       OUTPUT inserted.PengajuanID
       VALUES
         (@marketingUserId, @namaCalon, @noHP, @lat, @lng,
          @fotoDepan, @fotoPenagihan, @subJenisLainnya, @catatanKunjungan, @namaPJ, @nik, @fotoNIK,
-         @wilayah, @kecamatan, @alamat, @priceLevel,
+         @wilayah, @kecamatan, @alamat, @priceLevel, @segmentasi, @kompetitorIds, @kompetitorTeks,
          @qty, @waktu, 'Menunggu', GETDATE())
     `);
   return (result.recordset[0] as { PengajuanID: number }).PengajuanID;

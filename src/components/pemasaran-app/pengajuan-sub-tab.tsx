@@ -136,6 +136,13 @@ export function PengajuanSubTab() {
               {r.NoHP && <p className="text-xs text-muted-foreground">{r.NoHP}</p>}
               {r.NamaPJ && <p className="text-xs text-muted-foreground">PJ: {r.NamaPJ}</p>}
               {r.NIK && <p className="text-xs text-muted-foreground">NIK: {r.NIK}</p>}
+              {(r.Segmentasi || r.Kompetitor) && (
+                <p className="text-xs text-muted-foreground">
+                  {r.Segmentasi && <>{r.Segmentasi}</>}
+                  {r.Segmentasi && r.Kompetitor && " · "}
+                  {r.Kompetitor && <>Kompetitor: {r.Kompetitor}</>}
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 Diminta sampai{" "}
                 {r.WaktuPermintaanSampai

@@ -526,6 +526,8 @@ export type ConfirmKunjunganInput = HasilKunjunganInput & {
     kecamatan?: string;
     alamat?: string;
     priceLevel?: number;
+    segmentasi?: string;
+    kompetitorIds?: number[];
   };
 };
 
@@ -535,7 +537,8 @@ export type ConfirmKunjunganInput = HasilKunjunganInput & {
 async function ajukanMitraBaruDariKunjungan(
   input: ConfirmKunjunganInput,
   mitraBaru: NonNullable<ConfirmKunjunganInput["mitraBaru"]>,
-  marketingUserId: string
+  marketingUserId: string,
+  holdingKode: string
 ): Promise<void> {
   const namaCalon = String(mitraBaru.nama ?? "").trim();
   if (!namaCalon) throw new AppError("Nama calon mitra wajib diisi.");
@@ -551,6 +554,8 @@ async function ajukanMitraBaruDariKunjungan(
   const kecamatan = String(mitraBaru.kecamatan ?? "").trim();
   const alamat = String(mitraBaru.alamat ?? "").trim();
   const priceLevel = mitraBaru.priceLevel ?? null;
+  const segmentasi = String(mitraBaru.segmentasi ?? "").trim();
+  const kompetitorIds = mitraBaru.kompetitorIds ?? [];
   validasiKoordinat(input.latitude, input.longitude);
   if ([input.fotoTampakDepanPath, input.fotoPenagihanPath, fotoNIKPath].some((path) => (path?.length ?? 0) > 512)) {
     throw new AppError("Path foto tidak valid.");
@@ -558,6 +563,13 @@ async function ajukanMitraBaruDariKunjungan(
   const hasil = periksaHasilKunjungan(input);
   const dateISO = getBusinessDateISO();
   if (hasil.pemesanan) hasil.pemesanan = periksaPesanan(hasil.pemesanan, dateISO);
+
+  let kompetitorTeks: string | null = null;
+  if (kompetitorIds.length > 0) {
+    const master = await listKompetitor(holdingKode, "es_kristal");
+    const idSet = new Set(kompetitorIds);
+    kompetitorTeks = master.filter((k) => idSet.has(k.id)).map((k) => k.nama).join(", ").slice(0, 1024) || null;
+  }
 
   await createPengajuanDariKunjungan(
     {
@@ -576,6 +588,9 @@ async function ajukanMitraBaruDariKunjungan(
       kecamatan: kecamatan || null,
       alamat: alamat || null,
       priceLevel: priceLevel,
+      segmentasi: segmentasi || null,
+      kompetitorIds,
+      kompetitorTeks,
       qtyKantong: hasil.pemesanan?.qtyKantong ?? null,
       waktuPermintaanSampai: hasil.pemesanan
         ? resolveBusinessDateTimeWib(hasil.pemesanan.tanggalKirim, hasil.pemesanan.jamKirim)
@@ -589,7 +604,7 @@ export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Prom
   return runAction(async () => {
     const session = await requireMarketing();
     if (input.mitraBaru) {
-      await ajukanMitraBaruDariKunjungan(input, input.mitraBaru, session.user.id);
+      await ajukanMitraBaruDariKunjungan(input, input.mitraBaru, session.user.id, holdingDari(session.user));
       return;
     }
     // "Hari ini" (LogDate) dihitung SERVER-SIDE via getBusinessDateISO (WIB,
