@@ -23,6 +23,7 @@ import {
   getAturanBonusMitraAction,
   getHargaPesananMitraAction,
 } from "@/app/mkesindo/pemasaran-app/actions";
+import { notifyKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
 
 const VARIAN: { key: KantongVariant; label: string }[] = [
   { key: "10kg", label: "10 KG" },
@@ -31,6 +32,8 @@ const VARIAN: { key: KantongVariant; label: string }[] = [
 
 type Harga = Record<KantongVariant, number | null>;
 
+type Mitra = { BusinessPartnerID: string; Name: string };
+
 export function BuatPesananSheet({
   open,
   onOpenChange,
@@ -38,70 +41,51 @@ export function BuatPesananSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  mitra: { BusinessPartnerID: string; Name: string };
+  mitra: Mitra;
 }) {
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="bottom" className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl">
+        <SheetHeader className="border-b pr-12">
+          <SheetTitle>Buat Pesanan</SheetTitle>
+          <SheetDescription>{mitra.Name}</SheetDescription>
+        </SheetHeader>
+        <BuatPesananForm key={mitra.BusinessPartnerID} mitra={mitra} onSelesai={() => onOpenChange(false)} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+// Isi + footer form pesanan, untuk dipasang di dalam SheetContent. Selalu
+// dipasang baru tiap sheet dibuka / mitra diganti, jadi isian mulai dari bawaan:
+// tanggal operasional & jam WIB sekarang, aturan bonus dimuat ulang.
+export function BuatPesananForm({ mitra, onSelesai }: { mitra: Mitra; onSelesai: () => void }) {
   const [variant, setVariant] = useState<KantongVariant>("10kg");
   const [qty, setQty] = useState("");
   const [tanggal, setTanggal] = useState(() => getBusinessDateISO());
   const [jam, setJam] = useState(() => getWibTimeHHmm());
-  // Jam WIB saat sheet dibuka — acuan "jam sudah lewat" (render tetap murni).
-  const [jamBuka, setJamBuka] = useState(() => getWibTimeHHmm());
+  // Jam WIB saat form dibuka — acuan "jam sudah lewat" (render tetap murni).
+  const [jamBuka] = useState(() => getWibTimeHHmm());
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  // Harga per mitra; `untuk` menandai mitra mana yang datanya sudah termuat.
-  const [harga, setHarga] = useState<{ untuk: string; data: Harga | null; gagal: boolean }>({ untuk: "", data: null, gagal: false });
-  const memuatHarga = harga.untuk !== mitra.BusinessPartnerID;
+  const [harga, setHarga] = useState<{ memuat: boolean; data: Harga | null; gagal: boolean }>({ memuat: true, data: null, gagal: false });
+  const memuatHarga = harga.memuat;
+  // Aturan bisa berubah sewaktu-waktu — server menolak bonus basi.
+  const [bonus, setBonus] = useState<{ memuat: boolean; aturan: AturanBonus | null; gagal: boolean }>({ memuat: true, aturan: null, gagal: false });
+  const memuatBonus = bonus.memuat;
 
   useEffect(() => {
-    if (!open || harga.untuk === mitra.BusinessPartnerID) return;
     let batal = false;
     getHargaPesananMitraAction(mitra.BusinessPartnerID).then((res) => {
-      if (!batal) setHarga({ untuk: mitra.BusinessPartnerID, data: res.success ? res.data : null, gagal: !res.success });
+      if (!batal) setHarga({ memuat: false, data: res.success ? res.data : null, gagal: !res.success });
     });
-    return () => {
-      batal = true;
-    };
-  }, [open, mitra.BusinessPartnerID, harga.untuk]);
-
-  // Aturan bonus per mitra, pola sama dengan harga.
-  const [bonus, setBonus] = useState<{ untuk: string; aturan: AturanBonus | null; gagal: boolean }>({ untuk: "", aturan: null, gagal: false });
-  const memuatBonus = bonus.untuk !== mitra.BusinessPartnerID;
-
-  useEffect(() => {
-    if (!open || bonus.untuk === mitra.BusinessPartnerID) return;
-    let batal = false;
     getAturanBonusMitraAction(mitra.BusinessPartnerID).then((res) => {
-      if (!batal) setBonus({ untuk: mitra.BusinessPartnerID, aturan: res.success ? res.data : null, gagal: !res.success });
+      if (!batal) setBonus({ memuat: false, aturan: res.success ? res.data : null, gagal: !res.success });
     });
     return () => {
       batal = true;
     };
-  }, [open, mitra.BusinessPartnerID, bonus.untuk]);
-
-  // Bawaan tiap kali dibuka (induk membuka lewat prop `open`, bukan lewat
-  // handleOpenChange): tanggal operasional & jam WIB sekarang. Disesuaikan
-  // saat render (pola "state dari prop sebelumnya"), bukan setState di effect.
-  const [bukaSebelumnya, setBukaSebelumnya] = useState(open);
-  if (open !== bukaSebelumnya) {
-    setBukaSebelumnya(open);
-    if (open) {
-      setTanggal(getBusinessDateISO());
-      const sekarang = getWibTimeHHmm();
-      setJam(sekarang);
-      setJamBuka(sekarang);
-      setError(null);
-      // Aturan bisa berubah sejak terakhir dibuka — server menolak bonus basi.
-      setBonus({ untuk: "", aturan: null, gagal: false });
-    }
-  }
-
-  function handleOpenChange(next: boolean) {
-    if (!next) {
-      setQty("");
-      setError(null);
-    }
-    onOpenChange(next);
-  }
+  }, [mitra.BusinessPartnerID]);
 
   const hariIni = getBusinessDateISO();
   const qtyAngka = Number(qty);
@@ -137,119 +121,114 @@ export function BuatPesananSheet({
         return;
       }
       toast.success("Pesanan dibuat — menunggu dijadwalkan OO. Lihat di tab Pemasaran › Pesanan saya.");
-      handleOpenChange(false);
+      // Beranda, Kinerja & "Pesanan saya" tetap terpasang (tab keep-alive).
+      notifyKunjunganConfirmed();
+      onSelesai();
     });
   }
 
   return (
-    <Sheet open={open} onOpenChange={handleOpenChange}>
-      <SheetContent side="bottom" className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl">
-        <SheetHeader className="border-b pr-12">
-          <SheetTitle>Buat Pesanan</SheetTitle>
-          <SheetDescription>{mitra.Name}</SheetDescription>
-        </SheetHeader>
-
-        <div className="flex flex-col gap-4 p-4">
-          <div className="flex flex-col gap-1.5">
-            <Label>Varian kantong</Label>
-            <div className="grid grid-cols-2 gap-2">
-              {VARIAN.map((v) => (
-                <Button
-                  key={v.key}
-                  type="button"
-                  variant={variant === v.key ? "default" : "outline"}
-                  onClick={() => setVariant(v.key)}
-                  aria-pressed={variant === v.key}
-                >
-                  {v.label}
-                </Button>
-              ))}
-            </div>
+    <>
+      <div className="flex flex-col gap-4 p-4">
+        <div className="flex flex-col gap-1.5">
+          <Label>Varian kantong</Label>
+          <div className="grid grid-cols-2 gap-2">
+            {VARIAN.map((v) => (
+              <Button
+                key={v.key}
+                type="button"
+                variant={variant === v.key ? "default" : "outline"}
+                onClick={() => setVariant(v.key)}
+                aria-pressed={variant === v.key}
+              >
+                {v.label}
+              </Button>
+            ))}
           </div>
-
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="pesanan-qty">Jumlah (kantong)</Label>
-            <Input
-              id="pesanan-qty"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              step={1}
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              placeholder="0"
-            />
-            <p className="text-xs text-muted-foreground">
-              {memuatHarga ? (
-                "Memuat harga…"
-              ) : hargaSatuan != null ? (
-                <>
-                  Harga {formatRupiah(hargaSatuan)}/kantong
-                  {qtyValid && <> · Total {formatRupiah(hargaSatuan * qtyAngka)}</>}
-                </>
-              ) : harga.gagal ? (
-                "Harga tidak dapat dimuat."
-              ) : (
-                "Harga varian ini untuk mitra belum diatur — hubungi admin."
-              )}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {memuatBonus
-                ? "Memuat aturan bonus…"
-                : bonus.gagal
-                  ? "Aturan bonus tidak dapat dimuat — tutup lalu buka lagi."
-                  : bonus.aturan
-                    ? `Bonus: ${bonusQty} kantong`
-                    : "Tidak ada aturan bonus"}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pesanan-tanggal">Tanggal operasional</Label>
-              <Input
-                id="pesanan-tanggal"
-                type="date"
-                min={hariIni}
-                max={shiftDateISO(hariIni, 30)}
-                value={tanggal}
-                onChange={(e) => setTanggal(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pesanan-jam">Jam kirim</Label>
-              <TimeInput id="pesanan-jam" value={jam} onChange={setJam} />
-            </div>
-            <p className="col-span-2 text-xs text-muted-foreground">
-              Jam 14.00 ke atas = sore/malam hari sebelumnya (tutup hari 14.00 WIB).
-            </p>
-            {jamLewat && (
-              <p className="col-span-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
-                Jam {jam.replace(":", ".")} hari ini sudah lewat. Pesanan tetap bisa dikirim (dianggap secepatnya) — pastikan
-                jamnya benar, jam 14.00 ke atas = sore/malam.
-              </p>
-            )}
-            {tanggalLewat && (
-              <p className="col-span-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
-                Tanggal operasional sudah lewat — pilih hari ini atau sesudahnya.
-              </p>
-            )}
-          </div>
-
-          <p className="text-xs text-muted-foreground">
-            Pesanan langsung terbit dan masuk daftar &quot;Belum Dijadwalkan&quot; untuk dijadwalkan OO.
-          </p>
-
-          {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
         </div>
 
-        <SheetFooter className="border-t">
-          <Button type="button" onClick={kirim} disabled={!bisaKirim} className="w-full gap-1.5">
-            {pending && <Loader2 className="size-4 animate-spin" />}
-            Buat Pesanan
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pesanan-qty">Jumlah (kantong)</Label>
+          <Input
+            id="pesanan-qty"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            step={1}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+            placeholder="0"
+          />
+          <p className="text-xs text-muted-foreground">
+            {memuatHarga ? (
+              "Memuat harga…"
+            ) : hargaSatuan != null ? (
+              <>
+                Harga {formatRupiah(hargaSatuan)}/kantong
+                {qtyValid && <> · Total {formatRupiah(hargaSatuan * qtyAngka)}</>}
+              </>
+            ) : harga.gagal ? (
+              "Harga tidak dapat dimuat."
+            ) : (
+              "Harga varian ini untuk mitra belum diatur — hubungi admin."
+            )}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {memuatBonus
+              ? "Memuat aturan bonus…"
+              : bonus.gagal
+                ? "Aturan bonus tidak dapat dimuat — tutup lalu buka lagi."
+                : bonus.aturan
+                  ? `Bonus: ${bonusQty} kantong`
+                  : "Tidak ada aturan bonus"}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pesanan-tanggal">Tanggal operasional</Label>
+            <Input
+              id="pesanan-tanggal"
+              type="date"
+              min={hariIni}
+              max={shiftDateISO(hariIni, 30)}
+              value={tanggal}
+              onChange={(e) => setTanggal(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pesanan-jam">Jam kirim</Label>
+            <TimeInput id="pesanan-jam" value={jam} onChange={setJam} />
+          </div>
+          <p className="col-span-2 text-xs text-muted-foreground">
+            Jam 14.00 ke atas = sore/malam hari sebelumnya (tutup hari 14.00 WIB).
+          </p>
+          {jamLewat && (
+            <p className="col-span-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+              Jam {jam.replace(":", ".")} hari ini sudah lewat. Pesanan tetap bisa dikirim (dianggap secepatnya) — pastikan
+              jamnya benar, jam 14.00 ke atas = sore/malam.
+            </p>
+          )}
+          {tanggalLewat && (
+            <p className="col-span-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">
+              Tanggal operasional sudah lewat — pilih hari ini atau sesudahnya.
+            </p>
+          )}
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          Pesanan langsung terbit dan masuk daftar &quot;Belum Dijadwalkan&quot; untuk dijadwalkan OO.
+        </p>
+
+        {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      </div>
+
+      <SheetFooter className="border-t">
+        <Button type="button" onClick={kirim} disabled={!bisaKirim} className="w-full gap-1.5">
+          {pending && <Loader2 className="size-4 animate-spin" />}
+          Buat Pesanan
+        </Button>
+      </SheetFooter>
+    </>
   );
 }

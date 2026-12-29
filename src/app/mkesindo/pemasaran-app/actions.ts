@@ -66,6 +66,8 @@ import {
   type PesananKunjungan,
 } from "@/lib/kunjungan-terstruktur";
 import { getAkunNamaMap } from "@/lib/queries/akun";
+import { tambahLogPenawaran } from "@/lib/queries/mitra-contact-log";
+import type { ContactType } from "@/lib/saluran-follow-up";
 import { getBusinessDateISO, resolveBusinessDateTimeWib, shiftDateISO } from "@/lib/business-date";
 import {
   createSalesOrderManual,
@@ -793,6 +795,43 @@ export async function buatPesananMarketingAction(input: {
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/pemasaran-app/pemasaran");
     return { salesOrderId };
+  });
+}
+
+// Log penawaran tanpa kunjungan (chat/telepon). Kunjungan punya alur sendiri
+// (confirmKunjunganAction, dengan GPS & foto), jadi ditolak di sini. Tanggal dan
+// pelaku ditentukan server: marketing tidak bisa mencatat atas nama orang lain.
+export async function tambahLogPenawaranMarketingAction(input: {
+  businessPartnerId: string;
+  contactType: ContactType;
+  hasilPenawaran: string | null;
+  angkaPemesanan: number | null;
+}): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const session = await requireMarketing();
+    const akunId = String(session.user.id);
+    if (!input.businessPartnerId) throw new AppError("Mitra belum dipilih.");
+    if (input.contactType === "Kunjungan") throw new AppError("Gunakan menu Kunjungan untuk log kunjungan.");
+    if (input.contactType !== "Chat" && input.contactType !== "Telepon") throw new AppError("Pilih saluran follow-up.");
+    const hasilPenawaran = input.hasilPenawaran?.trim().slice(0, 500) || null;
+    if (!hasilPenawaran && input.angkaPemesanan == null) {
+      throw new AppError("Isi hasil penawaran atau angka pemesanan.");
+    }
+    if (input.angkaPemesanan != null && (!Number.isFinite(input.angkaPemesanan) || input.angkaPemesanan < 0)) {
+      throw new AppError("Angka pemesanan harus angka positif.");
+    }
+    await pastikanBolehLihatMitra(session.user, input.businessPartnerId);
+    const nama = (await getAkunNamaMap([Number(akunId)])).get(Number(akunId)) ?? session.user.name ?? session.user.username;
+    await tambahLogPenawaran({
+      businessPartnerId: input.businessPartnerId,
+      dateISO: getBusinessDateISO(),
+      contactType: input.contactType,
+      dilakukanOleh: nama.slice(0, 100),
+      hasilPenawaran,
+      angkaPemesanan: input.angkaPemesanan,
+      alasanTidakSesuai: null,
+      userId: akunId,
+    });
   });
 }
 

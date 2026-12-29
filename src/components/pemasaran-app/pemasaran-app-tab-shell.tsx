@@ -7,6 +7,7 @@ import { AppearanceMenu } from "@/components/dashboard/appearance-menu";
 import { UserMenu } from "@/components/dashboard/user-menu";
 import type { OwnProfile } from "@/components/dashboard/account-settings-dialog";
 import { TambahKunjunganSheet } from "@/components/pemasaran-app/tambah-kunjungan-sheet";
+import { TambahPesananSheet } from "@/components/pemasaran-app/tambah-pesanan-sheet";
 
 export type PemasaranAppTabKey = "beranda" | "mitra" | "pemasaran";
 
@@ -51,7 +52,7 @@ export function PemasaranAppTabShell({
           <UserMenu name={userName} profile={profile} />
         </div>
       </div>
-      <div className="relative min-h-0 flex-1 [&>div.overflow-y-auto]:pb-28 [&>div.overflow-y-auto]:pt-[calc(env(safe-area-inset-top)+3.25rem)]">
+      <div className="relative min-h-0 flex-1 [&>div.overflow-y-auto]:pb-40 [&>div.overflow-y-auto]:pt-[calc(env(safe-area-inset-top)+3.25rem)]">
         {visited.has("beranda") && (
           <div className={cn("h-full overflow-y-auto", activeTab !== "beranda" && "hidden")}>{beranda}</div>
         )}
@@ -61,6 +62,7 @@ export function PemasaranAppTabShell({
         {visited.has("pemasaran") && (
           <div className={cn("h-full overflow-y-auto", activeTab !== "pemasaran" && "hidden")}>{pemasaran}</div>
         )}
+        <TambahPesananSheet />
         <TambahKunjunganSheet />
       </div>
       <PemasaranAppBottomNav activeTab={activeTab} onChange={handleChangeTab} />

@@ -778,7 +778,7 @@ export function TambahKunjunganSheet() {
       <button
         type="button"
         onClick={() => handleOpenChange(true)}
-        className="absolute right-4 bottom-4 z-30 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg transition-transform hover:scale-105"
+        className="absolute right-4 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-30 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg transition-transform hover:scale-105"
       >
         <Plus className="size-4" /> Tambah Kunjungan
       </button>

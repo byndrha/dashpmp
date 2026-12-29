@@ -20,6 +20,7 @@ import {
   type PesananSayaRow,
   type TahapPesananSaya,
 } from "@/app/mkesindo/pemasaran-app/actions";
+import { subscribeKunjunganConfirmed } from "@/lib/kunjungan-refresh-bus";
 
 const LENCANA: Record<TahapPesananSaya, string> = {
   "Belum Dijadwalkan": "bg-muted text-muted-foreground",
@@ -59,6 +60,8 @@ export function PesananSaya() {
 
   useEffect(() => {
     muat();
+    // Pesanan baru (tombol Pesan / Tawar atau kunjungan) → muat ulang.
+    return subscribeKunjunganConfirmed(muat);
   }, [muat]);
 
   async function batalkan(row: PesananSayaRow) {
@@ -99,7 +102,7 @@ export function PesananSaya() {
         <Kosong
           ikon={ClipboardList}
           judul="Belum ada pesanan"
-          keterangan="Tidak ada pesanan dalam 30 hari terakhir. Buat pesanan dari halaman detail mitra."
+          keterangan="Tidak ada pesanan dalam 30 hari terakhir. Buat pesanan lewat tombol Pesan / Tawar atau dari detail mitra."
           className="py-6"
         />
       ) : (
