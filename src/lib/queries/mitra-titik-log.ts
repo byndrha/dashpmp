@@ -11,6 +11,7 @@ import { AppError } from "@/lib/action-result";
 import type { Exec } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
 import { getAkunNamaMap } from "@/lib/queries/akun";
+import { ajukanPerubahanTitik } from "@/lib/queries/mitra-titik-pengajuan";
 import { jarakLogM, perluCatat, type Koordinat, type SumberTitik } from "@/lib/titik-mitra";
 
 export { perluCatat } from "@/lib/titik-mitra";
@@ -260,13 +261,16 @@ export async function ubahTitikDariValidasiRute(input: {
   const row = r.recordset[0];
   if (!row) throw new AppError("Tujuan pengiriman tidak ditemukan.");
   if (row.Cadangan) throw new AppError("Mitra Cadangan tidak memakai titik lokasi.");
-  const { lama } = await ubahTitikMitra({
+  const lama = await bacaTitik(pool, row.BusinessPartnerID, row.LokasiPengirimanID);
+  await ajukanPerubahanTitik({
     businessPartnerId: row.BusinessPartnerID,
     lokasiPengirimanId: row.LokasiPengirimanID,
-    lat,
-    lng,
+    latLama: lama?.lat ?? null,
+    lngLama: lama?.lng ?? null,
+    latBaru: lat,
+    lngBaru: lng,
     sumber: "VALIDASI_RUTE",
-    akunId: input.akunId,
+    olehAkunId: input.akunId,
     jadwalDetailId,
   });
   return { nama: row.Nama, lama };
@@ -332,13 +336,16 @@ export async function ubahTitikMitraLainDariValidasiRute(input: {
   const row = r.recordset[0];
   if (!row) throw new AppError("Mitra tidak ditemukan.");
   if (row.Cadangan) throw new AppError("Mitra Cadangan tidak memakai titik lokasi.");
-  const { lama } = await ubahTitikMitra({
+  const lama = await bacaTitik(pool, input.businessPartnerId, null);
+  await ajukanPerubahanTitik({
     businessPartnerId: input.businessPartnerId,
     lokasiPengirimanId: null,
-    lat: input.lat,
-    lng: input.lng,
+    latLama: lama?.lat ?? null,
+    lngLama: lama?.lng ?? null,
+    latBaru: input.lat,
+    lngBaru: input.lng,
     sumber: "VALIDASI_RUTE",
-    akunId: input.akunId,
+    olehAkunId: input.akunId,
   });
   return { nama: row.Nama, lama };
 }

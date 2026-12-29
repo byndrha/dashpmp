@@ -27,7 +27,8 @@ import type { RingkasHealthCheck } from "@/components/dashboard/status-health-ch
 import { layakBerangkat } from "@/lib/health-check-driver";
 import { STOP_LOKASI_JOIN, STOP_LOKASI_COLUMNS, MITRA_CADANGAN_EXISTS, getLokasiPilihanStop } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { alamatUntukDeliveryOrder } from "@/lib/mitra-lokasi";
-import { ubahTitikMitra } from "@/lib/queries/mitra-titik-log";
+import { bacaTitik } from "@/lib/queries/mitra-titik-log";
+import { ajukanPerubahanTitik } from "@/lib/queries/mitra-titik-pengajuan";
 import type { Exec } from "@/lib/queries/mitra";
 import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat, jarakMeter, perluSlideDrop } from "@/lib/titik-mitra";
 
@@ -3383,27 +3384,17 @@ export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<numb
     }
 
     // Lokasi pengiriman stop sudah dihapus / bukan milik mitra ini:
-    // ubahTitikMitra akan gagal dan menggagalkan seluruh transaksi sehingga
-    // driver tertahan selamanya di stop ini. Lewati penulisan titik (TIDAK
-    // jatuh ke titik utama — dilarang spec), tetapi snapshot Kirim* dan
-    // catatan tiba tetap disimpan dengan posisi GPS drop.
+    // pengajuan titik akan gagal di luar transaksi. Lewati (TIDAK jatuh ke
+    // titik utama — dilarang spec), tetapi snapshot Kirim* dan catatan tiba
+    // tetap disimpan dengan posisi GPS drop.
     const lokasiAktif =
       stop.LokasiPengirimanID == null ||
       (stop.LpBusinessPartnerID === stop.BusinessPartnerID && stop.LpIsDeleted != null && !stop.LpIsDeleted);
+
+    // Baca titik lama di dalam tx (konsisten dengan snapshot) untuk pengajuan setelah commit.
+    let titikLama: { lat: number; lng: number } | null = null;
     if (lokasiAktif) {
-      await ubahTitikMitra(
-        {
-          businessPartnerId: stop.BusinessPartnerID,
-          lokasiPengirimanId: stop.LokasiPengirimanID,
-          lat: gps.lat,
-          lng: gps.lng,
-          sumber: "DRIVER_DROP",
-          akunId: input.akunId,
-          akurasiM: gps.akurasiM,
-          jadwalDetailId: input.jadwalDetailId,
-        },
-        tx
-      );
+      titikLama = await bacaTitik(tx, stop.BusinessPartnerID, stop.LokasiPengirimanID);
     }
 
     await tx
@@ -3415,6 +3406,22 @@ export async function dropDiLokasiIni(input: DropDiLokasiIniInput): Promise<numb
 
     const stopDeliveryId = await insertStopArrival(tx, input.jadwalDetailId, gps);
     await tx.commit();
+
+    if (lokasiAktif) {
+      await ajukanPerubahanTitik({
+        businessPartnerId: stop.BusinessPartnerID,
+        lokasiPengirimanId: stop.LokasiPengirimanID,
+        latLama: titikLama?.lat ?? null,
+        lngLama: titikLama?.lng ?? null,
+        latBaru: gps.lat,
+        lngBaru: gps.lng,
+        sumber: "DRIVER_DROP",
+        akurasiM: gps.akurasiM,
+        jadwalDetailId: input.jadwalDetailId,
+        olehAkunId: input.akunId,
+      });
+    }
+
     return stopDeliveryId;
   } catch (err) {
     await tx.rollback().catch(() => {});

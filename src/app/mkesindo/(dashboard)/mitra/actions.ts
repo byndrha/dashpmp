@@ -13,7 +13,8 @@ import {
   type TermOfPaymentOption,
   type PriceLevelOption,
 } from "@/lib/queries/mitra";
-import { setMitraLocation } from "@/lib/queries/mitra-location";
+import { getMitraLocation } from "@/lib/queries/mitra-location";
+import { ajukanPerubahanTitik } from "@/lib/queries/mitra-titik-pengajuan";
 import { setMitraCadangan } from "@/lib/queries/mitra-cadangan";
 import { jadikanLokasiUtama } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { simpanMitraLengkap, type MitraLengkapInput } from "@/lib/queries/mitra-lengkap";
@@ -214,7 +215,17 @@ export async function setMitraLocationAction(input: {
     const userId = session?.user?.id;
     if (!userId) throw new AppError("Unauthorized");
 
-    await setMitraLocation({ ...input, userId, sumber: "MITRA_FORM" });
+    const lama = await getMitraLocation(input.businessPartnerId);
+    await ajukanPerubahanTitik({
+      businessPartnerId: input.businessPartnerId,
+      lokasiPengirimanId: null,
+      latLama: lama ? Number(lama.Latitude) : null,
+      lngLama: lama ? Number(lama.Longitude) : null,
+      latBaru: input.latitude,
+      lngBaru: input.longitude,
+      sumber: "MITRA_FORM",
+      olehAkunId: userId,
+    });
     revalidatePath("/mkesindo/mitra");
   });
 }

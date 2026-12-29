@@ -9,8 +9,8 @@ import { getPool, sql } from "@/lib/db";
 import { AppError } from "@/lib/action-result";
 import { rencanakanLokasiTambahan, type AlamatFields, type PinFields, type MitraAlamatTernormalisasi } from "@/lib/mitra-lokasi";
 import type { Exec } from "@/lib/queries/mitra";
-import { setMitraLocation } from "@/lib/queries/mitra-location";
 import { bacaTitik, catatPerubahanTitik } from "@/lib/queries/mitra-titik-log";
+import { ajukanPerubahanTitik } from "@/lib/queries/mitra-titik-pengajuan";
 import { daftarPinMitra, type PinMitra } from "@/lib/pin-mitra";
 
 export interface LokasiPengirimanRow extends AlamatFields, PinFields {
@@ -343,15 +343,8 @@ export async function jadikanLokasiUtama(
           ModifiedDate = GETDATE()
         WHERE BusinessPartnerID = @bpId
       `);
-    if (target.latitude != null && target.longitude != null) {
-      await setMitraLocation(
-        {
-          businessPartnerId: bpId, latitude: target.latitude, longitude: target.longitude,
-          alamat: rapikan(target.geoAlamat), userId, sumber: "JADIKAN_UTAMA",
-        },
-        tx
-      );
-    } else {
+    const perluPengajuanTitik = target.latitude != null && target.longitude != null;
+    if (!perluPengajuanTitik) {
       await tx
         .request()
         .input("bpId", sql.VarChar(16), bpId)
@@ -373,6 +366,20 @@ export async function jadikanLokasiUtama(
       `);
 
     await tx.commit();
+
+    if (perluPengajuanTitik) {
+      await ajukanPerubahanTitik({
+        businessPartnerId: bpId,
+        lokasiPengirimanId: null,
+        latLama: titikUtamaLama?.lat ?? null,
+        lngLama: titikUtamaLama?.lng ?? null,
+        latBaru: target.latitude!,
+        lngBaru: target.longitude!,
+        sumber: "JADIKAN_UTAMA",
+        olehAkunId: userId,
+      });
+    }
+
     return { wilayahLama: rapikan(utama.NPWPName), wilayahBaru };
   } catch (err) {
     await tx.rollback().catch(() => {});

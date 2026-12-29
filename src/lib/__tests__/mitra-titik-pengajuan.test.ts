@@ -114,4 +114,11 @@ describe("mitra-titik-pengajuan", () => {
   it("LABEL_SUMBER_TITIK punya REVERT", () => {
     assert.equal(LABEL_SUMBER_TITIK.REVERT, "Kembalikan");
   });
+
+  describe("confirmKunjungan bypass", () => {
+    it("adaPengajuanMenungguDariAkun is callable", async () => {
+      const { adaPengajuanMenungguDariAkun } = await import("../queries/mitra-titik-pengajuan");
+      assert.equal(typeof adaPengajuanMenungguDariAkun, "function");
+    });
+  });
 });

@@ -13,6 +13,7 @@ import {
 } from "@/lib/mitra-lokasi";
 import { createMitra, updateMitra, type MitraInput } from "@/lib/queries/mitra";
 import { setMitraLocation } from "@/lib/queries/mitra-location";
+import { ajukanPerubahanTitik } from "@/lib/queries/mitra-titik-pengajuan";
 import { rapikan, simpanAlamatDanLokasiMitra } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { simpanIdentitasMitra, type IdentitasKunci } from "@/lib/queries/mitra-identitas";
 import { listKompetitor, setKompetitorMitra } from "@/lib/queries/kompetitor";
@@ -71,10 +72,28 @@ async function tulisPinUtamaBilaBerubah(
   ) {
     return;
   }
-  await setMitraLocation(
-    { businessPartnerId: bpId, latitude: utama.latitude, longitude: utama.longitude, alamat: geoAlamat, userId, sumber: "MITRA_FORM" },
-    tx
-  );
+  const adaTitikLama = lama && lama.Latitude != null && lama.Longitude != null;
+  const koordinatBerubah =
+    adaTitikLama &&
+    (Math.abs(Number(lama!.Latitude) - utama.latitude) >= SELISIH_KOORDINAT ||
+      Math.abs(Number(lama!.Longitude) - utama.longitude) >= SELISIH_KOORDINAT);
+  if (adaTitikLama && koordinatBerubah) {
+    await ajukanPerubahanTitik({
+      businessPartnerId: bpId,
+      lokasiPengirimanId: null,
+      latLama: Number(lama!.Latitude),
+      lngLama: Number(lama!.Longitude),
+      latBaru: utama.latitude,
+      lngBaru: utama.longitude,
+      sumber: "MITRA_FORM",
+      olehAkunId: userId,
+    });
+  } else {
+    await setMitraLocation(
+      { businessPartnerId: bpId, latitude: utama.latitude, longitude: utama.longitude, alamat: geoAlamat, userId, sumber: "MITRA_FORM" },
+      tx
+    );
+  }
 }
 
 /**

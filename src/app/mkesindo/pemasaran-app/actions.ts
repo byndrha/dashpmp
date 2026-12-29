@@ -26,7 +26,8 @@ import {
   type MitraRow,
   type PriceLevelOption,
 } from "@/lib/queries/mitra";
-import { setMitraLocation } from "@/lib/queries/mitra-location";
+import { getMitraLocation } from "@/lib/queries/mitra-location";
+import { ajukanPerubahanTitik, adaPengajuanMenungguDariAkun } from "@/lib/queries/mitra-titik-pengajuan";
 import { getSemuaPinMitra } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { simpanMitraLengkap, type MitraLengkapInput } from "@/lib/queries/mitra-lengkap";
 import { getIdentitasMitra, type IdentitasMitra } from "@/lib/queries/mitra-identitas";
@@ -41,7 +42,7 @@ import { aksesIdentitasMitra } from "@/lib/permissions";
 import { currentEskristalKode } from "@/lib/tenant-request";
 import { pinTerdekat } from "@/lib/pin-mitra";
 import { AKURASI_MAKS_M, RADIUS_TIBA_M, gpsCukupAkurat, perluSlideDrop } from "@/lib/titik-mitra";
-import { getRiwayatTitik, ubahTitikMitra, type RiwayatTitikRow } from "@/lib/queries/mitra-titik-log";
+import { getRiwayatTitik, type RiwayatTitikRow } from "@/lib/queries/mitra-titik-log";
 import { getStatusTitikMitra } from "@/lib/queries/status-titik-mitra";
 import type { StatusTitik } from "@/lib/titik-mitra";
 import { getTopMitraPiutang, type TopMitraPiutangRow } from "@/lib/queries/top-mitra-piutang";
@@ -347,14 +348,17 @@ export async function setMitraLocationAction(input: {
     const session = await requireMarketing();
     validasiPosisiGps(input.latitude, input.longitude, input.akurasiM);
     await pastikanMitraMilikMarketing(session.user.id, input.businessPartnerId);
-    await setMitraLocation({
+    const lama = await getMitraLocation(input.businessPartnerId);
+    await ajukanPerubahanTitik({
       businessPartnerId: input.businessPartnerId,
-      latitude: input.latitude,
-      longitude: input.longitude,
-      alamat: input.alamat,
-      akurasiM: input.akurasiM,
-      userId: session.user.id,
+      lokasiPengirimanId: null,
+      latLama: lama ? Number(lama.Latitude) : null,
+      lngLama: lama ? Number(lama.Longitude) : null,
+      latBaru: input.latitude,
+      lngBaru: input.longitude,
       sumber: "MARKETING_PIN",
+      akurasiM: input.akurasiM,
+      olehAkunId: session.user.id,
     });
     revalidatePath(`/mkesindo/pemasaran-app/mitra/${input.businessPartnerId}`);
   });
@@ -386,14 +390,16 @@ export async function perbaruiTitikKunjunganAction(input: {
     if (!perluSlideDrop(terdekat.jarakMeter)) {
       throw new AppError(`Anda sudah dalam radius ${RADIUS_TIBA_M} m dari titik mitra — titik tidak perlu diperbarui.`);
     }
-    await ubahTitikMitra({
+    await ajukanPerubahanTitik({
       businessPartnerId: input.businessPartnerId,
       lokasiPengirimanId: terdekat.pin.lokasiPengirimanId ?? null,
-      lat: input.latitude,
-      lng: input.longitude,
+      latLama: terdekat.pin.lat,
+      lngLama: terdekat.pin.lng,
+      latBaru: input.latitude,
+      lngBaru: input.longitude,
       sumber: "KUNJUNGAN",
-      akunId: session.user.id,
       akurasiM: input.akurasiM,
+      olehAkunId: session.user.id,
     });
     revalidatePath(`/mkesindo/pemasaran-app/mitra/${input.businessPartnerId}`);
     revalidatePath("/mkesindo/mitra");
@@ -584,9 +590,11 @@ export async function confirmKunjunganAction(input: ConfirmKunjunganInput): Prom
       throw new AppError("Lokasi mitra belum tersimpan. Silakan pin lokasi mitra terlebih dahulu.");
     }
     if (terdekat.jarakMeter > KUNJUNGAN_RADIUS_METERS) {
-      throw new AppError(
-        `Anda berada ${Math.round(terdekat.jarakMeter)}m dari lokasi mitra terdekat (${terdekat.pin.label}) — kunjungan hanya bisa dikonfirmasi dalam radius ${KUNJUNGAN_RADIUS_METERS}m.`
-      );
+      if (!(await adaPengajuanMenungguDariAkun(input.businessPartnerId, session.user.id))) {
+        throw new AppError(
+          `Anda berada ${Math.round(terdekat.jarakMeter)}m dari lokasi mitra terdekat (${terdekat.pin.label}) — kunjungan hanya bisa dikonfirmasi dalam radius ${KUNJUNGAN_RADIUS_METERS}m.`
+        );
+      }
     }
 
     const hasil = periksaHasilKunjungan(input);
