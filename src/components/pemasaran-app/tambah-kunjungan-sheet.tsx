@@ -878,64 +878,35 @@ export function TambahKunjunganSheet() {
                       placeholder="08..."
                     />
                   </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mitra-baru-pj" className="text-xs">
-                      Nama Penanggung Jawab (opsional)
-                    </Label>
-                    <Input
-                      id="mitra-baru-pj"
-                      value={namaPJMitraBaru}
-                      onChange={(e) => setNamaPJMitraBaru(e.target.value)}
-                      maxLength={200}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mitra-baru-nik" className="text-xs">
-                      No. NIK (opsional)
-                    </Label>
-                    <Input
-                      id="mitra-baru-nik"
-                      inputMode="numeric"
-                      value={nikMitraBaru}
-                      onChange={(e) => setNikMitraBaru(e.target.value)}
-                      maxLength={20}
-                    />
-                  </div>
-                  <div className="w-1/2">
-                    <PhotoSlot label="Foto NIK (opsional)" facingMode="environment" file={fotoNIK} onCapture={setFotoNIK} />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Kab/Kota</Label>
-                      <WilayahSelect
-                        value={wilayahBaru}
-                        onChange={(name, code) => {
-                          if (name !== wilayahBaru) setKecamatanBaru("");
-                          setWilayahBaru(name);
-                          setRegencyCodeBaru(code);
-                        }}
-                      />
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="col-span-2 flex flex-col gap-2">
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="mitra-baru-pj" className="text-xs">
+                          Nama PJ (opsional)
+                        </Label>
+                        <Input
+                          id="mitra-baru-pj"
+                          value={namaPJMitraBaru}
+                          onChange={(e) => setNamaPJMitraBaru(e.target.value)}
+                          maxLength={200}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="mitra-baru-nik" className="text-xs">
+                          No. NIK (opsional)
+                        </Label>
+                        <Input
+                          id="mitra-baru-nik"
+                          inputMode="numeric"
+                          value={nikMitraBaru}
+                          onChange={(e) => setNikMitraBaru(e.target.value)}
+                          maxLength={20}
+                        />
+                      </div>
                     </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Kecamatan</Label>
-                      <KecamatanSelect
-                        regencyCode={regencyCodeBaru}
-                        value={kecamatanBaru}
-                        onChange={setKecamatanBaru}
-                      />
+                    <div className="flex flex-col">
+                      <PhotoSlot label="Foto KTP" facingMode="environment" file={fotoNIK} onCapture={setFotoNIK} />
                     </div>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mitra-baru-alamat" className="text-xs">
-                      Alamat (opsional)
-                    </Label>
-                    <Input
-                      id="mitra-baru-alamat"
-                      value={alamatBaru}
-                      onChange={(e) => setAlamatBaru(e.target.value)}
-                      maxLength={500}
-                      placeholder="Jl. ..."
-                    />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="flex flex-col gap-1.5">
@@ -1070,6 +1041,44 @@ export function TambahKunjunganSheet() {
                   </div>
                   <p className="text-[11px] text-muted-foreground">Peta hanya pratinjau — titik diambil dari GPS, tidak bisa digeser manual.</p>
                 </div>
+              )}
+
+              {modeMitraBaru && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Kab/Kota</Label>
+                      <WilayahSelect
+                        value={wilayahBaru}
+                        onChange={(name, code) => {
+                          if (name !== wilayahBaru) setKecamatanBaru("");
+                          setWilayahBaru(name);
+                          setRegencyCodeBaru(code);
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Kecamatan</Label>
+                      <KecamatanSelect
+                        regencyCode={regencyCodeBaru}
+                        value={kecamatanBaru}
+                        onChange={setKecamatanBaru}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mitra-baru-alamat" className="text-xs">
+                      Alamat (opsional)
+                    </Label>
+                    <Input
+                      id="mitra-baru-alamat"
+                      value={alamatBaru}
+                      onChange={(e) => setAlamatBaru(e.target.value)}
+                      maxLength={500}
+                      placeholder="Jl. ..."
+                    />
+                  </div>
+                </>
               )}
 
               {selectedMitra && !needsPin && mitraLat != null && mitraLng != null && (
