@@ -106,6 +106,8 @@ export function PengajuanFormDialog({
       longitude: location.longitude,
       kapasitas: formData.get("kapasitas") ? Number(formData.get("kapasitas")) : null,
       kompetitorIds,
+      segmentasi: null,
+      kompetitorTeks: null,
     });
   }
 

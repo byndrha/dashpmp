@@ -84,6 +84,8 @@ export function PengajuanForm() {
         longitude: location.longitude,
         kapasitas: qtyKantong,
         kompetitorIds,
+        segmentasi: null,
+        kompetitorTeks: null,
       });
       if (!result.success) {
         setError(result.error);

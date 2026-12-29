@@ -282,6 +282,9 @@ export interface PengajuanDariKunjunganInput {
   priceLevel?: number | null;
   qtyKantong?: number | null;
   waktuPermintaanSampai?: Date | null;
+  segmentasi?: string | null;
+  kompetitorIds?: number[];
+  kompetitorTeks?: string | null;
 }
 
 // Pengajuan mitra baru dari alur Kunjungan. Qty, harga, wilayah, dan alamat
@@ -292,7 +295,7 @@ export async function createPengajuanDariKunjungan(
   marketingUserId: string
 ): Promise<number> {
   const pool = await getPool();
-  const kompetitorIdsCsv = input.kompetitorIds.length > 0 ? input.kompetitorIds.join(",") : null;
+  const kompetitorIdsCsv = (input.kompetitorIds?.length ?? 0) > 0 ? input.kompetitorIds!.join(",") : null;
   const kompetitorTeks = input.kompetitorTeks ?? null;
   const result = await pool
     .request()
