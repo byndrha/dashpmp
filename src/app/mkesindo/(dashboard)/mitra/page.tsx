@@ -19,6 +19,7 @@ export default async function MitraPage() {
   // dropdown itself is only fetched/rendered for a session that could
   // actually save a change through it.
   const canEditPemilik = !!user && (canAccessAllPT(user) || WILAYAH_MANAGER_ROLE_IDS.includes(user.roleId));
+  const canApprove = canEditPemilik;
 
   const [mitra, termOptions, priceLevels, growth, pemilikData] = await Promise.all([
     getMitraList(),
@@ -84,6 +85,7 @@ export default async function MitraPage() {
         termOptions={termOptions}
         priceLevels={priceLevels}
         canEditPemilik={canEditPemilik}
+        canApprove={canApprove}
         pemilikOptions={pemilikOptions}
         currentPemilikMap={currentPemilikMap}
       />

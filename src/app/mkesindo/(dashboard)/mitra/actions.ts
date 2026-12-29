@@ -14,7 +14,15 @@ import {
   type PriceLevelOption,
 } from "@/lib/queries/mitra";
 import { getMitraLocation } from "@/lib/queries/mitra-location";
-import { ajukanPerubahanTitik } from "@/lib/queries/mitra-titik-pengajuan";
+import {
+  ajukanPerubahanTitik,
+  getPengajuanMitra,
+  setujuiPengajuan,
+  tolakPengajuan,
+  kembalikanPengajuan,
+  hitungPengajuanMenunggu,
+  type PengajuanTitikRow,
+} from "@/lib/queries/mitra-titik-pengajuan";
 import { setMitraCadangan } from "@/lib/queries/mitra-cadangan";
 import { jadikanLokasiUtama } from "@/lib/queries/mitra-lokasi-pengiriman";
 import { simpanMitraLengkap, type MitraLengkapInput } from "@/lib/queries/mitra-lengkap";
@@ -328,5 +336,61 @@ export async function getRiwayatTitikAction(bpId: string): Promise<ActionResult<
     await requireLihatMitra();
     if (!bpId) throw new AppError("Mitra tidak ditemukan.");
     return getRiwayatTitik(bpId);
+  });
+}
+
+// --- Pengajuan Perubahan Titik ---
+
+export async function getPengajuanMitraAction(bpId: string): Promise<ActionResult<PengajuanTitikRow[]>> {
+  return runAction(async () => {
+    await requireLihatMitra();
+    if (!bpId) throw new AppError("Mitra tidak ditemukan.");
+    return getPengajuanMitra(bpId);
+  });
+}
+
+async function requirePengajuanManager() {
+  const session = await auth();
+  const user = session?.user;
+  if (!user) throw new AppError("Unauthorized");
+  if (!canAccessAllPT(user) && !WILAYAH_MANAGER_ROLE_IDS.includes(user.roleId)) {
+    throw new AppError("Anda tidak memiliki akses untuk menyetujui/menolak pengajuan.");
+  }
+  return user;
+}
+
+export async function setujuiPengajuanAction(pengajuanId: number): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const user = await requirePengajuanManager();
+    await setujuiPengajuan(pengajuanId, user.id);
+    revalidatePath("/mkesindo/mitra");
+    revalidatePath("/mkesindo/delivery");
+  });
+}
+
+export async function tolakPengajuanAction(pengajuanId: number, catatan?: string): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const user = await requirePengajuanManager();
+    await tolakPengajuan(pengajuanId, user.id, catatan);
+    revalidatePath("/mkesindo/mitra");
+    revalidatePath("/mkesindo/delivery");
+  });
+}
+
+export async function kembalikanPengajuanAction(pengajuanId: number): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const user = await requirePengajuanManager();
+    await kembalikanPengajuan(pengajuanId, user.id);
+    revalidatePath("/mkesindo/mitra");
+    revalidatePath("/mkesindo/delivery");
+  });
+}
+
+export async function hitungPengajuanMenungguAction(bpIds: string[]): Promise<ActionResult<Record<string, number>>> {
+  return runAction(async () => {
+    await requireLihatMitra();
+    if (!Array.isArray(bpIds) || bpIds.length > 5000) throw new AppError("Daftar mitra tidak valid.");
+    const ids = bpIds.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 16);
+    return Object.fromEntries(await hitungPengajuanMenunggu(ids));
   });
 }
