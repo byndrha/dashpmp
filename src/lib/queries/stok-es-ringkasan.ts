@@ -12,12 +12,18 @@ export interface TrenHarian {
   terkirim: number;
 }
 
+export interface TrenStokHarian {
+  tanggal: string;
+  stok: number;
+}
+
 export interface StokEsRingkasan {
   stokTotal: number;
   alokasiSO: number;
   sisaNonAlokasi: number;
   alokasiPerItem: AlokasiSOPerItem[];
   tren7Hari: TrenHarian[];
+  trenStok3Hari: TrenStokHarian[];
   pctAlokasi: number;
 }
 
@@ -123,5 +129,15 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
 
   const pctAlokasi = stokTotal > 0 ? Math.round((alokasiSO / stokTotal) * 100) : 0;
 
-  return { stokTotal, alokasiSO, sisaNonAlokasi, alokasiPerItem, tren7Hari, pctAlokasi };
+  // Tren stok 3 hari: hitung mundur dari stok sekarang menggunakan delta harian
+  // stok(hari) = stokSekarang + sum(terkirim - produksi) untuk hari-hari setelahnya
+  const last3 = tren7Hari.slice(-3);
+  const trenStok3Hari: TrenStokHarian[] = [];
+  let akkumulasi = stokTotal;
+  for (let i = last3.length - 1; i >= 0; i--) {
+    trenStok3Hari.unshift({ tanggal: last3[i].tanggal, stok: Math.max(akkumulasi, 0) });
+    akkumulasi = akkumulasi + last3[i].terkirim - last3[i].produksi;
+  }
+
+  return { stokTotal, alokasiSO, sisaNonAlokasi, alokasiPerItem, tren7Hari, trenStok3Hari, pctAlokasi };
 }

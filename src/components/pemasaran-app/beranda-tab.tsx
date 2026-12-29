@@ -146,14 +146,14 @@ export function BerandaTab() {
 
       <div>
         <p className="mb-1.5 text-xs font-medium text-muted-foreground">Perbandingan Penjualan</p>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="flex gap-1.5 overflow-x-auto">
           {sales.comparisons.map((c) => {
             const pct = c.NominalPctChange;
             return (
-              <div key={c.label} className="rounded-lg bg-card p-2.5 shadow-sm">
-                <p className="text-[11px] text-muted-foreground">{c.label}</p>
-                <p className="text-sm font-semibold tabular-nums">{formatRupiah(c.previous?.NetSales ?? 0)}</p>
-                <p className="text-[10px] tabular-nums text-muted-foreground">
+              <div key={c.label} className="min-w-0 flex-1 rounded-lg bg-card p-2 shadow-sm">
+                <p className="truncate text-[10px] text-muted-foreground">{c.label}</p>
+                <p className="text-xs font-semibold tabular-nums">{formatRupiah(c.previous?.NetSales ?? 0)}</p>
+                <p className="text-[9px] tabular-nums text-muted-foreground">
                   {c.previous?.DOQty.toLocaleString("id-ID") ?? 0} ktg
                   {pct != null && (
                     <span className={pct >= 0 ? "text-emerald-600" : "text-destructive"}>

@@ -4,8 +4,6 @@ import { useEffect, useState } from "react";
 import {
   Snowflake,
   PackageCheck,
-  TrendingDown,
-  TrendingUp,
   Loader2,
 } from "lucide-react";
 import { getStokEsAction } from "@/app/mkesindo/pemasaran-app/actions";
@@ -42,6 +40,49 @@ function MiniBarChart({
         {data.map((d, i) => (
           <span key={i} className="flex-1 text-center text-[9px] text-muted-foreground">
             {d.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StokSparkline({ data }: { data: { tanggal: string; stok: number }[] }) {
+  const vals = data.map((d) => d.stok);
+  const max = Math.max(...vals, 1);
+  const min = Math.min(...vals, 0);
+  const range = max - min || 1;
+  const h = 32;
+  const w = 72;
+  const step = w / Math.max(vals.length - 1, 1);
+  const points = vals.map((v, i) => `${i * step},${h - ((v - min) / range) * h}`).join(" ");
+
+  return (
+    <div className="flex flex-col items-end">
+      <svg width={w} height={h} className="overflow-visible">
+        <polyline
+          points={points}
+          fill="none"
+          stroke="currentColor"
+          className="text-primary"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {vals.map((v, i) => (
+          <circle
+            key={i}
+            cx={i * step}
+            cy={h - ((v - min) / range) * h}
+            r={2.5}
+            className={i === vals.length - 1 ? "fill-primary" : "fill-muted-foreground/40"}
+          />
+        ))}
+      </svg>
+      <div className="mt-0.5 flex w-full justify-between">
+        {data.map((d, i) => (
+          <span key={i} className="text-[8px] tabular-nums text-muted-foreground">
+            {d.tanggal.slice(8)}
           </span>
         ))}
       </div>
@@ -91,28 +132,17 @@ export function StokEsPanel({
     <section className="flex flex-col gap-2">
       {/* Stok Coldstorage */}
       <div className="rounded-xl border bg-card p-3">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-xs font-medium">
-            <Snowflake className="size-3.5" />
-            Stok Coldstorage
-          </span>
-          {isDeficit ? (
-            <span className="flex items-center gap-1 rounded-md bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive">
-              <TrendingDown className="size-3" />
-              Deficit
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-              <TrendingUp className="size-3" />
-              Tersedia
-            </span>
-          )}
+        <div className="flex items-center gap-1.5 text-xs font-medium">
+          <Snowflake className="size-3.5" />
+          Stok Coldstorage
         </div>
-        <div className="mt-1 flex items-baseline gap-1.5">
-          <span className="text-xl font-semibold tabular-nums">{fmt(data.stokTotal)}</span>
-          <span className="text-[11px] text-muted-foreground">kantong 10KG</span>
+        <div className="mt-1 flex items-end justify-between">
+          <div>
+            <span className="text-xl font-semibold tabular-nums">{fmt(data.stokTotal)}</span>
+            <span className="ml-1.5 text-[11px] text-muted-foreground">kantong 10KG</span>
+          </div>
+          {data.trenStok3Hari.length > 0 && <StokSparkline data={data.trenStok3Hari} />}
         </div>
-
       </div>
 
       {/* Alokasi SO */}
