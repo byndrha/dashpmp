@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { NotebookPen, PackageCheck, Wallet, Loader2, MessageSquareText } from "lucide-react";
+import { NotebookPen, Loader2, MessageSquareText } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -142,27 +142,7 @@ export function BerandaTab() {
 
   return (
     <div className="flex flex-col gap-4 p-4 pt-0">
-      <StokEsPanel />
-      <div className="grid grid-cols-2 gap-3">
-        <Card>
-          <CardContent className="flex flex-col gap-1 p-3">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <PackageCheck className="size-3.5" /> Kantong Terkirim
-            </div>
-            <p className="font-display text-lg font-semibold tabular-nums">{today?.DOQty.toLocaleString("id-ID") ?? 0}</p>
-            <p className="text-[11px] text-muted-foreground">hari ini</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex flex-col gap-1 p-3">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Wallet className="size-3.5" /> Penjualan
-            </div>
-            <p className="font-display text-lg font-semibold tabular-nums">{formatRupiah(today?.NetSales ?? 0)}</p>
-            <p className="text-[11px] text-muted-foreground">hari ini</p>
-          </CardContent>
-        </Card>
-      </div>
+      <StokEsPanel todayDOQty={today?.DOQty ?? 0} todayNetSales={today?.NetSales ?? 0} />
 
       <Card>
         <CardHeader>
