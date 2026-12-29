@@ -908,52 +908,6 @@ export function TambahKunjunganSheet() {
                       <PhotoSlot label="Foto KTP" facingMode="environment" file={fotoNIK} onCapture={setFotoNIK} />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Permintaan Harga</Label>
-                      <Select value={priceLevelBaru} onValueChange={(v) => setPriceLevelBaru(v ?? "")}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Pilih harga">
-                            {(v: string) => {
-                              const p = priceLevelOptions.find((pl) => String(pl.Level) === v);
-                              return p ? formatRupiah(p.Price) : "Pilih harga";
-                            }}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {priceLevelOptions.map((p) => (
-                            <SelectItem key={p.Level} value={String(p.Level)}>
-                              {formatRupiah(p.Price)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">Segmentasi</Label>
-                      <Select value={segmentasiBaru} onValueChange={(v) => setSegmentasiBaru(v ?? "")}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Segmentasi" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="Outlet">Outlet</SelectItem>
-                          <SelectItem value="Agen">Agen</SelectItem>
-                          <SelectItem value="RPA">RPA</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label className="text-xs">Kompetitor</Label>
-                    <KompetitorPicker
-                      bisnis="es_kristal"
-                      opsi={kompetitorOpsiBaru}
-                      onOpsiChange={setKompetitorOpsiBaru}
-                      value={kompetitorIdsBaru}
-                      onChange={setKompetitorIdsBaru}
-                      onTambah={tambahKompetitorAction}
-                    />
-                  </div>
                 </div>
               ) : (
                 <>
@@ -1076,6 +1030,52 @@ export function TambahKunjunganSheet() {
                       onChange={(e) => setAlamatBaru(e.target.value)}
                       maxLength={500}
                       placeholder="Jl. ..."
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Permintaan Harga</Label>
+                      <Select value={priceLevelBaru} onValueChange={(v) => setPriceLevelBaru(v ?? "")}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Pilih harga">
+                            {(v: string) => {
+                              const p = priceLevelOptions.find((pl) => String(pl.Level) === v);
+                              return p ? formatRupiah(p.Price) : "Pilih harga";
+                            }}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {priceLevelOptions.map((p) => (
+                            <SelectItem key={p.Level} value={String(p.Level)}>
+                              {formatRupiah(p.Price)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Segmentasi</Label>
+                      <Select value={segmentasiBaru} onValueChange={(v) => setSegmentasiBaru(v ?? "")}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Segmentasi" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Outlet">Outlet</SelectItem>
+                          <SelectItem value="Agen">Agen</SelectItem>
+                          <SelectItem value="RPA">RPA</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-xs">Kompetitor</Label>
+                    <KompetitorPicker
+                      bisnis="es_kristal"
+                      opsi={kompetitorOpsiBaru}
+                      onOpsiChange={setKompetitorOpsiBaru}
+                      value={kompetitorIdsBaru}
+                      onChange={setKompetitorIdsBaru}
+                      onTambah={tambahKompetitorAction}
                     />
                   </div>
                 </>
