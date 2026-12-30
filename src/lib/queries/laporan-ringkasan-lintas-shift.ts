@@ -55,10 +55,11 @@ export async function getKantongEkivalenProduksiPerBulan(tahun: number, bulan: n
     .request()
     .input("awalBulan", sql.Date, awalBulan)
     .input("akhirBulan", sql.Date, akhirBulan).query(`
-      SELECT TanggalLabel, Shift, SUM(Qty10KG) AS Total10KG
-      FROM DashboardProduksiBatch
-      WHERE IsDeleted = 0 AND TanggalLabel >= @awalBulan AND TanggalLabel < @akhirBulan
-      GROUP BY TanggalLabel, Shift
+      SELECT b.TanggalLabel, b.Shift, SUM(b.Qty10KG) AS Total10KG
+      FROM DashboardProduksiBatch b
+      JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+      WHERE b.IsDeleted = 0 AND p.Varian = '10kg' AND b.TanggalLabel >= @awalBulan AND b.TanggalLabel < @akhirBulan
+      GROUP BY b.TanggalLabel, b.Shift
     `);
 
   // Coarse pre-filter pada JamSelesaiMuat -- murni performa, korektnya

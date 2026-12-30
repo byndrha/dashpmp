@@ -34,13 +34,15 @@ export interface AktivitasShiftInfo {
 export interface QtyPerMesinRow {
   mesinId: number;
   mesinNama: string;
-  qty10KG: number;
+  qty10KG: number; // kantong 10KG, batch di posisi pallet varian 10kg
+  qty5KG: number; // kantong 5KG, batch di posisi pallet varian 5kg
 }
 
 export interface QtyRecap {
   perMesin: QtyPerMesinRow[];
   total10KG: number;
-  total5KG: number;
+  total5KG: number; // 5KG DIMUAT (Jadwal + TakeAway), bukan hasil produksi
+  total5KGPallet: number; // 5KG diproduksi (masuk pallet 5KG)
   totalKantongEkivalen: number;
 }
 
@@ -362,6 +364,10 @@ export async function setTimBertugas(tanggalUsaha: string, shift: ShiftNumber, t
   }
 }
 
+// Per mesin: dipisah menurut Varian posisi pallet -- di posisi 5kg, kolom
+// Qty10KG (nama historis) bersatuan kantong 5KG, jadi tidak boleh ikut
+// total 10KG. total5KGPallet hanya informasi: kantong ekivalen tetap
+// memakai 5KG dimuat (di bawah), supaya 5KG tidak terhitung dua kali.
 // 10KG: grouped by DashboardProduksiBatch's OWN MesinID/TanggalLabel/
 // Shift columns (copied from Kualitas at insert time — see createBatch
 // in produksi-warehouse.ts) — NOT via a join to DashboardProduksiKualitas,
@@ -384,19 +390,24 @@ export async function getQtyRecapForShift(tanggalUsaha: string, shift: ShiftNumb
     .input("tanggalLabel", sql.Date, tanggalUsaha)
     .input("shift", sql.TinyInt, shift)
     .query(`
-      SELECT b.MesinID, m.Nama AS MesinNama, SUM(b.Qty10KG) AS Qty10KG
+      SELECT b.MesinID, m.Nama AS MesinNama,
+             SUM(CASE WHEN p.Varian = '10kg' THEN b.Qty10KG ELSE 0 END) AS Qty10KG,
+             SUM(CASE WHEN p.Varian = '5kg' THEN b.Qty10KG ELSE 0 END) AS Qty5KG
       FROM DashboardProduksiBatch b
+      JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
       JOIN DashboardProduksiMesin m ON m.MesinID = b.MesinID
       WHERE b.IsDeleted = 0 AND b.TanggalLabel = @tanggalLabel AND b.Shift = @shift
       GROUP BY b.MesinID, m.Nama
       ORDER BY m.Nama
     `);
-  const perMesin = (perMesinResult.recordset as { MesinID: number; MesinNama: string; Qty10KG: number }[]).map((r) => ({
+  const perMesin = (perMesinResult.recordset as { MesinID: number; MesinNama: string; Qty10KG: number; Qty5KG: number }[]).map((r) => ({
     mesinId: r.MesinID,
     mesinNama: r.MesinNama,
     qty10KG: r.Qty10KG,
+    qty5KG: r.Qty5KG,
   }));
   const total10KGBatch = perMesin.reduce((sum, r) => sum + r.qty10KG, 0);
+  const total5KGPallet = perMesin.reduce((sum, r) => sum + r.qty5KG, 0);
 
   const businessDate = new Date(`${tanggalUsaha}T00:00:00Z`);
   const window = getShiftWindow(businessDate, shift, "work");
@@ -435,5 +446,5 @@ export async function getQtyRecapForShift(tanggalUsaha: string, shift: ShiftNumb
   const total10KG = total10KGBatch + takeAway10KG;
   const total5KG = total5KGJadwal + takeAway5KG;
 
-  return { perMesin, total10KG, total5KG, totalKantongEkivalen: total10KG + total5KG / 2 };
+  return { perMesin, total10KG, total5KG, total5KGPallet, totalKantongEkivalen: total10KG + total5KG / 2 };
 }

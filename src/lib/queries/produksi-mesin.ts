@@ -38,6 +38,7 @@ export interface UpdateMesinInput {
 export interface MesinCounterReading {
   jamPanen: string; // "HH:mm" clock-time label, NOT an ISO datetime -- see note below
   qty10KG: number;
+  qty5KG: number;
 }
 export interface MesinCounterRow {
   mesinId: number;
@@ -66,16 +67,19 @@ export async function getMesinCounterUntukShift(tanggalUsaha: string, shift: Shi
     .request()
     .input("tanggalLabel", sql.Date, tanggalUsaha)
     .input("shift", sql.TinyInt, shift).query(`
-      SELECT b.MesinID, m.Nama AS MesinNama, b.JamPanen, b.Qty10KG
+      SELECT b.MesinID, m.Nama AS MesinNama, b.JamPanen, p.Varian, b.Qty10KG
       FROM DashboardProduksiBatch b
+      JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
       JOIN DashboardProduksiMesin m ON m.MesinID = b.MesinID
       WHERE b.IsDeleted = 0 AND b.TanggalLabel = @tanggalLabel AND b.Shift = @shift
       ORDER BY b.MesinID, b.JamPanen
     `);
   const byMesin = new Map<number, MesinCounterRow>();
-  for (const r of result.recordset as { MesinID: number; MesinNama: string; JamPanen: string | null; Qty10KG: number }[]) {
+  for (const r of result.recordset as { MesinID: number; MesinNama: string; JamPanen: string | null; Varian: string; Qty10KG: number }[]) {
     const entry = byMesin.get(r.MesinID) ?? { mesinId: r.MesinID, mesinNama: r.MesinNama, readings: [] };
-    entry.readings.push({ jamPanen: r.JamPanen ?? "", qty10KG: r.Qty10KG });
+    // Di posisi 5kg, kolom Qty10KG (nama historis) bersatuan kantong 5KG.
+    const is5KG = r.Varian === "5kg";
+    entry.readings.push({ jamPanen: r.JamPanen ?? "", qty10KG: is5KG ? 0 : r.Qty10KG, qty5KG: is5KG ? r.Qty10KG : 0 });
     byMesin.set(r.MesinID, entry);
   }
   return [...byMesin.values()];

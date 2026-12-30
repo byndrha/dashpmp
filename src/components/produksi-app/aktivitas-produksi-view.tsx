@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { Fragment, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,17 +30,31 @@ export function QtyRecapCard({ qty, jumlahHadir }: { qty: QtyRecap; jumlahHadir:
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-sm">
         {qty.perMesin.map((m) => (
-          <div key={m.mesinId} className="flex justify-between text-xs">
-            <span>{m.mesinNama} (10KG)</span>
-            <span className="tabular-nums">{m.qty10KG.toLocaleString("id-ID")}</span>
-          </div>
+          <Fragment key={m.mesinId}>
+            {(m.qty10KG > 0 || m.qty5KG === 0) && (
+              <div className="flex justify-between text-xs">
+                <span>{m.mesinNama} (10KG)</span>
+                <span className="tabular-nums">{m.qty10KG.toLocaleString("id-ID")}</span>
+              </div>
+            )}
+            {m.qty5KG > 0 && (
+              <div className="flex justify-between text-xs">
+                <span>{m.mesinNama} (5KG)</span>
+                <span className="tabular-nums">{m.qty5KG.toLocaleString("id-ID")}</span>
+              </div>
+            )}
+          </Fragment>
         ))}
         <div className="flex justify-between border-t pt-2 text-xs">
           <span>Total 10KG</span>
           <span className="tabular-nums font-medium">{qty.total10KG.toLocaleString("id-ID")}</span>
         </div>
         <div className="flex justify-between text-xs">
-          <span>Total 5KG (shift ini)</span>
+          <span>Total Produksi 5KG</span>
+          <span className="tabular-nums font-medium">{qty.total5KGPallet.toLocaleString("id-ID")}</span>
+        </div>
+        <div className="flex justify-between text-xs">
+          <span>Total 5KG Dimuat (shift ini)</span>
           <span className="tabular-nums font-medium">{qty.total5KG.toLocaleString("id-ID")}</span>
         </div>
         <div className="flex justify-between text-xs">

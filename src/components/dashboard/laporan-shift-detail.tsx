@@ -776,6 +776,7 @@ export function LaporanShiftDetailView() {
                       const segments = computeMesinTimeline(detail.mesinEvents, m.MesinID, shiftWindow.start, shiftWindow.end, initialState);
                       const counter = detail.mesinCounter.find((c) => c.mesinId === m.MesinID);
                       const totalQty10KG = counter?.readings.reduce((sum, r) => sum + r.qty10KG, 0) ?? 0;
+                      const totalQty5KG = counter?.readings.reduce((sum, r) => sum + r.qty5KG, 0) ?? 0;
                       return (
                         <div key={m.MesinID} className="contents">
                           <span className="truncate font-medium">{m.Nama}</span>
@@ -791,7 +792,10 @@ export function LaporanShiftDetailView() {
                               <div key={g.pct} className="absolute inset-y-0 w-px bg-background/50" style={{ left: `${g.pct}%` }} />
                             ))}
                           </div>
-                          <span className="text-right tabular-nums text-muted-foreground">{totalQty10KG}</span>
+                          <span className="text-right tabular-nums text-muted-foreground">
+                            {totalQty10KG}
+                            {totalQty5KG > 0 && ` + ${totalQty5KG} (5KG)`}
+                          </span>
                         </div>
                       );
                     })}
@@ -835,6 +839,7 @@ export function LaporanShiftDetailView() {
                 const events = detail.mesinEvents.filter((e) => e.mesinId === m.MesinID);
                 const counter = detail.mesinCounter.find((c) => c.mesinId === m.MesinID);
                 const totalQty10KG = counter?.readings.reduce((sum, r) => sum + r.qty10KG, 0) ?? 0;
+                const totalQty5KG = counter?.readings.reduce((sum, r) => sum + r.qty5KG, 0) ?? 0;
                 return (
                   <div key={m.MesinID} className="flex flex-col gap-2 rounded border p-2">
                     <p className="font-medium">{m.Nama}</p>
@@ -858,10 +863,13 @@ export function LaporanShiftDetailView() {
                         <>
                           {counter.readings.map((r, i) => (
                             <p key={i} className="text-muted-foreground">
-                              {r.jamPanen || "-"} — {r.qty10KG} (10KG)
+                              {r.jamPanen || "-"} — {r.qty5KG > 0 ? `${r.qty5KG} (5KG)` : `${r.qty10KG} (10KG)`}
                             </p>
                           ))}
-                          <p className="mt-0.5 font-medium">Total: {totalQty10KG} (10KG)</p>
+                          <p className="mt-0.5 font-medium">
+                            Total: {totalQty10KG} (10KG)
+                            {totalQty5KG > 0 && ` · ${totalQty5KG} (5KG)`}
+                          </p>
                         </>
                       )}
                     </div>
