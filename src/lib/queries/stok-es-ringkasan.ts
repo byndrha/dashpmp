@@ -19,7 +19,12 @@ export interface TitikStok6Jam {
 }
 
 export interface StokEsRingkasan {
+  /** Setara kantong 10KG (kantong 5KG dihitung 0,5). */
   stokTotal: number;
+  /** Kantong 10KG asli di pallet. */
+  stok10KG: number;
+  /** Kantong 5KG asli di pallet. */
+  stok5KG: number;
   alokasiSO: number;
   sisaNonAlokasi: number;
   alokasiPerItem: AlokasiSOPerItem[];
@@ -27,6 +32,11 @@ export interface StokEsRingkasan {
   trenStok5Hari: TitikStok6Jam[];
   pctAlokasi: number;
 }
+
+// Di pallet varian 5kg kolom Qty10KG/SisaQty10KG (nama historis) bersatuan
+// kantong 5kg, jadi setiap penjumlahan gabungan dikali faktor ini. Query yang
+// memakainya wajib JOIN DashboardProduksiPalletPosisi dengan alias p.
+const FAKTOR_10KG = "CASE WHEN p.Varian = '5kg' THEN 0.5 ELSE 1 END";
 
 // Stok cold storage pada 20 batas 6-jam terakhir (00/06/12/18 WIB, 5 hari),
 // dihitung mundur dari log pergerakan pallet yang sebenarnya:
@@ -48,21 +58,36 @@ async function getTrenStokPer6Jam(): Promise<TitikStok6Jam[]> {
         WHERE v.type = 'P' AND v.number BETWEEN 0 AND 19
       ),
       gerak AS (
-        SELECT TanggalProduksi AS waktu, -Qty10KG AS qty
-        FROM DashboardProduksiBatch
-        WHERE IsDeleted = 0 AND TanggalProduksi >= DATEADD(DAY, -6, GETUTCDATE())
+        SELECT b.TanggalProduksi AS waktu, -b.Qty10KG * ${FAKTOR_10KG} AS qty
+        FROM DashboardProduksiBatch b
+        JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+        WHERE b.IsDeleted = 0 AND b.TanggalProduksi >= DATEADD(DAY, -6, GETUTCDATE())
         UNION ALL
-        SELECT d.ModifiedDate, d.Qty10KGDiambil
+        SELECT d.ModifiedDate, d.Qty10KGDiambil * ${FAKTOR_10KG}
         FROM DashboardProduksiMuatanDetail d
         JOIN DashboardProduksiBatch b ON b.BatchID = d.BatchID AND b.IsDeleted = 0
+        JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
         WHERE d.ModifiedDate >= DATEADD(DAY, -6, GETUTCDATE())
         UNION ALL
-        SELECT CreatedDate, Qty
-        FROM DashboardTakeAwayAlokasi
-        WHERE SumberTipe = 'BATCH' AND CreatedDate >= DATEADD(DAY, -6, GETUTCDATE())
+        SELECT ta.CreatedDate, ta.Qty * ${FAKTOR_10KG}
+        FROM DashboardTakeAwayAlokasi ta
+        JOIN DashboardProduksiBatch b ON b.BatchID = ta.BatchID AND b.IsDeleted = 0
+        JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+        WHERE ta.SumberTipe = 'BATCH' AND ta.CreatedDate >= DATEADD(DAY, -6, GETUTCDATE())
+        UNION ALL
+        -- Muatan armada 5KG dari pallet (BatchID NULL = dari Kualitas, tidak
+        -- pernah mengurangi stok pallet).
+        SELECT aa.CreatedDate, aa.Qty * ${FAKTOR_10KG}
+        FROM DashboardArmadaAlokasi aa
+        JOIN DashboardProduksiBatch b ON b.BatchID = aa.BatchID AND b.IsDeleted = 0
+        JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+        WHERE aa.CreatedDate >= DATEADD(DAY, -6, GETUTCDATE())
       )
       SELECT CONVERT(VARCHAR(16), batas.wib, 120) AS waktu,
-        (SELECT ISNULL(SUM(SisaQty10KG), 0) FROM DashboardProduksiBatch WHERE IsDeleted = 0 AND SisaQty10KG > 0)
+        (SELECT ISNULL(SUM(b.SisaQty10KG * ${FAKTOR_10KG}), 0)
+         FROM DashboardProduksiBatch b
+         JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+         WHERE b.IsDeleted = 0 AND b.SisaQty10KG > 0)
         + ISNULL(SUM(g.qty), 0) AS stok
       FROM batas
       LEFT JOIN gerak g ON g.waktu > DATEADD(HOUR, -7, batas.wib)
@@ -71,7 +96,7 @@ async function getTrenStokPer6Jam(): Promise<TitikStok6Jam[]> {
     `);
     return (result.recordset as { waktu: string; stok: number }[]).map((r) => ({
       waktu: r.waktu,
-      stok: Math.max(r.stok, 0),
+      stok: Math.max(Math.round(r.stok), 0),
     }));
   } catch (err) {
     // Sparkline hanya pelengkap: jangan sampai menjatuhkan seluruh panel stok.
@@ -84,9 +109,11 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
   const pool = await getPool();
   const [stokResult, alokasiResult, alokasiDetailResult, trenResult, trenStok5Hari] = await Promise.all([
     pool.request().query(`
-      SELECT ISNULL(SUM(SisaQty10KG), 0) AS Total
-      FROM DashboardProduksiBatch
-      WHERE IsDeleted = 0 AND SisaQty10KG > 0
+      SELECT p.Varian, SUM(b.SisaQty10KG) AS Total
+      FROM DashboardProduksiBatch b
+      JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+      WHERE b.IsDeleted = 0 AND b.SisaQty10KG > 0
+      GROUP BY p.Varian
     `),
     pool.request().query(`
       SELECT ISNULL(SUM(
@@ -142,11 +169,12 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
         -- TanggalLabel (DATE), bukan TanggalProduksi: yang terakhir itu waktu
         -- input lengkap dengan jam (UTC) sehingga tidak pernah sama dengan dt.d.
         -- TanggalLabel juga berganti hari pukul 14:00 WIB, sama dengan TransDate DO.
-        SELECT TanggalLabel, SUM(Qty10KG) AS produksi
-        FROM DashboardProduksiBatch
-        WHERE IsDeleted = 0
-          AND TanggalLabel >= DATEADD(DAY, -6, CAST(GETDATE() AS DATE))
-        GROUP BY TanggalLabel
+        SELECT b.TanggalLabel, SUM(b.Qty10KG * ${FAKTOR_10KG}) AS produksi
+        FROM DashboardProduksiBatch b
+        JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+        WHERE b.IsDeleted = 0
+          AND b.TanggalLabel >= DATEADD(DAY, -6, CAST(GETDATE() AS DATE))
+        GROUP BY b.TanggalLabel
       ) p ON p.TanggalLabel = dt.d
       LEFT JOIN (
         SELECT CAST(do2.TransDate AS DATE) AS tgl,
@@ -164,7 +192,10 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
     getTrenStokPer6Jam(),
   ]);
 
-  const stokTotal = (stokResult.recordset[0] as { Total: number }).Total;
+  const stokPerVarian = stokResult.recordset as { Varian: string; Total: number }[];
+  const stok10KG = stokPerVarian.find((r) => r.Varian === "10kg")?.Total ?? 0;
+  const stok5KG = stokPerVarian.find((r) => r.Varian === "5kg")?.Total ?? 0;
+  const stokTotal = stok10KG + Math.round(stok5KG * 0.5);
   const alokasiSO = Math.round((alokasiResult.recordset[0] as { Alokasi: number }).Alokasi);
   const sisaNonAlokasi = Math.max(stokTotal - alokasiSO, 0);
 
@@ -188,6 +219,8 @@ export async function getStokEsRingkasan(): Promise<StokEsRingkasan> {
 
   return {
     stokTotal,
+    stok10KG,
+    stok5KG,
     alokasiSO,
     sisaNonAlokasi,
     alokasiPerItem,

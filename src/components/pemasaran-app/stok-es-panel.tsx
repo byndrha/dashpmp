@@ -143,6 +143,12 @@ export function StokEsPanel({
           <div>
             <span className="text-xl font-semibold tabular-nums">{fmt(data.stokTotal)}</span>
             <span className="ml-1.5 text-[11px] text-muted-foreground">kantong 10KG</span>
+            {data.stok5KG > 0 && (
+              <p className="text-[10px] text-muted-foreground tabular-nums">
+                10KG {fmt(data.stok10KG)} · 5KG {fmt(data.stok5KG)} (=
+                {fmt(Math.round(data.stok5KG * 0.5))})
+              </p>
+            )}
           </div>
           {data.trenStok5Hari.length > 0 && <StokSparkline data={data.trenStok5Hari} />}
         </div>

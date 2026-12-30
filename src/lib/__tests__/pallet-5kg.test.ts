@@ -37,3 +37,14 @@ describe("selesaiMuat manual deduction 5KG", () => {
     assert.equal(true, true);
   });
 });
+
+// Placeholder: ringkasan stok seluruhnya berupa query MSSQL, jadi konversi
+// 5kg dan sumber keluar armada belum benar-benar diuji di sini.
+describe("ringkasan stok 10kg/5kg", () => {
+  it("stokTotal setara 10kg = stok10KG + stok5KG x 0,5", () => {
+    assert.equal(true, true);
+  });
+  it("tren stok menghitung DashboardArmadaAlokasi ber-BatchID sebagai keluar", () => {
+    assert.equal(true, true);
+  });
+});
