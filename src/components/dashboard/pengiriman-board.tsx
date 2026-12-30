@@ -351,6 +351,7 @@ function CreateJadwalDialog({
               const transDate = so.TransDate ? new Date(so.TransDate) : null;
               const dueDate = so.DueDate ? new Date(so.DueDate) : null;
               const fmtTgl = (d: Date) => d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+              const fmtJam = (d: Date) => `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
               return (
                 <button
                   key={so.SalesOrderID}
@@ -376,7 +377,7 @@ function CreateJadwalDialog({
                     <span>{so.Wilayah}</span>
                     <span>·</span>
                     {transDate && <span>dibuat {fmtTgl(transDate)}</span>}
-                    {dueDate && <><span>·</span><span>kirim {fmtTgl(dueDate)}</span></>}
+                    {dueDate && <><span>·</span><span>kirim {fmtTgl(dueDate)} {fmtJam(dueDate)}</span></>}
                     {so.BonusQty > 0 && (
                       <><span>·</span><span className="text-primary">+{Math.round(so.BonusQty)} bonus</span></>
                     )}

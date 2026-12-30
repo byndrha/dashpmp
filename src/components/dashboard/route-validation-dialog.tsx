@@ -2184,7 +2184,8 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                         </span>
                         <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
                           <span>{so.Wilayah}</span>
-                          {so.DueDate && <><span>·</span><span>kirim {new Date(so.DueDate).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}</span></>}
+                          {so.TransDate && (() => { const d = new Date(so.TransDate); return <><span>·</span><span>dibuat {d.toLocaleDateString("id-ID", { day: "numeric", month: "short" })}</span></>; })()}
+                          {so.DueDate && (() => { const d = new Date(so.DueDate); const jam = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; return <><span>·</span><span>kirim {d.toLocaleDateString("id-ID", { day: "numeric", month: "short" })} {jam}</span></>; })()}
                           {so.BonusQty > 0 && <><span>·</span><span className="text-primary">+{Math.round(so.BonusQty)} bonus</span></>}
                         </span>
                       </button>
