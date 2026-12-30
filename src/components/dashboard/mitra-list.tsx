@@ -4,7 +4,7 @@ import { konfirmasi } from "@/components/konfirmasi";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, Phone, MapPin, Package, Filter, Ban, RotateCcw, LayoutGrid, List } from "lucide-react";
+import { Plus, Pencil, Trash2, Phone, MapPin, Package, Filter, Ban, RotateCcw, LayoutGrid, List, FileSpreadsheet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +38,7 @@ import { KompetitorPicker } from "@/components/dashboard/mitra-form/kompetitor-p
 import { WilayahKecamatanField } from "@/components/dashboard/mitra-form/wilayah-kecamatan-field";
 import type { BerkasIdentitasNilai } from "@/components/dashboard/mitra-form/berkas-identitas-field";
 import type { MitraLocationPoint } from "@/components/dashboard/mitra-locations-map";
+import { exportRowsToXlsx, type XlsxColumn } from "@/lib/export-xlsx";
 import { formatRupiah } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { KepalaKolomUrut, urutanBerikutnya, urutkan, type Urutan } from "@/components/dashboard/kepala-kolom-urut";
@@ -80,6 +81,23 @@ const PEMILIK_NONE = "__none__";
 // triggered by the scroll sentinel — see the IntersectionObserver effect
 // in MitraList below.
 const BATCH_SIZE = 12;
+
+const MITRA_EXPORT_COLUMNS: XlsxColumn[] = [
+  { header: "Nama Mitra", key: "nama", width: 28 },
+  { header: "Tipe", key: "tipe", width: 12 },
+  { header: "Wilayah", key: "wilayah", width: 16 },
+  { header: "Kecamatan", key: "kecamatan", width: 16 },
+  { header: "Marketing", key: "marketing", width: 16 },
+  { header: "Kontak", key: "kontak", type: "text", width: 16 },
+  { header: "Alamat", key: "alamat", width: 30 },
+  { header: "Harga", key: "harga", type: "number", numFmt: "#,##0", width: 12 },
+  { header: "Kapasitas", key: "kapasitas", type: "number", width: 10 },
+  { header: "Kompetitor", key: "kompetitor", width: 20 },
+  { header: "Latitude", key: "lat", type: "number", numFmt: "0.000000", width: 12 },
+  { header: "Longitude", key: "lng", type: "number", numFmt: "0.000000", width: 12 },
+  { header: "Status", key: "status", width: 12 },
+  { header: "Tanggal Bergabung", key: "joinDate", type: "text", width: 14 },
+];
 
 // Per-browser only (not synced anywhere) — remembers grid vs baris across
 // visits/reloads for this viewer. Confirmed with user 2026-09-24.
@@ -1187,6 +1205,39 @@ export function MitraList({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={filtered.length === 0}
+            onClick={async () => {
+              try {
+                await exportRowsToXlsx({
+                  filename: "daftar-mitra",
+                  sheetName: "Daftar Mitra",
+                  columns: MITRA_EXPORT_COLUMNS,
+                  rows: filtered.map((m) => ({
+                    nama: m.Name,
+                    tipe: m.PartnerType,
+                    wilayah: m.Wilayah ?? "",
+                    kecamatan: m.Kecamatan ?? "",
+                    marketing: m.MarketingNama ?? "",
+                    kontak: m.Kontak ?? "",
+                    alamat: m.Alamat ?? "",
+                    harga: m.PriceLevel != null ? priceByLevel.get(m.PriceLevel) ?? null : null,
+                    kapasitas: m.Capacity,
+                    kompetitor: m.Kompetitor ?? "",
+                    lat: m.Latitude,
+                    lng: m.Longitude,
+                    status: m.IsSuspended ? "Nonaktif" : "Aktif",
+                    joinDate: m.JoinDate ? new Date(m.JoinDate).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "",
+                  })),
+                });
+              } catch { toast.error("Gagal membuat file .xlsx."); }
+            }}
+          >
+            <FileSpreadsheet className="size-3.5" />
+            Export .xlsx
+          </Button>
           <div className="flex items-center gap-0.5 rounded-md border p-0.5">
             <Button
               variant={viewMode === "grid" ? "secondary" : "ghost"}

@@ -38,6 +38,7 @@ import type { MitraContactLogSummaryEntry } from "@/lib/queries/mitra-contact-lo
 import { updateMitraCapacityAction } from "@/app/mkesindo/(dashboard)/mitra/actions";
 import {
   getKartuTransaksiEksporAction,
+  getTransaksiDOSemuaAction,
 } from "@/app/mkesindo/(dashboard)/transaksi/actions";
 
 type SortMode = "target" | "persentase" | "terbanyak" | "tren" | "terbaru";
@@ -87,6 +88,20 @@ const KARTU_TRANSAKSI_EXPORT_COLUMNS: XlsxColumn[] = [
   { header: "Qty 5KG", key: "qty5kg", type: "number", width: 10 },
   { header: "No SI", key: "siVoucherNo", type: "text", width: 20 },
   { header: "No SP", key: "spVoucherNo", type: "text", width: 20 },
+];
+
+const SEMUA_DO_EXPORT_COLUMNS: XlsxColumn[] = [
+  { header: "No Voucher DO", key: "voucherNo", type: "text", width: 20 },
+  { header: "Tanggal", key: "transDate", type: "text", width: 12 },
+  { header: "Mitra", key: "customerName", width: 26 },
+  { header: "Tipe", key: "partnerType", width: 12 },
+  { header: "Wilayah", key: "wilayah", width: 16 },
+  { header: "Kecamatan", key: "kecamatan", width: 16 },
+  { header: "Marketing", key: "marketing", width: 16 },
+  { header: "Qty 10KG", key: "qty10kg", type: "number", width: 10 },
+  { header: "Qty 5KG", key: "qty5kg", type: "number", width: 10 },
+  { header: "Total Kantong", key: "totalKantong", type: "number", numFmt: "#,##0.0", width: 12 },
+  { header: "No Voucher SO", key: "soVoucherNo", type: "text", width: 20 },
 ];
 
 function formatQty(value: number): string {
@@ -1013,6 +1028,29 @@ export function MitraDOPanel({
                   qty5kg: o.Qty5KG,
                   siVoucherNo: o.SIVoucherNo ?? "",
                   spVoucherNo: o.SPVoucherNo ?? "",
+                }));
+              }}
+            />
+            <ExportXlsxButton
+              filename="transaksi-do-semua"
+              sheetName="Semua DO"
+              columns={SEMUA_DO_EXPORT_COLUMNS}
+              label="Export Semua DO"
+              ambilRows={async () => {
+                const res = await getTransaksiDOSemuaAction();
+                if (!res.success) throw new Error(res.error);
+                return res.data.map((o) => ({
+                  voucherNo: o.VoucherNo,
+                  transDate: o.TransDate,
+                  customerName: o.CustomerName,
+                  partnerType: o.PartnerType,
+                  wilayah: o.Wilayah,
+                  kecamatan: o.Kecamatan,
+                  marketing: o.Marketing,
+                  qty10kg: o.Qty10KG,
+                  qty5kg: o.Qty5KG,
+                  totalKantong: o.TotalKantong,
+                  soVoucherNo: o.SalesOrderVoucherNo,
                 }));
               }}
             />

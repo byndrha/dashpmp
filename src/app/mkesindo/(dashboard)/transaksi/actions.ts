@@ -59,6 +59,70 @@ export async function getKartuTransaksiEksporAction(filter: {
   });
 }
 
+export interface TransaksiDOSemuaRow {
+  VoucherNo: string;
+  TransDate: string;
+  CustomerName: string;
+  PartnerType: string;
+  Wilayah: string;
+  Kecamatan: string;
+  Marketing: string;
+  Qty10KG: number;
+  Qty5KG: number;
+  TotalKantong: number;
+  SalesOrderVoucherNo: string;
+}
+
+export async function getTransaksiDOSemuaAction(): Promise<ActionResult<TransaksiDOSemuaRow[]>> {
+  return runAction(async () => {
+    const session = await auth();
+    if (!session?.user?.id) throw new AppError("Unauthorized");
+    const { getPool } = await import("@/lib/db");
+    const { getMarketingWilayahAssignments, resolveResponsibleMarketing, resolveMitraOverrides } = await import("@/lib/queries/marketing-wilayah");
+    const { PARTNER_TYPE_CASE } = await import("@/lib/queries/aging");
+    const pool = await getPool();
+    const [result, assignments] = await Promise.all([
+      pool.request().query(`
+        SELECT
+          do_.VoucherNo,
+          CONVERT(varchar, do_.TransDate, 23) AS TransDate,
+          bp.Name AS CustomerName,
+          ${PARTNER_TYPE_CASE} AS PartnerType,
+          ISNULL(NULLIF(LTRIM(RTRIM(bp.NPWPName)), ''), 'Tidak Diketahui') AS Wilayah,
+          ISNULL(bp.NPWPAddress, '') AS Kecamatan,
+          bp.BusinessPartnerID,
+          SUM(CASE WHEN dod.Name NOT LIKE '%5 KG%' THEN dod.Delivered ELSE 0 END) AS Qty10KG,
+          SUM(CASE WHEN dod.Name LIKE '%5 KG%' THEN dod.Delivered ELSE 0 END) AS Qty5KG,
+          SUM(CASE WHEN dod.Name LIKE '%5 KG%' THEN dod.Delivered / 2.0 ELSE dod.Delivered END) AS TotalKantong,
+          ISNULL(so.VoucherNo, '') AS SalesOrderVoucherNo
+        FROM DeliveryOrder do_
+        JOIN DeliveryOrderDetail dod ON dod.DeliveryOrderID = do_.DeliveryOrderID
+        JOIN BusinessPartner bp ON bp.BusinessPartnerID = do_.BusinessPartnerID
+        LEFT JOIN SalesOrder so ON so.SalesOrderID = do_.SalesOrderID
+        WHERE do_.IsDeleted = 0
+        GROUP BY do_.VoucherNo, do_.TransDate, bp.Name, bp.NPWPName, bp.NPWPAddress, bp.SalesmanID, bp.Gender,
+                 bp.BusinessPartnerID, so.VoucherNo
+        ORDER BY do_.TransDate DESC, do_.VoucherNo
+      `),
+      getMarketingWilayahAssignments(),
+    ]);
+    const overrides = await resolveMitraOverrides(assignments);
+    return (result.recordset as Array<TransaksiDOSemuaRow & { BusinessPartnerID: string }>).map((r) => ({
+      VoucherNo: r.VoucherNo,
+      TransDate: r.TransDate,
+      CustomerName: r.CustomerName,
+      PartnerType: r.PartnerType,
+      Wilayah: r.Wilayah,
+      Kecamatan: r.Kecamatan,
+      Marketing: resolveResponsibleMarketing(r.BusinessPartnerID, r.Wilayah, r.Kecamatan, assignments, overrides) ?? "",
+      Qty10KG: r.Qty10KG,
+      Qty5KG: r.Qty5KG,
+      TotalKantong: r.TotalKantong,
+      SalesOrderVoucherNo: r.SalesOrderVoucherNo,
+    }));
+  });
+}
+
 const TANGGAL_ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 // Riwayat log hasil penawaran satu mitra di satu tanggal (terbaru dulu),
