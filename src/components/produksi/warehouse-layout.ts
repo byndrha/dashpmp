@@ -79,11 +79,11 @@ export const WAREHOUSE_ZONES: WarehouseZone[] = [
         ],
       },
       {
-        id: "T2-5KG",
+        id: "T3",
         columns: 3,
         varian: "5kg",
         spacerBefore: "5 KG",
-        rows: [["T2I5", "T2F5", "T2C5"]],
+        rows: [["T3C", "T3B", "T3A"]],
       },
     ],
   },

@@ -24,7 +24,7 @@ export interface PalletPosisiRow {
 }
 
 // Filtered to Kode LIKE '[SUT]%' -- only the new 45-slot Ice Stock denah
-// (codes S1A..U3D, termasuk 3 posisi khusus 5KG: T2I5/T2F5/T2C5). The old 12 rows (Kode '1A'..'3D') are deliberately left
+// (codes S1A..U3D, termasuk 3 posisi khusus 5KG: T3C/T3B/T3A). The old 12 rows (Kode '1A'..'3D') are deliberately left
 // in the table (never deleted, see plan's Global Constraints) so historical
 // DashboardProduksiBatch rows recorded against them still resolve through
 // getRiwayatProduksi()'s JOIN -- they're just never returned by this
@@ -251,7 +251,7 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
     if (kualitas.Variant !== posisiVarian) {
       throw new AppError(
         kualitas.Variant === "5kg"
-          ? "Varian 5kg hanya bisa dialokasikan ke posisi 5KG (T2I5/T2F5/T2C5)."
+          ? "Varian 5kg hanya bisa dialokasikan ke posisi 5KG (T3C/T3B/T3A)."
           : "Varian 10kg tidak bisa dialokasikan ke posisi 5KG."
       );
     }
