@@ -95,8 +95,8 @@ export interface SelesaiMuatJadwalForProduksi {
   // field "Qty 5kg dimuat"), berbeda dari Qty5KG di atas (yang dari
   // JADWAL_KANTONG_5KG_EXPR -- kebutuhan pesanan pelanggan, bukan yang
   // sungguh dimuat). null untuk Jadwal lama sebelum kolom ini ada, atau
-  // yang diselesaikan lewat jalur manual (produksiSelesaiMuatManual) yang
-  // tidak pernah melalui alokasi pallet sama sekali.
+  // yang diselesaikan lewat jalur manual/desktop tanpa kebutuhan 5kg. Jalur
+  // itu mengisinya dengan kebutuhan pesanan (potongStok5KGUntukJadwal).
   Qty5KGDimuat: number | null;
 }
 
@@ -112,14 +112,65 @@ export async function produksiStartMuat(jadwalId: number): Promise<void> {
 
 // Quick "Selesai Muat" shortcut — same underlying Draft->Terbit transition
 // (DeliveryOrder/SalesInvoice creation, driver/route/capacity validation) as
-// produksiSelesaiMuat below, but skips pallet allocation entirely: no Stok
-// Es input, no DashboardProduksiBatch stock deduction. For operators who
-// already know the loading is done and don't need per-pallet tracking for
-// this keberangkatan. Thin re-export of the existing delivery-flow
-// selesaiMuat, same pattern as produksiStartMuat above.
+// produksiSelesaiMuat below, but with no Stok Es input: 10kg pallet stock is
+// not deducted, while the order's 5kg bags are deducted automatically (FIFO).
+// For operators who already know the loading is done and don't need
+// per-pallet tracking for this keberangkatan.
 export async function produksiSelesaiMuatManual(jadwalId: number): Promise<void> {
   await assertJadwalReadyForMuat(jadwalId, { wajibHealthCheck: true });
+  await potongStok5KGUntukJadwal(jadwalId);
   await selesaiMuat(jadwalId);
+}
+
+// Potong stok pallet 5kg (FIFO) untuk jalur Selesai Muat yang tidak lewat
+// layar alokasi: produksiSelesaiMuatManual di atas dan selesaiMuatAction
+// (desktop). Jumlahnya dari kebutuhan pesanan Jadwal.
+//
+// Transaksinya commit SEBELUM selesaiMuat() (yang membuka transaksi sendiri),
+// jadi selesaiMuat() masih bisa gagal setelah stok terpotong. Karena itu yang
+// dipotong hanya SELISIH terhadap DashboardArmadaAlokasi Jadwal ini, supaya
+// percobaan ulang tidak memotong stok dua kali. UPDLOCK pada baris Jadwal
+// menyerialkan dua panggilan bersamaan.
+export async function potongStok5KGUntukJadwal(jadwalId: number): Promise<void> {
+  const pool = await getPool();
+  const transaction = new sql.Transaction(pool);
+  await transaction.begin();
+  try {
+    const header = await new sql.Request(transaction)
+      .input("jadwalId", sql.Int, jadwalId)
+      .query(
+        `SELECT Status FROM DashboardPengirimanJadwal WITH (UPDLOCK) WHERE JadwalID = @jadwalId AND IsDeleted = 0`
+      );
+    const status = (header.recordset[0] as { Status: string } | undefined)?.Status;
+    if (!status) throw new AppError("Keberangkatan tidak ditemukan.");
+    // Ditolak di sini, bukan menunggu selesaiMuat(), supaya kartu yang sudah
+    // Terbit tidak ikut memotong stok.
+    if (status !== "Draft") throw new AppError("Muat untuk keberangkatan ini sudah selesai.");
+
+    const qtyResult = await new sql.Request(transaction).input("jadwalId", sql.Int, jadwalId).query(`
+      SELECT ISNULL(${JADWAL_KANTONG_5KG_EXPR}, 0) AS Dibutuhkan,
+             (SELECT ISNULL(SUM(aa.Qty), 0) FROM DashboardArmadaAlokasi aa WHERE aa.JadwalID = @jadwalId) AS SudahDipotong
+      FROM DashboardPengirimanJadwalDetail jd
+      JOIN SalesOrderDetail sod ON sod.SalesOrderID = jd.SalesOrderID
+      WHERE jd.JadwalID = @jadwalId AND jd.IsDeleted = 0
+    `);
+    const { Dibutuhkan, SudahDipotong } = qtyResult.recordset[0] as { Dibutuhkan: number; SudahDipotong: number };
+
+    if (Dibutuhkan > 0) {
+      if (Dibutuhkan > SudahDipotong) {
+        await allocateArmadaStock5KG(transaction, jadwalId, Dibutuhkan - SudahDipotong);
+      }
+      await new sql.Request(transaction)
+        .input("jadwalId", sql.Int, jadwalId)
+        .input("qty5", sql.Int, Math.max(Dibutuhkan, SudahDipotong))
+        .query(`UPDATE DashboardPengirimanJadwal SET Qty5KGDimuat = @qty5 WHERE JadwalID = @jadwalId`);
+    }
+
+    await transaction.commit();
+  } catch (err) {
+    await transaction.rollback();
+    throw err;
+  }
 }
 
 export interface MuatanAlokasi {
@@ -185,17 +236,21 @@ export async function produksiSelesaiMuat(input: ProduksiSelesaiMuatInput): Prom
       // lock (held until commit/rollback, unlike a plain SELECT's shared
       // lock) prevents two concurrent allocations from both succeeding
       // against stock that can only cover one of them.
+      // Filter p.Varian = '10kg': batchId datang dari klien, dan SisaQty10KG
+      // di posisi 5kg bersatuan kantong 5kg.
       const claim = await new sql.Request(transaction)
         .input("batchId", sql.Int, item.batchId)
         .input("qty10", sql.Int, item.qty10KG)
         .query(`
-          UPDATE DashboardProduksiBatch
-          SET SisaQty10KG = SisaQty10KG - @qty10, ModifiedDate = GETDATE()
+          UPDATE b
+          SET b.SisaQty10KG = b.SisaQty10KG - @qty10, b.ModifiedDate = GETDATE()
           OUTPUT INSERTED.SisaQty10KG
-          WHERE BatchID = @batchId AND SisaQty10KG >= @qty10
+          FROM DashboardProduksiBatch b
+          JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+          WHERE b.BatchID = @batchId AND b.SisaQty10KG >= @qty10 AND p.Varian = '10kg'
         `);
       if (claim.recordset.length === 0) {
-        throw new AppError("Jumlah yang diambil melebihi sisa stok pallet ini.");
+        throw new AppError("Jumlah yang diambil melebihi sisa stok pallet ini, atau pallet ini bukan pallet 10kg.");
       }
       // Tidak ada lagi langkah "null-kan BatchIDAktif kalau sisa 0" --
       // kolom itu sudah dihapus (Task 0). Status "kosong" sekarang murni

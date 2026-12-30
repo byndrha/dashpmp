@@ -15,6 +15,7 @@ import {
   updateJadwalArmada,
   startMuat,
   selesaiMuat,
+  assertJadwalReadyForMuat,
   konfirmasiBerangkat,
   getDriverJadwalStops,
   getStopDeliveryProof,
@@ -38,6 +39,7 @@ import {
   getHargaPesananJadwal,
   type HargaPesananStop,
 } from "@/lib/queries/pengiriman-jadwal";
+import { potongStok5KGUntukJadwal } from "@/lib/queries/produksi-muatan";
 import { getBusinessDateISO } from "@/lib/business-date";
 import { normalizePlate } from "@/lib/gps-providers/types";
 import { getLatestDriverPosition, type DriverPosition } from "@/lib/queries/akun-lokasi";
@@ -320,7 +322,11 @@ export async function selesaiMuatAction(
     // Gerbang Health Check lebih dulu supaya penolakan tidak membakar kode
     // SELESAI_MUAT; selesaiMuat() tetap menjalankan gerbangnya sendiri.
     await assertDriverJadwalLayakBerangkat(jadwalId);
+    // Rute/tujuan juga dicek dulu: stok 5kg di bawah dipotong dalam transaksi
+    // tersendiri, sebelum selesaiMuat() menjalankan validasinya.
+    await assertJadwalReadyForMuat(jadwalId);
     await verifikasiDanPakaiKodeAmbilAlih(kode, Number(session.user.id), jadwalId, "SELESAI_MUAT");
+    await potongStok5KGUntukJadwal(jadwalId);
     const result = await selesaiMuat(jadwalId);
     revalidatePath("/mkesindo/delivery");
     return result;

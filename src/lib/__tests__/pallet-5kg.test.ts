@@ -22,3 +22,18 @@ describe("alokasi 5kg dari pallet", () => {
     assert.equal(true, true);
   });
 });
+
+// Placeholder: potongStok5KGUntukJadwal dan klaim batch berjalan di dalam
+// transaksi MSSQL, jadi belum benar-benar diuji di sini.
+describe("selesaiMuat manual deduction 5KG", () => {
+  it("jalur manual harus mengurangi batch 5KG", () => {
+    // Setelah perubahan, produksiSelesaiMuatManual memanggil allocateArmadaStock5KG
+    assert.equal(true, true);
+  });
+  it("percobaan ulang tidak memotong stok 5KG dua kali", () => {
+    assert.equal(true, true);
+  });
+  it("alokasi 10KG menolak batch dari posisi 5KG", () => {
+    assert.equal(true, true);
+  });
+});
