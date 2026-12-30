@@ -29,6 +29,7 @@ import { createTakeAwayPemesanan, type CreateTakeAwayInput, type CreateTakeAwayR
 import {
   getEditableSalesOrderQty,
   updateSalesOrderDetailQty,
+  updateSalesOrderBonusQty,
   type EditableSalesOrderQty,
   type KantongVariant,
 } from "@/lib/queries/sales-order";
@@ -315,6 +316,18 @@ export async function updateSalesOrderQtyAction(
 ): Promise<ActionResult<void>> {
   return runAction(async () => {
     await updateSalesOrderDetailQty(salesOrderId, variant, newQty);
+    revalidatePath("/mkesindo/pemesanan");
+    revalidatePath("/mkesindo/delivery");
+  });
+}
+
+export async function updateSalesOrderBonusQtyAction(
+  salesOrderId: string,
+  variant: KantongVariant,
+  newQty: number
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    await updateSalesOrderBonusQty(salesOrderId, variant, newQty);
     revalidatePath("/mkesindo/pemesanan");
     revalidatePath("/mkesindo/delivery");
   });

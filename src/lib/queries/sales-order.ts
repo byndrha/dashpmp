@@ -304,6 +304,8 @@ export async function createSalesOrderManual(input: CreateSalesOrderManualInput)
 export interface EditableSalesOrderQty {
   qty10KG: number | null;
   qty5KG: number | null;
+  bonus10KG: number | null;
+  bonus5KG: number | null;
   dueDate: Date | null;
 }
 
@@ -319,7 +321,9 @@ export async function getEditableSalesOrderQty(salesOrderId: string): Promise<Ed
       .input("soId", sql.VarChar(16), salesOrderId)
       .input("item10", sql.VarChar(150), KANTONG_ITEM_ID)
       .input("item5", sql.VarChar(150), KANTONG_VARIANTS["5kg"].itemId)
-      .query(`SELECT ItemID, Qty FROM SalesOrderDetail WHERE SalesOrderID = @soId AND ItemID IN (@item10, @item5)`),
+      .input("bonus10", sql.VarChar(150), BONUS_ITEM_VARIANTS["10kg"].itemId)
+      .input("bonus5", sql.VarChar(150), BONUS_ITEM_VARIANTS["5kg"].itemId)
+      .query(`SELECT ItemID, Qty FROM SalesOrderDetail WHERE SalesOrderID = @soId AND ItemID IN (@item10, @item5, @bonus10, @bonus5)`),
     pool.request()
       .input("soId", sql.VarChar(16), salesOrderId)
       .query(`SELECT DueDate FROM SalesOrder WHERE SalesOrderID = @soId`),
@@ -327,10 +331,14 @@ export async function getEditableSalesOrderQty(salesOrderId: string): Promise<Ed
   const rows = detailResult.recordset as { ItemID: string; Qty: number }[];
   const row10 = rows.find((r) => r.ItemID === KANTONG_ITEM_ID);
   const row5 = rows.find((r) => r.ItemID === KANTONG_VARIANTS["5kg"].itemId);
+  const rowBonus10 = rows.find((r) => r.ItemID === BONUS_ITEM_VARIANTS["10kg"].itemId);
+  const rowBonus5 = rows.find((r) => r.ItemID === BONUS_ITEM_VARIANTS["5kg"].itemId);
   const header = headerResult.recordset[0] as { DueDate: Date | null } | undefined;
   return {
     qty10KG: row10 ? row10.Qty : null,
     qty5KG: row5 ? row5.Qty : null,
+    bonus10KG: rowBonus10 ? rowBonus10.Qty : null,
+    bonus5KG: rowBonus5 ? rowBonus5.Qty : null,
     dueDate: header?.DueDate ?? null,
   };
 }
@@ -396,6 +404,64 @@ export async function updateSalesOrderDetailQty(salesOrderId: string, variant: K
     await transaction.rollback();
     throw err;
   }
+}
+
+export async function updateSalesOrderBonusQty(salesOrderId: string, variant: KantongVariant, newQty: number): Promise<void> {
+  if (newQty < 0) throw new AppError("Qty bonus tidak boleh negatif.");
+
+  const pool = await getPool();
+
+  const doCheck = await pool
+    .request()
+    .input("soId", sql.VarChar(16), salesOrderId)
+    .query(`SELECT COUNT(*) AS Cnt FROM DeliveryOrder WHERE SalesOrderID = @soId AND IsDeleted = 0`);
+  if ((doCheck.recordset[0] as { Cnt: number }).Cnt > 0) {
+    throw new AppError("Pesanan ini sudah terkirim (DO sudah terbit) — bonus tidak bisa diubah dari sini.");
+  }
+
+  const bonusVariant = BONUS_ITEM_VARIANTS[variant];
+  const soldVariant = KANTONG_VARIANTS[variant];
+  const existing = await pool
+    .request()
+    .input("soId", sql.VarChar(16), salesOrderId)
+    .input("itemId", sql.VarChar(150), bonusVariant.itemId)
+    .query(`SELECT SalesOrderDetailID FROM SalesOrderDetail WHERE SalesOrderID = @soId AND ItemID = @itemId`);
+  const row = existing.recordset[0] as { SalesOrderDetailID: string } | undefined;
+
+  if (newQty === 0 && row) {
+    await pool
+      .request()
+      .input("detailId", sql.VarChar(16), row.SalesOrderDetailID)
+      .query(`DELETE FROM SalesOrderDetail WHERE SalesOrderDetailID = @detailId`);
+  } else if (newQty > 0 && row) {
+    await pool
+      .request()
+      .input("detailId", sql.VarChar(16), row.SalesOrderDetailID)
+      .input("qty", sql.Float, newQty)
+      .query(`UPDATE SalesOrderDetail SET Qty = @qty WHERE SalesOrderDetailID = @detailId`);
+  } else if (newQty > 0 && !row) {
+    const bonusDetailId = await nextSalesOrderDetailId(pool);
+    await pool
+      .request()
+      .input("id", sql.VarChar(16), bonusDetailId)
+      .input("soId", sql.VarChar(16), salesOrderId)
+      .input("itemId", sql.VarChar(150), bonusVariant.itemId)
+      .input("name", sql.VarChar(150), bonusVariant.name)
+      .input("qty", sql.Float, newQty)
+      .input("unit", sql.VarChar(16), soldVariant.unit).query(`
+        INSERT INTO SalesOrderDetail
+          (SalesOrderDetailID, SalesOrderID, ItemID, Name, Qty, Unit, Price, Disc, DiscValue, DiscRp,
+           Ratio, Amount, FlagClosed)
+        VALUES
+          (@id, @soId, @itemId, @name, @qty, @unit, 0, 0, 0, 0,
+           1, 0, '')
+      `);
+  }
+
+  await pool
+    .request()
+    .input("soId", sql.VarChar(16), salesOrderId)
+    .query(`UPDATE SalesOrder SET ModifiedDate = GETDATE() WHERE SalesOrderID = @soId`);
 }
 
 // Barang yang boleh ikut digabung: jual & bonus kedua varian (lihat

@@ -26,6 +26,7 @@ import {
   reschedulePemesananAction,
   getEditableSalesOrderQtyAction,
   updateSalesOrderQtyAction,
+  updateSalesOrderBonusQtyAction,
   getArmadaKetersediaanAction,
 } from "@/app/mkesindo/(dashboard)/pemesanan/actions";
 import { checkArmadaConflictAction } from "@/app/mkesindo/(dashboard)/delivery/actions";
@@ -68,8 +69,12 @@ export function UbahPemesananDialog({
   const [salesmanId, setSalesmanId] = useState<string>(UNSET);
   const [qty10KG, setQty10KG] = useState("");
   const [qty5KG, setQty5KG] = useState("");
+  const [bonus10KG, setBonus10KG] = useState("");
+  const [bonus5KG, setBonus5KG] = useState("");
   const [initialQty10KG, setInitialQty10KG] = useState<number | null>(null);
   const [initialQty5KG, setInitialQty5KG] = useState<number | null>(null);
+  const [initialBonus10KG, setInitialBonus10KG] = useState<number | null>(null);
+  const [initialBonus5KG, setInitialBonus5KG] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ info: ArmadaConflictInfo; deliveryDateTime: Date } | null>(null);
@@ -118,8 +123,12 @@ export function UbahPemesananDialog({
         }
         setQty10KG(editableQty.qty10KG != null ? String(editableQty.qty10KG) : "");
         setQty5KG(editableQty.qty5KG != null ? String(editableQty.qty5KG) : "");
+        setBonus10KG(editableQty.bonus10KG != null ? String(editableQty.bonus10KG) : "0");
+        setBonus5KG(editableQty.bonus5KG != null ? String(editableQty.bonus5KG) : "0");
         setInitialQty10KG(editableQty.qty10KG);
         setInitialQty5KG(editableQty.qty5KG);
+        setInitialBonus10KG(editableQty.bonus10KG ?? 0);
+        setInitialBonus5KG(editableQty.bonus5KG ?? 0);
       })
       .finally(() => setLoading(false));
   }, [target]);
@@ -128,10 +137,8 @@ export function UbahPemesananDialog({
   // batch di jam yang dipilih, TANPA pesanan ini sendiri (ia sudah ada di
   // batch lamanya). Qty kandidat = total kantong pesanan ini setelah diubah
   // (bonus tetap), 5 KG dihitung setengah — konvensi JADWAL_KANTONG_EXPR.
-  const bonus10 = target && initialQty10KG != null ? target.qty10KG - initialQty10KG : 0;
-  const bonus5 = target && initialQty5KG != null ? target.qty5KG - initialQty5KG : 0;
-  const total10 = initialQty10KG != null ? (Number(qty10KG) || 0) + bonus10 : (target?.qty10KG ?? 0);
-  const total5 = initialQty5KG != null ? (Number(qty5KG) || 0) + bonus5 : (target?.qty5KG ?? 0);
+  const total10 = (Number(qty10KG) || 0) + (Number(bonus10KG) || 0);
+  const total5 = (Number(qty5KG) || 0) + (Number(bonus5KG) || 0);
   const qtyKandidat = total10 + total5 / 2;
   const kunciKetersediaan = `${target?.salesOrderId}|${date}|${time}|${qtyKandidat}`;
   const [ketersediaan, setKetersediaan] = useState<{ kunci: string; data: Map<number, ArmadaKetersediaan> }>({
@@ -185,6 +192,22 @@ export function UbahPemesananDialog({
         return false;
       }
     }
+    if (initialBonus10KG != null && Number(bonus10KG) !== initialBonus10KG) {
+      const result = await updateSalesOrderBonusQtyAction(targetId, "10kg", Number(bonus10KG));
+      if (targetIdRef.current !== targetId) return false;
+      if (!result.success) {
+        setError(result.error);
+        return false;
+      }
+    }
+    if (initialBonus5KG != null && Number(bonus5KG) !== initialBonus5KG) {
+      const result = await updateSalesOrderBonusQtyAction(targetId, "5kg", Number(bonus5KG));
+      if (targetIdRef.current !== targetId) return false;
+      if (!result.success) {
+        setError(result.error);
+        return false;
+      }
+    }
     return true;
   }
 
@@ -213,9 +236,7 @@ export function UbahPemesananDialog({
       const qtyOk = await applyQtyChanges(targetId);
       if (!qtyOk || targetIdRef.current !== targetId) return;
 
-      // Combined kantong-equivalent, matching JADWAL_KANTONG_EXPR's 5KG-halving
-      // convention used everywhere else in this file/app.
-      const candidateQty = (Number(qty10KG) || 0) + (Number(qty5KG) || 0) / 2;
+      const candidateQty = total10 + total5 / 2;
       const deliveryDateTime = new Date(`${date}T${time}:00`);
       const check = await checkArmadaConflictAction(Number(armadaId), deliveryDateTime, candidateQty, null);
       if (targetIdRef.current !== targetId) return;
@@ -307,47 +328,71 @@ export function UbahPemesananDialog({
                   </div>
 
                   {(initialQty10KG != null || initialQty5KG != null) && (
-                    <div className="grid grid-cols-2 gap-2">
-                      {initialQty10KG != null && (
-                        <div className="flex flex-col gap-1.5">
-                          <Label htmlFor="ubah-qty10" className="text-xs text-muted-foreground">
-                            Qty 10 KG (terjual)
-                          </Label>
-                          <Input
-                            id="ubah-qty10"
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            value={qty10KG}
-                            onChange={(e) => setQty10KG(e.target.value)}
-                          />
-                          {target.qty10KG - initialQty10KG > 0 && (
-                            <p className="text-[10px] text-muted-foreground">
-                              + {target.qty10KG - initialQty10KG} bonus (tidak diubah di sini)
-                            </p>
-                          )}
-                        </div>
-                      )}
-                      {initialQty5KG != null && (
-                        <div className="flex flex-col gap-1.5">
-                          <Label htmlFor="ubah-qty5" className="text-xs text-muted-foreground">
-                            Qty 5 KG (terjual)
-                          </Label>
-                          <Input
-                            id="ubah-qty5"
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            value={qty5KG}
-                            onChange={(e) => setQty5KG(e.target.value)}
-                          />
-                          {target.qty5KG - initialQty5KG > 0 && (
-                            <p className="text-[10px] text-muted-foreground">
-                              + {target.qty5KG - initialQty5KG} bonus (tidak diubah di sini)
-                            </p>
-                          )}
-                        </div>
-                      )}
+                    <div className="flex flex-col gap-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        {initialQty10KG != null && (
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="ubah-qty10" className="text-xs text-muted-foreground">
+                              Qty 10 KG (terjual)
+                            </Label>
+                            <Input
+                              id="ubah-qty10"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              value={qty10KG}
+                              onChange={(e) => setQty10KG(e.target.value)}
+                            />
+                          </div>
+                        )}
+                        {initialQty5KG != null && (
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="ubah-qty5" className="text-xs text-muted-foreground">
+                              Qty 5 KG (terjual)
+                            </Label>
+                            <Input
+                              id="ubah-qty5"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              value={qty5KG}
+                              onChange={(e) => setQty5KG(e.target.value)}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {initialQty10KG != null && (
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="ubah-bonus10" className="text-xs text-muted-foreground">
+                              Bonus 10 KG
+                            </Label>
+                            <Input
+                              id="ubah-bonus10"
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              value={bonus10KG}
+                              onChange={(e) => setBonus10KG(e.target.value)}
+                            />
+                          </div>
+                        )}
+                        {initialQty5KG != null && (
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="ubah-bonus5" className="text-xs text-muted-foreground">
+                              Bonus 5 KG
+                            </Label>
+                            <Input
+                              id="ubah-bonus5"
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              value={bonus5KG}
+                              onChange={(e) => setBonus5KG(e.target.value)}
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
