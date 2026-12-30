@@ -1034,10 +1034,10 @@ export interface AvailableSalesOrder {
   CustomerName: string;
   Wilayah: string;
   Qty: number;
-  // Raw (un-halved) per-kemasan bag counts — see formatKemasanQty in
-  // lib/format.ts.
   Qty10KG: number;
   Qty5KG: number;
+  BonusQty: number;
+  TransDate: string | Date;
   DueDate: string | Date | null;
 }
 
@@ -1071,6 +1071,8 @@ export async function getAvailableSalesOrders(businessDate: string): Promise<Ava
           ISNULL(${JADWAL_KANTONG_EXPR}, 0) AS Qty,
           ISNULL(${JADWAL_KANTONG_10KG_EXPR}, 0) AS Qty10KG,
           ISNULL(${JADWAL_KANTONG_5KG_EXPR}, 0) AS Qty5KG,
+          ISNULL(${JADWAL_BONUS_QTY_EXPR}, 0) AS BonusQty,
+          so.TransDate,
           so.DueDate
       FROM SalesOrder so
       LEFT JOIN BusinessPartner bp ON bp.BusinessPartnerID = so.BusinessPartnerID

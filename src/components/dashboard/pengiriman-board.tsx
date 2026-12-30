@@ -344,10 +344,13 @@ function CreateJadwalDialog({
             )}
           </div>
           {error && <p className="text-xs text-destructive">{error}</p>}
-          <div className="flex max-h-64 flex-col divide-y overflow-y-auto rounded-lg border">
+          <div className="flex max-h-72 flex-col divide-y overflow-y-auto rounded-lg border">
             {available.map((so) => {
               const isSelected = selected.has(so.SalesOrderID);
               const overCapacity = !isSelected && kapasitasMaks != null && selectedQty + so.Qty > kapasitasMaks;
+              const transDate = so.TransDate ? new Date(so.TransDate) : null;
+              const dueDate = so.DueDate ? new Date(so.DueDate) : null;
+              const fmtTgl = (d: Date) => d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
               return (
                 <button
                   key={so.SalesOrderID}
@@ -355,18 +358,29 @@ function CreateJadwalDialog({
                   disabled={overCapacity}
                   onClick={() => toggle(so.SalesOrderID, so.Qty)}
                   className={cn(
-                    "flex items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors",
+                    "flex flex-col gap-0.5 px-3 py-2 text-left text-sm transition-colors",
                     isSelected && "bg-primary/10",
                     !isSelected && !overCapacity && "hover:bg-muted",
                     overCapacity && "cursor-not-allowed opacity-40"
                   )}
                 >
-                  <span className="min-w-0 truncate">
-                    {so.CustomerName} <span className="text-xs text-muted-foreground">· {so.Wilayah}</span>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate font-medium">
+                      {so.CustomerName}
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      {formatKemasanQty(so.Qty10KG, so.Qty5KG)}
+                    </span>
                   </span>
-                  <span className="shrink-0 tabular-nums text-muted-foreground">
-                    {formatKemasanQty(so.Qty10KG, so.Qty5KG)}
-                    {overCapacity && " · kapasitas penuh"}
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>{so.Wilayah}</span>
+                    <span>·</span>
+                    {transDate && <span>dibuat {fmtTgl(transDate)}</span>}
+                    {dueDate && <><span>·</span><span>kirim {fmtTgl(dueDate)}</span></>}
+                    {so.BonusQty > 0 && (
+                      <><span>·</span><span className="text-primary">+{Math.round(so.BonusQty)} bonus</span></>
+                    )}
+                    {overCapacity && <><span>·</span><span className="text-destructive">kapasitas penuh</span></>}
                   </span>
                 </button>
               );

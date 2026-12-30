@@ -2172,16 +2172,21 @@ export const RouteValidationDialog = forwardRef<RouteValidationDialogHandle, Rou
                         disabled={soOverCapacity}
                         onClick={() => handleToggleAdd(so.SalesOrderID, so.Qty)}
                         className={cn(
-                          "flex items-center justify-between gap-2 px-2 py-1.5 text-left text-xs transition-colors",
+                          "flex flex-col gap-0.5 px-2 py-1.5 text-left text-xs transition-colors",
                           isSelected && "bg-primary/10",
                           !isSelected && !soOverCapacity && "hover:bg-muted",
                           soOverCapacity && "cursor-not-allowed opacity-40"
                         )}
                       >
-                        <span className="min-w-0 truncate">
-                          {so.CustomerName} <span className="text-muted-foreground">· {so.Wilayah}</span>
+                        <span className="flex w-full items-center justify-between gap-2">
+                          <span className="min-w-0 truncate font-medium">{so.CustomerName}</span>
+                          <span className="shrink-0 tabular-nums">{formatKemasanQty(so.Qty10KG, so.Qty5KG)}</span>
                         </span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">{formatKemasanQty(so.Qty10KG, so.Qty5KG)}</span>
+                        <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                          <span>{so.Wilayah}</span>
+                          {so.DueDate && <><span>·</span><span>kirim {new Date(so.DueDate).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}</span></>}
+                          {so.BonusQty > 0 && <><span>·</span><span className="text-primary">+{Math.round(so.BonusQty)} bonus</span></>}
+                        </span>
                       </button>
                     );
                   })}
