@@ -23,8 +23,8 @@ export interface PalletPosisiRow {
   JamPanenTertua: string | null;
 }
 
-// Filtered to Kode LIKE '[SUT]%' -- only the new 42-slot Ice Stock denah
-// (codes S1A..U3D). The old 12 rows (Kode '1A'..'3D') are deliberately left
+// Filtered to Kode LIKE '[SUT]%' -- only the new 45-slot Ice Stock denah
+// (codes S1A..U3D, termasuk 3 posisi khusus 5KG: T2I5/T2F5/T2C5). The old 12 rows (Kode '1A'..'3D') are deliberately left
 // in the table (never deleted, see plan's Global Constraints) so historical
 // DashboardProduksiBatch rows recorded against them still resolve through
 // getRiwayatProduksi()'s JOIN -- they're just never returned by this
@@ -197,16 +197,35 @@ export interface CreateBatchInput {
   dicatatOlehAkunId: number;
 }
 
+// Mengunci baris posisi (titik serialisasi semua penulis batch ke posisi itu,
+// sampai transaksi selesai) sekaligus membaca varian dan kapasitasnya. Varian
+// yang tidak dikenal ditolak, supaya cek kapasitas tidak diam-diam lolos karena
+// membandingkan dengan undefined.
+async function kunciPosisi(
+  transaction: InstanceType<typeof sql.Transaction>,
+  posisiId: number
+): Promise<{ varian: string; kapasitas: number }> {
+  const result = await new sql.Request(transaction)
+    .input("posisiId", sql.Int, posisiId)
+    .query(`SELECT PosisiID, Varian FROM DashboardProduksiPalletPosisi WITH (UPDLOCK, HOLDLOCK) WHERE PosisiID = @posisiId`);
+  const posisi = result.recordset[0] as { PosisiID: number; Varian: string } | undefined;
+  if (!posisi) throw new AppError("Posisi pallet tidak ditemukan.");
+  const kapasitas = KAPASITAS_PALLET[posisi.Varian];
+  if (!kapasitas) throw new AppError("Varian posisi tidak dikenal: " + posisi.Varian);
+  return { varian: posisi.Varian, kapasitas };
+}
+
 // Satu posisi pallet sekarang bisa menampung banyak batch sekaligus, dibatasi
-// kapasitas gabungan KAPASITAS_PALLET["10kg"] (75) kantong 10kg -- bukan lagi
-// "satu batch sampai habis". Dipanggil baik untuk posisi kosong maupun yang
+// kapasitas gabungan KAPASITAS_PALLET[varian posisi] (10kg: 75, 5kg: 120)
+// kantong -- bukan lagi "satu batch sampai habis". Varian tidak boleh dicampur:
+// varian Kualitas harus sama dengan varian posisi. Dipanggil baik untuk posisi kosong maupun yang
 // sudah terisi (selama kapasitas masih ada).
 export async function createBatch(input: CreateBatchInput): Promise<number> {
   const pool = await getPool();
   const transaction = new sql.Transaction(pool);
   await transaction.begin();
   try {
-    // Kunci baris posisi (selalu ada -- 42 posisi tetap) sebagai titik
+    // Kunci baris posisi (selalu ada -- 45 posisi tetap) sebagai titik
     // serialisasi SEBELUM insert/cek kapasitas. Menutup race deadlock yang
     // reviewer temukan: mengunci baris batch (kardinalitas berubah-ubah,
     // termasuk kosong) alih-alih baris posisi yang stabil membuat dua
@@ -216,9 +235,7 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
     // keduanya cukup antre berurutan (blocking wait biasa), bukan deadlock --
     // dan tetap benar untuk posisi yang sedang kosong (baris posisi tetap ada
     // meski batch-nya nol).
-    await new sql.Request(transaction)
-      .input("posisiId", sql.Int, input.posisiId)
-      .query(`SELECT PosisiID FROM DashboardProduksiPalletPosisi WITH (UPDLOCK, HOLDLOCK) WHERE PosisiID = @posisiId`);
+    const { varian: posisiVarian, kapasitas } = await kunciPosisi(transaction, input.posisiId);
 
     // The Kualitas record backs MesinID/TanggalLabel/Shift/JamPanen for
     // this batch — a plain read (no lock needed, Kualitas rows aren't
@@ -230,7 +247,13 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
       | { MesinID: number; TanggalLabel: Date; Shift: number; Waktu: string; Qty10KG: number | null; Variant: string }
       | undefined;
     if (!kualitas) throw new AppError("Pemeriksaan Kualitas yang dipilih tidak ditemukan.");
-    if (kualitas.Variant !== "10kg") throw new AppError("Pemeriksaan Kualitas varian 5kg tidak bisa dialokasikan ke pallet.");
+    if (kualitas.Variant !== posisiVarian) {
+      throw new AppError(
+        kualitas.Variant === "5kg"
+          ? "Varian 5kg hanya bisa dialokasikan ke posisi 5KG (T2I5/T2F5/T2C5)."
+          : "Varian 10kg tidak bisa dialokasikan ke posisi 5KG."
+      );
+    }
 
     // Insert speculatively — aman karena satu transaksi dengan pengecekan
     // kapasitas di bawah: kalau kapasitas terlampaui, rollback membuang
@@ -277,10 +300,11 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
         WHERE PosisiID = @posisiId AND IsDeleted = 0 AND SisaQty10KG > 0
       `);
     const totalSisa = capacityCheck.recordset[0].TotalSisa as number;
-    if (totalSisa > KAPASITAS_PALLET["10kg"]) {
+    if (totalSisa > kapasitas) {
       const sebelumnya = totalSisa - input.qty10KG;
+      // Math.max: pallet data lama bisa terisi di atas kapasitas sekarang.
       throw new AppError(
-        `Kapasitas pallet ini penuh -- sudah terisi ${sebelumnya}/${KAPASITAS_PALLET["10kg"]} kantong 10kg, sisa ruang hanya ${KAPASITAS_PALLET["10kg"] - sebelumnya}.`
+        `Kapasitas pallet ini penuh -- sudah terisi ${sebelumnya}/${kapasitas} kantong ${posisiVarian}, sisa ruang hanya ${Math.max(0, kapasitas - sebelumnya)}.`
       );
     }
 
@@ -354,9 +378,8 @@ export async function createBatchBaseline(input: CreateBatchBaselineInput): Prom
   const transaction = new sql.Transaction(pool);
   await transaction.begin();
   try {
-    await new sql.Request(transaction)
-      .input("posisiId", sql.Int, input.posisiId)
-      .query(`SELECT PosisiID FROM DashboardProduksiPalletPosisi WITH (UPDLOCK, HOLDLOCK) WHERE PosisiID = @posisiId`);
+    // Baseline tidak punya Kualitas, jadi varian batch ditentukan posisinya.
+    const { varian: posisiVarian, kapasitas } = await kunciPosisi(transaction, input.posisiId);
 
     const { businessDate, shift } = getReportShift("work");
     const tanggalLabel = businessDate.toISOString().slice(0, 10);
@@ -383,8 +406,8 @@ export async function createBatchBaseline(input: CreateBatchBaselineInput): Prom
         WHERE PosisiID = @posisiId AND IsDeleted = 0 AND SisaQty10KG > 0
       `);
     const totalSisa = capacityCheck.recordset[0].TotalSisa as number;
-    if (totalSisa > KAPASITAS_PALLET["10kg"]) {
-      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${KAPASITAS_PALLET["10kg"]} kantong 10kg.`);
+    if (totalSisa > kapasitas) {
+      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${kapasitas} kantong ${posisiVarian}.`);
     }
 
     await new sql.Request(transaction)
@@ -441,9 +464,7 @@ export async function updateBatchQty(input: UpdateBatchQtyInput): Promise<void> 
       throw new AppError(`Tidak bisa diubah ke bawah jumlah yang sudah terpakai (${terpakai} kantong).`);
     }
 
-    await new sql.Request(transaction)
-      .input("posisiId", sql.Int, batch.PosisiID)
-      .query(`SELECT PosisiID FROM DashboardProduksiPalletPosisi WITH (UPDLOCK, HOLDLOCK) WHERE PosisiID = @posisiId`);
+    const { varian: posisiVarian, kapasitas } = await kunciPosisi(transaction, batch.PosisiID);
 
     const sisaBaru = batch.SisaQty10KG + (input.qty10KG - batch.Qty10KG);
     await new sql.Request(transaction)
@@ -462,8 +483,11 @@ export async function updateBatchQty(input: UpdateBatchQtyInput): Promise<void> 
         WHERE PosisiID = @posisiId AND IsDeleted = 0 AND SisaQty10KG > 0
       `);
     const totalSisa = capacityCheck.recordset[0].TotalSisa as number;
-    if (totalSisa > KAPASITAS_PALLET["10kg"]) {
-      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${KAPASITAS_PALLET["10kg"]} kantong 10kg.`);
+    // Pengurangan tetap diizinkan walau total masih di atas kapasitas: pallet
+    // data lama bisa berisi lebih dari kapasitas sekarang dan harus tetap bisa
+    // dikoreksi.
+    if (totalSisa > kapasitas && input.qty10KG > batch.Qty10KG) {
+      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${kapasitas} kantong ${posisiVarian}.`);
     }
 
     if (batch.KualitasID != null) {
