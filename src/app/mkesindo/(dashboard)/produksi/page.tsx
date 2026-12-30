@@ -65,7 +65,7 @@ export default async function ProduksiPage() {
           Msn yang menonjol ke bawah tidak bertabrakan dengan section
           "Jadwal Tim Produksi" di bawahnya. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_440px] lg:items-start">
-        <div className="relative mb-16 min-w-0">
+        <div className="relative mb-16 min-w-0 pb-10">
           <div data-awal-halaman data-tanpa-menempel className="mb-2 flex justify-end">
             <KoreksiSnapshotDialog />
           </div>

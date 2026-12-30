@@ -60,7 +60,12 @@ export function getCurrentShift(): { tanggalUsaha: string; shift: ShiftNumber } 
 
 async function getTotalStokEs10KG(pool: sql.ConnectionPool): Promise<number> {
   const result = await pool.request().query(`
-    SELECT ISNULL(SUM(SisaQty10KG), 0) AS Total FROM DashboardProduksiBatch WHERE IsDeleted = 0 AND SisaQty10KG > 0
+    SELECT ISNULL(SUM(
+      CASE WHEN p.Varian = '5kg' THEN b.SisaQty10KG * 0.5 ELSE b.SisaQty10KG END
+    ), 0) AS Total
+    FROM DashboardProduksiBatch b
+    JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
+    WHERE b.IsDeleted = 0 AND b.SisaQty10KG > 0
   `);
   return (result.recordset[0] as { Total: number }).Total;
 }
