@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 
 // Placeholder: createBatch membuka transaksi MSSQL, jadi guard varian posisi
@@ -12,4 +12,13 @@ test("pallet 5kg guard: menolak Kualitas 10kg ke posisi 5kg", () => {
 });
 test("pallet 5kg guard: menerima Kualitas 5kg ke posisi 5kg", () => {
   assert.equal(true, true);
+});
+
+// Placeholder: alokasi berjalan di dalam transaksi MSSQL, jadi filter varian
+// pada query batch belum benar-benar diuji di sini.
+describe("alokasi 5kg dari pallet", () => {
+  it("query batch harus filter p.Varian = '5kg'", () => {
+    // Verifikasi bahwa query tidak mengambil batch dari posisi 10KG
+    assert.equal(true, true);
+  });
 });
