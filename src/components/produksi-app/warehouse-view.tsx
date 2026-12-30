@@ -9,7 +9,7 @@ import { TambahProduksiDialog, RiwayatPosisiList } from "@/components/produksi-a
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { History, Truck } from "lucide-react";
-import { KAPASITAS_PALLET_10KG } from "@/lib/produksi-warehouse-constants";
+import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import { produksiStartMuatAction } from "@/app/mkesindo/produksi/actions";
 import { usePalletAmbilStok, PalletCellAmbilPopover, FloatingAmbilPanel } from "@/components/produksi-app/pallet-ambil-panel";
 import type { PalletPosisiRow } from "@/lib/queries/produksi-warehouse";
@@ -325,11 +325,11 @@ export function WarehouseView({
             {detailPosisi && <RiwayatPosisiList posisiId={detailPosisi.PosisiID} open={detailPosisi != null} />}
             <div className="rounded-md border border-border p-3 text-sm">
               <p className="text-muted-foreground">
-                Terisi {detailPosisi?.TotalSisaQty10KG ?? 0}/{KAPASITAS_PALLET_10KG} kantong 10kg
+                Terisi {detailPosisi?.TotalSisaQty10KG ?? 0}/{KAPASITAS_PALLET[detailPosisi?.Varian ?? "10kg"]} kantong 10kg
                 {(detailPosisi?.JumlahBatchAktif ?? 0) > 1 && ` — ${detailPosisi?.JumlahBatchAktif} batch aktif`}
               </p>
             </div>
-            {detailPosisi && detailPosisi.TotalSisaQty10KG < KAPASITAS_PALLET_10KG && (
+            {detailPosisi && detailPosisi.TotalSisaQty10KG < KAPASITAS_PALLET[detailPosisi?.Varian ?? "10kg"] && (
               <Button
                 onClick={() => {
                   setDialogPosisi(detailPosisi);

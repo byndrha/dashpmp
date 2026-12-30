@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { WAREHOUSE_ZONES } from "@/components/produksi/warehouse-layout";
 import { WarehouseCell } from "@/components/produksi/warehouse-cell";
 import { RiwayatPosisiListDesktop } from "@/components/produksi/riwayat-posisi-list-desktop";
-import { KAPASITAS_PALLET_10KG } from "@/lib/produksi-warehouse-constants";
+import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import type { PalletPosisiRow } from "@/lib/queries/produksi-warehouse";
 import type { MesinRow } from "@/lib/queries/produksi-mesin";
 import { createBatchBaselineAction } from "@/app/mkesindo/produksi/actions";
@@ -267,7 +267,7 @@ export function PetaWarehouseDesktop({ posisi, mesinList }: { posisi: PalletPosi
             <div className="rounded-md border border-border p-3 text-sm">
               <p className="font-semibold">Pallet {selected.Kode}</p>
               <p className="text-muted-foreground">
-                Terisi {selected.TotalSisaQty10KG}/{KAPASITAS_PALLET_10KG} kantong 10kg
+                Terisi {selected.TotalSisaQty10KG}/{KAPASITAS_PALLET[selected.Varian]} kantong 10kg
                 {selected.JumlahBatchAktif > 1 && ` — ${selected.JumlahBatchAktif} batch aktif`}
               </p>
             </div>

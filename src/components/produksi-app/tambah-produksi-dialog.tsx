@@ -12,7 +12,7 @@ import {
 } from "@/app/mkesindo/produksi/actions";
 import type { RiwayatProduksiRowWithNama } from "@/app/mkesindo/produksi/actions";
 import { SHIFT_LABEL } from "@/lib/produksi-shift";
-import { KAPASITAS_PALLET_10KG } from "@/lib/produksi-warehouse-constants";
+import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import type { PalletPosisiRow } from "@/lib/queries/produksi-warehouse";
 import type { KualitasRow } from "@/lib/queries/produksi-kualitas";
 
@@ -84,7 +84,8 @@ export function TambahProduksiDialog({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const sisaKapasitas = posisi ? KAPASITAS_PALLET_10KG - posisi.TotalSisaQty10KG : KAPASITAS_PALLET_10KG;
+  const kapasitas = KAPASITAS_PALLET[posisi?.Varian ?? "10kg"];
+  const sisaKapasitas = posisi ? kapasitas - posisi.TotalSisaQty10KG : kapasitas;
   const selectedKualitas = kualitasList?.find((k) => String(k.KualitasID) === kualitasId) ?? null;
   const sisaMax =
     selectedKualitas?.SisaAlokasi != null ? Math.min(sisaKapasitas, selectedKualitas.SisaAlokasi) : sisaKapasitas;
@@ -157,7 +158,7 @@ export function TambahProduksiDialog({
             <DialogTitle>Tambah Produksi — Pallete {posisi?.Kode}</DialogTitle>
             {posisi && (
               <p className="text-xs text-muted-foreground">
-                Terisi {posisi.TotalSisaQty10KG}/{KAPASITAS_PALLET_10KG} — sisa ruang {sisaKapasitas} kantong
+                Terisi {posisi.TotalSisaQty10KG}/{kapasitas} — sisa ruang {sisaKapasitas} kantong
               </p>
             )}
           </DialogHeader>

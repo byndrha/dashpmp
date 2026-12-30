@@ -1,4 +1,4 @@
-// The confirmed 42-slot Ice Stock Cold Storage denah — one physical room,
+// The confirmed Ice Stock Cold Storage denah (42 slot 10kg + 3 slot 5kg) — one physical room,
 // 3 zones (Selatan/Tengah/Utara), each zone made of 2-3 groups. Confirmed
 // interactively with the user via the brainstorming visual companion (see
 // .superpowers/brainstorm/700-1786449270/content/denah-v2.html) — every
@@ -13,6 +13,10 @@ export interface WarehouseGrup {
    * the last grup of a zone whose only "next" divider is the cross-zone
    * "Jalan" strip a parent component renders structurally between zones. */
   dividerAfter?: string;
+  /** Varian posisi di grup ini ("5kg"); kosong = 10kg. */
+  varian?: string;
+  /** Label pemisah sebelum grup ini. */
+  spacerBefore?: string;
 }
 
 export interface WarehouseZone {
@@ -73,6 +77,13 @@ export const WAREHOUSE_ZONES: WarehouseZone[] = [
           ["T2H", "T2E", "T2B"],
           ["T2I", "T2F", "T2C"],
         ],
+      },
+      {
+        id: "T2-5KG",
+        columns: 3,
+        varian: "5kg",
+        spacerBefore: "5 KG",
+        rows: [["T2I5", "T2F5", "T2C5"]],
       },
     ],
   },

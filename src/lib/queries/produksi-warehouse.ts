@@ -1,17 +1,19 @@
 import { getPool, sql } from "@/lib/db";
 import { AppError } from "@/lib/action-result";
-import { KAPASITAS_PALLET_10KG } from "@/lib/produksi-warehouse-constants";
+import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import { getReportShift } from "@/lib/report-shift";
 
 // Re-exported for existing server-side consumers importing it from here --
 // client components must import from @/lib/produksi-warehouse-constants
 // directly instead (this module pulls in @/lib/db -> mssql/tedious, which
 // cannot be bundled into the browser).
-export { KAPASITAS_PALLET_10KG };
+export { KAPASITAS_PALLET };
 
 export interface PalletPosisiRow {
   PosisiID: number;
   Kode: string;
+  // "10kg" atau "5kg" -- menentukan kapasitas (KAPASITAS_PALLET) posisi ini.
+  Varian: string;
   JumlahBatchAktif: number;
   TotalSisaQty10KG: number;
   // Batch aktif TERTUA di posisi ini (berdasarkan TanggalLabel+JamPanen) —
@@ -34,7 +36,7 @@ export interface PalletPosisiRow {
 export async function getWarehouseMap(): Promise<PalletPosisiRow[]> {
   const pool = await getPool();
   const result = await pool.request().query(`
-    SELECT p.PosisiID, p.Kode,
+    SELECT p.PosisiID, p.Kode, p.Varian,
            ISNULL(agg.JumlahBatchAktif, 0) AS JumlahBatchAktif,
            ISNULL(agg.TotalSisaQty10KG, 0) AS TotalSisaQty10KG,
            oldest.TanggalLabel AS TanggalLabelTertua,
@@ -196,7 +198,7 @@ export interface CreateBatchInput {
 }
 
 // Satu posisi pallet sekarang bisa menampung banyak batch sekaligus, dibatasi
-// kapasitas gabungan KAPASITAS_PALLET_10KG (120) kantong 10kg -- bukan lagi
+// kapasitas gabungan KAPASITAS_PALLET["10kg"] (75) kantong 10kg -- bukan lagi
 // "satu batch sampai habis". Dipanggil baik untuk posisi kosong maupun yang
 // sudah terisi (selama kapasitas masih ada).
 export async function createBatch(input: CreateBatchInput): Promise<number> {
@@ -252,7 +254,7 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
 
     // Kapasitas: total SisaQty10KG semua batch aktif di posisi ini (baris
     // yang baru di-insert di atas sudah ikut terhitung) tidak boleh melebihi
-    // 120.
+    // kapasitas itu.
     //
     // Tidak perlu WITH (UPDLOCK, HOLDLOCK) di sini -- klaim baris posisi di
     // atas sudah menyerialisasi semua createBatch konkuren ke posisi yang
@@ -265,8 +267,8 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
     // bersamaan (ditemukan saat final review). Penulis lain ke SisaQty10KG
     // (klaim produksiSelesaiMuat) hanya pernah MENGURANGI nilainya, jadi
     // baca tanpa lock di sini paling buruk melihat total yang stale-TINGGI
-    // (bukan stale-rendah) -- itu membuat pengecekan >120 lebih konservatif,
-    // tidak pernah kurang ketat, jadi batas 120 tetap tidak bisa terlanggar.
+    // (bukan stale-rendah) -- itu membuat pengecekan kapasitas lebih konservatif,
+    // tidak pernah kurang ketat, jadi batas kapasitas tetap tidak bisa terlanggar.
     const capacityCheck = await new sql.Request(transaction)
       .input("posisiId", sql.Int, input.posisiId)
       .query(`
@@ -275,10 +277,10 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
         WHERE PosisiID = @posisiId AND IsDeleted = 0 AND SisaQty10KG > 0
       `);
     const totalSisa = capacityCheck.recordset[0].TotalSisa as number;
-    if (totalSisa > KAPASITAS_PALLET_10KG) {
+    if (totalSisa > KAPASITAS_PALLET["10kg"]) {
       const sebelumnya = totalSisa - input.qty10KG;
       throw new AppError(
-        `Kapasitas pallet ini penuh -- sudah terisi ${sebelumnya}/${KAPASITAS_PALLET_10KG} kantong 10kg, sisa ruang hanya ${KAPASITAS_PALLET_10KG - sebelumnya}.`
+        `Kapasitas pallet ini penuh -- sudah terisi ${sebelumnya}/${KAPASITAS_PALLET["10kg"]} kantong 10kg, sisa ruang hanya ${KAPASITAS_PALLET["10kg"] - sebelumnya}.`
       );
     }
 
@@ -381,8 +383,8 @@ export async function createBatchBaseline(input: CreateBatchBaselineInput): Prom
         WHERE PosisiID = @posisiId AND IsDeleted = 0 AND SisaQty10KG > 0
       `);
     const totalSisa = capacityCheck.recordset[0].TotalSisa as number;
-    if (totalSisa > KAPASITAS_PALLET_10KG) {
-      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${KAPASITAS_PALLET_10KG} kantong 10kg.`);
+    if (totalSisa > KAPASITAS_PALLET["10kg"]) {
+      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${KAPASITAS_PALLET["10kg"]} kantong 10kg.`);
     }
 
     await new sql.Request(transaction)
@@ -460,8 +462,8 @@ export async function updateBatchQty(input: UpdateBatchQtyInput): Promise<void> 
         WHERE PosisiID = @posisiId AND IsDeleted = 0 AND SisaQty10KG > 0
       `);
     const totalSisa = capacityCheck.recordset[0].TotalSisa as number;
-    if (totalSisa > KAPASITAS_PALLET_10KG) {
-      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${KAPASITAS_PALLET_10KG} kantong 10kg.`);
+    if (totalSisa > KAPASITAS_PALLET["10kg"]) {
+      throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${KAPASITAS_PALLET["10kg"]} kantong 10kg.`);
     }
 
     if (batch.KualitasID != null) {
