@@ -122,15 +122,29 @@ export async function produksiSelesaiMuatManual(jadwalId: number): Promise<void>
   await selesaiMuat(jadwalId);
 }
 
+// Potong stok 5kg Jadwal ini sampai totalnya `target` kantong: hanya SELISIH
+// terhadap DashboardArmadaAlokasi yang diambil. Semua jalur Selesai Muat
+// commit pemotongan stok SEBELUM selesaiMuat() (yang membuka transaksi
+// sendiri), jadi selesaiMuat() bisa gagal setelah stok terpotong dan operator
+// mengulang, mungkin lewat jalur lain. UPDLOCK pada baris Jadwal menyerialkan
+// dua panggilan bersamaan. Mengembalikan jumlah yang sudah dipotong
+// sebelumnya.
+async function potongSelisih5KG(transaction: sql.Transaction, jadwalId: number, target: number): Promise<number> {
+  const result = await new sql.Request(transaction).input("jadwalId", sql.Int, jadwalId).query(`
+    SELECT ISNULL((SELECT SUM(aa.Qty) FROM DashboardArmadaAlokasi aa WHERE aa.JadwalID = j.JadwalID), 0) AS SudahDipotong
+    FROM DashboardPengirimanJadwal j WITH (UPDLOCK)
+    WHERE j.JadwalID = @jadwalId
+  `);
+  const sudahDipotong = (result.recordset[0] as { SudahDipotong: number } | undefined)?.SudahDipotong ?? 0;
+  if (target > sudahDipotong) {
+    await allocateArmadaStock5KG(transaction, jadwalId, target - sudahDipotong);
+  }
+  return sudahDipotong;
+}
+
 // Potong stok pallet 5kg (FIFO) untuk jalur Selesai Muat yang tidak lewat
 // layar alokasi: produksiSelesaiMuatManual di atas dan selesaiMuatAction
 // (desktop). Jumlahnya dari kebutuhan pesanan Jadwal.
-//
-// Transaksinya commit SEBELUM selesaiMuat() (yang membuka transaksi sendiri),
-// jadi selesaiMuat() masih bisa gagal setelah stok terpotong. Karena itu yang
-// dipotong hanya SELISIH terhadap DashboardArmadaAlokasi Jadwal ini, supaya
-// percobaan ulang tidak memotong stok dua kali. UPDLOCK pada baris Jadwal
-// menyerialkan dua panggilan bersamaan.
 export async function potongStok5KGUntukJadwal(jadwalId: number): Promise<void> {
   const pool = await getPool();
   const transaction = new sql.Transaction(pool);
@@ -148,21 +162,18 @@ export async function potongStok5KGUntukJadwal(jadwalId: number): Promise<void> 
     if (status !== "Draft") throw new AppError("Muat untuk keberangkatan ini sudah selesai.");
 
     const qtyResult = await new sql.Request(transaction).input("jadwalId", sql.Int, jadwalId).query(`
-      SELECT ISNULL(${JADWAL_KANTONG_5KG_EXPR}, 0) AS Dibutuhkan,
-             (SELECT ISNULL(SUM(aa.Qty), 0) FROM DashboardArmadaAlokasi aa WHERE aa.JadwalID = @jadwalId) AS SudahDipotong
+      SELECT ISNULL(${JADWAL_KANTONG_5KG_EXPR}, 0) AS Dibutuhkan
       FROM DashboardPengirimanJadwalDetail jd
       JOIN SalesOrderDetail sod ON sod.SalesOrderID = jd.SalesOrderID
       WHERE jd.JadwalID = @jadwalId AND jd.IsDeleted = 0
     `);
-    const { Dibutuhkan, SudahDipotong } = qtyResult.recordset[0] as { Dibutuhkan: number; SudahDipotong: number };
+    const { Dibutuhkan } = qtyResult.recordset[0] as { Dibutuhkan: number };
 
     if (Dibutuhkan > 0) {
-      if (Dibutuhkan > SudahDipotong) {
-        await allocateArmadaStock5KG(transaction, jadwalId, Dibutuhkan - SudahDipotong);
-      }
+      const sudahDipotong = await potongSelisih5KG(transaction, jadwalId, Dibutuhkan);
       await new sql.Request(transaction)
         .input("jadwalId", sql.Int, jadwalId)
-        .input("qty5", sql.Int, Math.max(Dibutuhkan, SudahDipotong))
+        .input("qty5", sql.Int, Math.max(Dibutuhkan, sudahDipotong))
         .query(`UPDATE DashboardPengirimanJadwal SET Qty5KGDimuat = @qty5 WHERE JadwalID = @jadwalId`);
     }
 
@@ -213,7 +224,7 @@ export async function produksiSelesaiMuat(input: ProduksiSelesaiMuatInput): Prom
   await transaction.begin();
   try {
     if (input.qty5KGDimuat > 0) {
-      await allocateArmadaStock5KG(transaction, input.jadwalId, input.qty5KGDimuat);
+      await potongSelisih5KG(transaction, input.jadwalId, input.qty5KGDimuat);
     }
 
     for (const item of input.alokasi) {
