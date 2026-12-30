@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import type { PalletPosisiRow } from "@/lib/queries/produksi-warehouse";
 
 // Age is measured from TanggalLabel + JamPanen (when the ice actually
@@ -25,6 +26,7 @@ export function WarehouseCell({
   onClick,
   disabled = false,
   highlighted = false,
+  varian = "10kg",
 }: {
   kode: string;
   row: PalletPosisiRow | undefined;
@@ -35,6 +37,8 @@ export function WarehouseCell({
   // Mode ambil stok: menandai pallet FIFO-terdepan hasil
   // getBatchAktifForAlokasiAction ("ambil di sini dulu").
   highlighted?: boolean;
+  // "10kg" atau "5kg" (WarehouseGrup.varian) -- menentukan kapasitas sel.
+  varian?: string;
 }) {
   const terisi = (row?.JumlahBatchAktif ?? 0) > 0;
   return (
@@ -49,8 +53,13 @@ export function WarehouseCell({
         highlighted && "ring-2 ring-offset-1 ring-sky-500"
       )}
     >
+      {varian === "5kg" && <span className="absolute left-0.5 top-0.5 text-[8px] leading-none opacity-70">5K</span>}
       <span>{kode}</span>
-      {terisi && <span className="text-[9px] font-normal opacity-90">{row!.TotalSisaQty10KG}</span>}
+      {terisi && (
+        <span className="text-[9px] font-normal opacity-90">
+          {row!.TotalSisaQty10KG}/{KAPASITAS_PALLET[varian]}
+        </span>
+      )}
       {(row?.JumlahBatchAktif ?? 0) > 1 && (
         <span className="absolute -right-1 -top-1 rounded-full bg-foreground px-1 text-[8px] font-bold text-background">
           ×{row!.JumlahBatchAktif}

@@ -16,7 +16,7 @@ import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import type { PalletPosisiRow } from "@/lib/queries/produksi-warehouse";
 import type { KualitasRow } from "@/lib/queries/produksi-kualitas";
 
-export function RiwayatPosisiList({ posisiId, open }: { posisiId: number; open: boolean }) {
+export function RiwayatPosisiList({ posisiId, varian, open }: { posisiId: number; varian: string; open: boolean }) {
   const [riwayat, setRiwayat] = useState<{ posisiId: number; rows: RiwayatProduksiRowWithNama[] } | null>(null);
 
   useEffect(() => {
@@ -54,7 +54,7 @@ export function RiwayatPosisiList({ posisiId, open }: { posisiId: number; open: 
               {" — "}
               {r.MesinNama}
               {" — "}
-              {r.Qty10KG} kantong 10kg
+              {r.Qty10KG} kantong {varian}
             </p>
           ))}
         </div>
@@ -67,24 +67,30 @@ export function TambahProduksiDialog({
   open,
   onOpenChange,
   posisi,
+  varian,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   posisi: PalletPosisiRow | null;
+  // Varian posisi -- hanya Pemeriksaan Kualitas bervarian sama yang ditawarkan.
+  varian: string;
   onSaved: () => void;
 }) {
   // Tanggal/Jam/Shift/Mesin are no longer typed in here — explicit request:
   // picking a Pemeriksaan Kualitas record below carries all four along with
   // it (see CreateBatchInput's own comment), so a stock entry always traces
   // back to exactly when/who/which-machine it was produced under.
-  const [kualitasList, setKualitasList] = useState<KualitasRow[] | null>(null);
+  const [semuaKualitas, setSemuaKualitas] = useState<KualitasRow[] | null>(null);
   const [kualitasId, setKualitasId] = useState<string>("");
   const [qty10, setQty10] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const kapasitas = KAPASITAS_PALLET[posisi?.Varian ?? "10kg"];
+  // Disaring saat render (bukan saat fetch) supaya daftar dari pembukaan
+  // sebelumnya tidak sempat menampilkan varian lain.
+  const kualitasList = semuaKualitas?.filter((k) => k.Variant === varian) ?? null;
+  const kapasitas = KAPASITAS_PALLET[varian];
   const sisaKapasitas = posisi ? kapasitas - posisi.TotalSisaQty10KG : kapasitas;
   const selectedKualitas = kualitasList?.find((k) => String(k.KualitasID) === kualitasId) ?? null;
   const sisaMax =
@@ -95,7 +101,7 @@ export function TambahProduksiDialog({
     let cancelled = false;
     getKualitasRiwayatAction().then((result) => {
       if (cancelled) return;
-      if (result.success) setKualitasList(result.data.filter((k) => k.Variant === "10kg"));
+      if (result.success) setSemuaKualitas(result.data);
     });
     return () => {
       cancelled = true;
@@ -117,7 +123,7 @@ export function TambahProduksiDialog({
     }
     const qty10Num = Number(qty10) || 0;
     if (qty10Num <= 0) {
-      setError("Isi jumlah kantong 10kg.");
+      setError(`Isi jumlah kantong ${varian}.`);
       return;
     }
     if (qty10Num > sisaMax) {
@@ -153,7 +159,7 @@ export function TambahProduksiDialog({
     >
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <div className="flex flex-col gap-3">
-          {posisi && <RiwayatPosisiList posisiId={posisi.PosisiID} open={open} />}
+          {posisi && <RiwayatPosisiList posisiId={posisi.PosisiID} varian={varian} open={open} />}
           <DialogHeader>
             <DialogTitle>Tambah Produksi — Pallete {posisi?.Kode}</DialogTitle>
             {posisi && (
@@ -173,7 +179,7 @@ export function TambahProduksiDialog({
               <p className="py-4 text-center text-xs text-muted-foreground">Memuat riwayat...</p>
             ) : kualitasList.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
-                Belum ada Pemeriksaan Kualitas — catat dulu di tab Kualitas.
+                Belum ada Pemeriksaan Kualitas {varian} — catat dulu di tab Kualitas.
               </p>
             ) : (
               <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
@@ -229,7 +235,7 @@ export function TambahProduksiDialog({
                 className="pr-12"
               />
               <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-sm text-muted-foreground">
-                10KG
+                {varian.toUpperCase()}
               </span>
             </div>
           </div>

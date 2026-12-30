@@ -165,6 +165,7 @@ export interface BatchAktifRow {
   BatchID: number;
   PosisiID: number;
   Kode: string;
+  Varian: string;
   SisaQty10KG: number;
   TanggalLabel: Date;
   JamPanen: string;
@@ -173,7 +174,7 @@ export interface BatchAktifRow {
 export async function getBatchAktifForAlokasi(): Promise<BatchAktifRow[]> {
   const pool = await getPool();
   const result = await pool.request().query(`
-    SELECT b.BatchID, b.PosisiID, p.Kode, b.SisaQty10KG, b.TanggalLabel, b.JamPanen
+    SELECT b.BatchID, b.PosisiID, p.Kode, p.Varian, b.SisaQty10KG, b.TanggalLabel, b.JamPanen
     FROM DashboardProduksiBatch b
     JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
     WHERE b.IsDeleted = 0 AND b.SisaQty10KG > 0 AND p.Kode LIKE '[SUT]%'

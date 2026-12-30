@@ -200,6 +200,13 @@ export function WarehouseView({
                     <div className="relative flex flex-col gap-1 mr-2 pr-3">
                       {zone.grup.map((g) => (
                         <div key={g.id} className="flex flex-col gap-1">
+                          {g.spacerBefore && (
+                            <div className="my-2 flex items-center gap-2 text-xs font-medium text-blue-500">
+                              <span className="flex-1 border-t-2 border-dashed border-blue-400" />
+                              <span className="shrink-0 whitespace-nowrap">{g.spacerBefore}</span>
+                              <span className="flex-1 border-t-2 border-dashed border-blue-400" />
+                            </div>
+                          )}
                           {g.rows.map((row, i) => (
                             <div key={i} className="flex gap-1">
                               {isSelatan && (
@@ -213,12 +220,19 @@ export function WarehouseView({
                                     key={kode}
                                     kode={kode}
                                     row={byKode.get(kode)}
+                                    varian={g.varian}
                                     pallet={pallet}
                                     open={openPopoverKode === kode}
                                     onOpenChange={(open) => setOpenPopoverKode(open ? kode : null)}
                                   />
                                 ) : (
-                                  <WarehouseCell key={kode} kode={kode} row={byKode.get(kode)} onClick={handleCellClick} />
+                                  <WarehouseCell
+                                    key={kode}
+                                    kode={kode}
+                                    row={byKode.get(kode)}
+                                    varian={g.varian}
+                                    onClick={handleCellClick}
+                                  />
                                 )
                               )}
                             </div>
@@ -322,10 +336,10 @@ export function WarehouseView({
             <DialogTitle>Pallete {detailPosisi?.Kode}</DialogTitle>
           </DialogHeader>
           <div className="flex flex-col gap-3">
-            {detailPosisi && <RiwayatPosisiList posisiId={detailPosisi.PosisiID} open={detailPosisi != null} />}
+            {detailPosisi && <RiwayatPosisiList posisiId={detailPosisi.PosisiID} varian={detailPosisi.Varian} open={detailPosisi != null} />}
             <div className="rounded-md border border-border p-3 text-sm">
               <p className="text-muted-foreground">
-                Terisi {detailPosisi?.TotalSisaQty10KG ?? 0}/{KAPASITAS_PALLET[detailPosisi?.Varian ?? "10kg"]} kantong 10kg
+                Terisi {detailPosisi?.TotalSisaQty10KG ?? 0}/{KAPASITAS_PALLET[detailPosisi?.Varian ?? "10kg"]} kantong {detailPosisi?.Varian ?? "10kg"}
                 {(detailPosisi?.JumlahBatchAktif ?? 0) > 1 && ` — ${detailPosisi?.JumlahBatchAktif} batch aktif`}
               </p>
             </div>
@@ -347,6 +361,7 @@ export function WarehouseView({
         open={dialogPosisi != null}
         onOpenChange={(open) => !open && setDialogPosisi(null)}
         posisi={dialogPosisi}
+        varian={dialogPosisi?.Varian ?? "10kg"}
         onSaved={() => {
           setDialogPosisi(null);
           onAfterTambah();

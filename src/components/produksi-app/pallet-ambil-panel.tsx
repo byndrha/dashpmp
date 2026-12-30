@@ -85,7 +85,12 @@ export function usePalletAmbilStok(jadwal: DraftJadwalForProduksi | null, onDone
   for (const b of batchList ?? []) {
     sisaPerPosisi.set(b.PosisiID, (sisaPerPosisi.get(b.PosisiID) ?? 0) + b.SisaQty10KG);
   }
-  const fifoFrontPosisiId = batchList && batchList.length > 0 ? batchList[0].PosisiID : null;
+  // FIFO terpisah per varian (batchList sudah urut tertua dulu): 10kg dipilih
+  // operator per pallet, 5kg dipotong otomatis oleh server dengan urutan sama.
+  const fifoFrontPerVarian: Record<string, number | undefined> = {
+    "10kg": batchList?.find((b) => b.Varian === "10kg")?.PosisiID,
+    "5kg": jadwal && jadwal.Qty5KGDibutuhkan > 0 ? batchList?.find((b) => b.Varian === "5kg")?.PosisiID : undefined,
+  };
 
   const totalQty10 = Object.values(alokasiPosisi).reduce((sum, q) => sum + q, 0);
   const qty5Num = Number(qty5Dimuat) || 0;
@@ -133,7 +138,8 @@ export function usePalletAmbilStok(jadwal: DraftJadwalForProduksi | null, onDone
   return {
     batchList,
     sisaPerPosisi,
-    fifoFrontPosisiId,
+    fifoFrontPerVarian,
+    butuh5KG: (jadwal?.Qty5KGDibutuhkan ?? 0) > 0,
     alokasiPosisi,
     qty5Dimuat,
     setQty5Dimuat,
@@ -153,25 +159,28 @@ export function usePalletAmbilStok(jadwal: DraftJadwalForProduksi | null, onDone
 export function PalletCellAmbilPopover({
   kode,
   row,
+  varian = "10kg",
   pallet,
   open,
   onOpenChange,
 }: {
   kode: string;
   row: PalletPosisiRow | undefined;
+  varian?: string;
   pallet: ReturnType<typeof usePalletAmbilStok>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const terisi = (row?.JumlahBatchAktif ?? 0) > 0;
-  if (!terisi || !row) {
+  // Pallet 5kg juga diredupkan kalau Jadwal ini tidak memuat 5kg.
+  if (!terisi || !row || (varian === "5kg" && !pallet.butuh5KG)) {
     // Dark overlay for empty pallets during an active Mulai Muat session --
     // only pallets that actually have stock stay fully "lit" and clickable
     // (see WarehouseView/TruckDockColumn for the same treatment applied to
     // the rest of the screen).
     return (
       <div className="relative">
-        <WarehouseCell kode={kode} row={row} disabled />
+        <WarehouseCell kode={kode} row={row} varian={varian} disabled />
         <div className="pointer-events-none absolute inset-0 rounded-md bg-black/60" />
       </div>
     );
@@ -180,12 +189,12 @@ export function PalletCellAmbilPopover({
   const posisiId = row.PosisiID;
   const max = pallet.sisaPerPosisi.get(posisiId) ?? 0;
   const nilai = pallet.alokasiPosisi[posisiId] ?? 0;
-  const highlighted = pallet.fifoFrontPosisiId === posisiId;
+  const highlighted = pallet.fifoFrontPerVarian[varian] === posisiId;
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger render={<span className="contents" />}>
-        <WarehouseCell kode={kode} row={row} highlighted={highlighted} />
+        <WarehouseCell kode={kode} row={row} varian={varian} highlighted={highlighted} />
       </PopoverTrigger>
       <PopoverContent className="w-48">
         <p className="text-xs font-medium">
@@ -193,19 +202,26 @@ export function PalletCellAmbilPopover({
           {highlighted && <span className="ml-1 text-amber-600">· Paling lama</span>}
         </p>
         {nilai > 0 && <p className="text-xs font-medium text-primary">Dialokasikan: {nilai}</p>}
-        <p className="text-xs text-muted-foreground">Sisa: {max - nilai} kantong 10kg</p>
-        <div className="flex items-center gap-2">
-          <Input
-            type="number"
-            value={nilai || ""}
-            placeholder="0"
-            onChange={(e) => pallet.setAmbilUntukPosisi(posisiId, Number(e.target.value))}
-            className="h-8"
-          />
-          <Button size="sm" onClick={() => onOpenChange(false)}>
-            OK
-          </Button>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          Sisa: {max - nilai} kantong {varian}
+        </p>
+        {varian === "5kg" ? (
+          // Tidak ada input: server memotong stok 5kg sendiri (FIFO).
+          <p className="text-xs text-muted-foreground">Stok 5kg dipotong otomatis, paling lama dulu.</p>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              value={nilai || ""}
+              placeholder="0"
+              onChange={(e) => pallet.setAmbilUntukPosisi(posisiId, Number(e.target.value))}
+              className="h-8"
+            />
+            <Button size="sm" onClick={() => onOpenChange(false)}>
+              OK
+            </Button>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -229,7 +245,7 @@ export function FloatingAmbilPanel({
       </div>
       {jadwal.Qty5KGDibutuhkan > 0 && (
         <div>
-          <label className="text-xs font-medium text-muted-foreground">Qty 5kg dimuat (tanpa pallet, langsung)</label>
+          <label className="text-xs font-medium text-muted-foreground">Qty 5kg dimuat (dipotong otomatis dari pallet 5KG)</label>
           <Input type="number" value={pallet.qty5Dimuat} onChange={(e) => pallet.setQty5Dimuat(e.target.value)} className="mt-1 h-8" />
         </div>
       )}

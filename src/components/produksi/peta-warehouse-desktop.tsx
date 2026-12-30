@@ -44,7 +44,7 @@ export function WarehouseLegend() {
 // internalnya) setiap kali posisi yang dipilih berubah, tanpa perlu
 // useEffect yang memanggil setState di body-nya (dilarang lint
 // react-hooks/set-state-in-effect). Lihat komentar di tempat pemanggilan.
-function BaselineForm({ posisiId, mesinList }: { posisiId: number; mesinList: MesinRow[] }) {
+function BaselineForm({ posisiId, varian, mesinList }: { posisiId: number; varian: string; mesinList: MesinRow[] }) {
   const [showBaselineForm, setShowBaselineForm] = useState(false);
   const [baselineMesinId, setBaselineMesinId] = useState<number | "">("");
   const [baselineQty, setBaselineQty] = useState("");
@@ -102,7 +102,7 @@ function BaselineForm({ posisiId, mesinList }: { posisiId: number; mesinList: Me
       </select>
       <Input
         type="number"
-        placeholder="Qty 10kg"
+        placeholder={`Qty ${varian}`}
         value={baselineQty}
         onChange={(e) => setBaselineQty(e.target.value)}
         className="h-7 text-xs"
@@ -184,6 +184,13 @@ export function PetaWarehouseDesktop({ posisi, mesinList }: { posisi: PalletPosi
                   </p>
                   {zone.grup.map((g) => (
                     <div key={g.id} className="flex flex-col gap-1">
+                      {g.spacerBefore && (
+                        <div className="my-2 flex items-center gap-2 text-xs font-medium text-blue-500">
+                          <span className="flex-1 border-t-2 border-dashed border-blue-400" />
+                          <span className="shrink-0 whitespace-nowrap">{g.spacerBefore}</span>
+                          <span className="flex-1 border-t-2 border-dashed border-blue-400" />
+                        </div>
+                      )}
                       {g.id === "S1" || g.id === "S2" ? (
                         // Persegi panjang dekoratif di kiri kolom pertama
                         // grup ini (S1F-S1E-S1D, lalu S2D-S2E-S2F) -- lebar
@@ -201,6 +208,7 @@ export function PetaWarehouseDesktop({ posisi, mesinList }: { posisi: PalletPosi
                                     key={kode}
                                     kode={kode}
                                     row={byKode.get(kode)}
+                                    varian={g.varian}
                                     onClick={(r) => r && setSelectedPosisiId(r.PosisiID)}
                                   />
                                 ))}
@@ -216,6 +224,7 @@ export function PetaWarehouseDesktop({ posisi, mesinList }: { posisi: PalletPosi
                                 key={kode}
                                 kode={kode}
                                 row={byKode.get(kode)}
+                                varian={g.varian}
                                 onClick={(r) => r && setSelectedPosisiId(r.PosisiID)}
                               />
                             ))}
@@ -263,11 +272,11 @@ export function PetaWarehouseDesktop({ posisi, mesinList }: { posisi: PalletPosi
                 <X className="size-3.5" />
               </Button>
             </div>
-            <RiwayatPosisiListDesktop key={selected.PosisiID} posisiId={selected.PosisiID} />
+            <RiwayatPosisiListDesktop key={selected.PosisiID} posisiId={selected.PosisiID} varian={selected.Varian} />
             <div className="rounded-md border border-border p-3 text-sm">
               <p className="font-semibold">Pallet {selected.Kode}</p>
               <p className="text-muted-foreground">
-                Terisi {selected.TotalSisaQty10KG}/{KAPASITAS_PALLET[selected.Varian]} kantong 10kg
+                Terisi {selected.TotalSisaQty10KG}/{KAPASITAS_PALLET[selected.Varian]} kantong {selected.Varian}
                 {selected.JumlahBatchAktif > 1 && ` — ${selected.JumlahBatchAktif} batch aktif`}
               </p>
             </div>
@@ -285,7 +294,12 @@ export function PetaWarehouseDesktop({ posisi, mesinList }: { posisi: PalletPosi
                 memanggil setState langsung di body-nya -- itu melanggar
                 aturan lint react-hooks/set-state-in-effect (cascading
                 render) yang aktif di eslint config repo ini. */}
-            <BaselineForm key={selected.PosisiID} posisiId={selected.PosisiID} mesinList={mesinList} />
+            <BaselineForm
+              key={selected.PosisiID}
+              posisiId={selected.PosisiID}
+              varian={selected.Varian}
+              mesinList={mesinList}
+            />
           </div>
         )}
       </div>

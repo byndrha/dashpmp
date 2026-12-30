@@ -23,7 +23,7 @@ function formatPeriodeLabel(windowEnd: Date): string {
 // an admin/supervisor-only capability (this component lives only on
 // /mkesindo/produksi), not something exposed on the mobile app a floor
 // operator uses mid-shift.
-function BatchRow({ row, onChanged }: { row: RiwayatProduksiRowWithNama; onChanged: () => void }) {
+function BatchRow({ row, varian, onChanged }: { row: RiwayatProduksiRowWithNama; varian: string; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [qty, setQty] = useState(String(row.Qty10KG));
   const [alasan, setAlasan] = useState("");
@@ -74,7 +74,7 @@ function BatchRow({ row, onChanged }: { row: RiwayatProduksiRowWithNama; onChang
         </span>
         {!editing && (
           <div className="flex shrink-0 items-center gap-1">
-            <span className="font-medium text-foreground">{row.Qty10KG} kantong 10kg</span>
+            <span className="font-medium text-foreground">{row.Qty10KG} kantong {varian}</span>
             {terpakai > 0 && <span>(terpakai {terpakai})</span>}
             <Button
               variant="ghost"
@@ -134,7 +134,7 @@ function BatchRow({ row, onChanged }: { row: RiwayatProduksiRowWithNama; onChang
   );
 }
 
-export function RiwayatPosisiListDesktop({ posisiId }: { posisiId: number }) {
+export function RiwayatPosisiListDesktop({ posisiId, varian }: { posisiId: number; varian: string }) {
   // Berapa periode 24-jam ke belakang dari sekarang -- 0 = 24 jam terakhir
   // s.d. sekarang, 1 = 24 jam sebelum itu, dst. Direset ke 0 tiap kali
   // pallete yang dilihat berganti (lihat effect di bawah).
@@ -204,7 +204,7 @@ export function RiwayatPosisiListDesktop({ posisiId }: { posisiId: number }) {
       ) : (
         <div className="flex max-h-56 flex-col overflow-y-auto">
           {rows.map((r) => (
-            <BatchRow key={r.BatchID} row={r} onChanged={load} />
+            <BatchRow key={r.BatchID} row={r} varian={varian} onChanged={load} />
           ))}
         </div>
       )}
