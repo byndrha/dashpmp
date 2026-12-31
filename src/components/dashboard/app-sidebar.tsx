@@ -25,8 +25,9 @@ import { MerekSidebar, NavKelompok, kelompokModul, urutkanModul, type ItemNav } 
 import type { ModuleKey, PermissionMap } from "@/lib/permissions";
 import type { PerusahaanSwitcherEntry } from "@/lib/queries/perusahaan";
 
+// Item tanpa moduleKey terbuka bagi semua peran di perusahaan ini.
 // Urutan tampil di sidebar diatur URUTAN_MODUL (sidebar-nav.tsx), bukan urutan di sini.
-const NAV_ITEMS: { href: string; label: string; icon: typeof LayoutGrid; exact?: boolean; moduleKey: ModuleKey }[] = [
+const NAV_ITEMS: { href: string; label: string; icon: typeof LayoutGrid; exact?: boolean; moduleKey?: ModuleKey }[] = [
   { href: "/mkesindo", label: "Beranda", icon: LayoutGrid, exact: true, moduleKey: "beranda" },
   { href: "/mkesindo/sales", label: "Penjualan", icon: ShoppingCart, moduleKey: "sales" },
   { href: "/mkesindo/pemesanan", label: "Pemesanan", icon: ClipboardList, moduleKey: "pemesanan" },
@@ -37,7 +38,7 @@ const NAV_ITEMS: { href: string; label: string; icon: typeof LayoutGrid; exact?:
   { href: "/mkesindo/transaksi", label: "Transaksi", icon: ArrowLeftRight, moduleKey: "transaksi" },
   { href: "/mkesindo/electricity", label: "Kelistrikan", icon: Zap, moduleKey: "electricity" },
   { href: "/mkesindo/laporan", label: "Laporan", icon: FileSpreadsheet, moduleKey: "laporan" },
-  { href: "/mkesindo/operasional", label: "Audit Operasional", icon: ClipboardCheck, moduleKey: "laporan" },
+  { href: "/mkesindo/operasional", label: "Audit Operasional", icon: ClipboardCheck },
   { href: "/mkesindo/produksi", label: "Produksi", icon: Factory, moduleKey: "produksi" },
   { href: "/mkesindo/inventaris", label: "Inventaris", icon: Boxes, moduleKey: "inventaris" },
   { href: "/mkesindo/kinerja", label: "Kinerja", icon: TrendingUp, moduleKey: "kinerja" },
@@ -72,7 +73,7 @@ export function AppSidebar({
   // way to navigate to any other one.
   const visibleItems = canSwitchPt
     ? NAV_ITEMS
-    : NAV_ITEMS.filter((item) => permissions[item.moduleKey]?.canView);
+    : NAV_ITEMS.filter((item) => !item.moduleKey || permissions[item.moduleKey]?.canView);
 
   const items: ItemNav[] = urutkanModul([
     ...visibleItems.map((item) => ({

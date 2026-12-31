@@ -82,7 +82,7 @@ test("tentukanAksiSimpanAudit", () => {
 const inputValid: InputAuditStok = { tanggalUsaha: "2026-12-31", shift: 1, stokAktual10KG: 0, stokAktual5KG: 12 };
 
 test("validasiInputAuditStok menerima input valid", () => {
-  assert.equal(validasiInputAuditStok(inputValid, new Date("2027-01-01T00:00:00Z")), null);
+  assert.equal(validasiInputAuditStok(inputValid, new Date("2026-12-31T10:00:00+07:00")), null);
 });
 
 test("validasiInputAuditStok menolak input rusak", () => {
@@ -116,4 +116,28 @@ test("validasiInputAuditStok menolak shift yang belum dimulai", () => {
     assert.equal(validasiInputAuditStok(input, sebelum), "Shift belum dimulai.", `shift ${shift} sebelum mulai`);
     assert.equal(validasiInputAuditStok(input, new Date(mulai)), null, `shift ${shift} tepat mulai`);
   }
+});
+
+test("validasiInputAuditStok hanya menerima shift berjalan dan shift sebelumnya", () => {
+  const cek = (tanggalUsaha: string, shift: InputAuditStok["shift"], now: string) =>
+    validasiInputAuditStok({ ...inputValid, tanggalUsaha, shift }, new Date(now));
+  const terlaluLama = "Audit hanya untuk shift berjalan dan shift sebelumnya.";
+
+  // Shift 1 tanggal 31 berjalan -> sebelumnya shift 3 tanggal 31.
+  const pagi = "2026-12-31T10:00:00+07:00";
+  assert.equal(cek("2026-12-31", 3, pagi), null);
+  assert.equal(cek("2026-12-31", 2, pagi), terlaluLama);
+  assert.equal(cek("2026-12-30", 1, pagi), terlaluLama);
+
+  // Shift 2 (tanggal usaha 1 Jan) berjalan -> sebelumnya shift 1 tanggal 31.
+  const sore = "2026-12-31T15:00:00+07:00";
+  assert.equal(cek("2027-01-01", 2, sore), null);
+  assert.equal(cek("2026-12-31", 1, sore), null);
+  assert.equal(cek("2026-12-31", 3, sore), terlaluLama);
+
+  // Shift 3 lewat tengah malam -> sebelumnya shift 2 tanggal usaha yang sama.
+  const dini = "2026-12-31T02:00:00+07:00";
+  assert.equal(cek("2026-12-31", 3, dini), null);
+  assert.equal(cek("2026-12-31", 2, dini), null);
+  assert.equal(cek("2026-12-30", 1, dini), terlaluLama);
 });

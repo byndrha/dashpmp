@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { bolehAksiProduksi, canView, type ModuleKey } from "@/lib/permissions";
 import type { KodeProduksi } from "@/lib/produksi-denah";
 import { MARKETING_ROLE_ID, WILAYAH_MANAGER_ROLE_IDS, ACCOUNTING_ROLE_IDS } from "@/lib/roles";
-import { isPmpDeployment, isPmpScope } from "@/lib/tenant";
+import { isPmpDeployment, isPmpScope, tenantEskristalKodes } from "@/lib/tenant";
 
 // An account has cross-PT authority if it's superadmin, OR its Perusahaan
 // is "PMP Group" itself (accountScope "direktur", the holding level above
@@ -39,6 +39,17 @@ export async function requireModuleAccess(moduleKey: ModuleKey) {
   // isSuperAdmin does, or every module page in this PT's dashboard would
   // wrongly deny it.
   if (!canAccessAllPT(session.user) && !canView(session.user.permissions, moduleKey)) {
+    redirect("/akses-ditolak");
+  }
+  return session;
+}
+
+// Untuk halaman yang terbuka bagi semua peran di perusahaan Es Kristal, tanpa
+// izin modul. Cakupannya sama dengan mkesindo/(dashboard)/layout.
+export async function requireEsKristalAccess() {
+  const session = await auth();
+  if (!session?.user) redirect("/login");
+  if (!canAccessGrup(session.user) && !tenantEskristalKodes().includes(session.user.accountScope)) {
     redirect("/akses-ditolak");
   }
   return session;

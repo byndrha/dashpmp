@@ -1,6 +1,6 @@
 import { getPool, sql } from "@/lib/db";
 import { getNaiveWibNow } from "@/lib/business-date";
-import { getShiftWindow, type ShiftNumber } from "@/lib/report-shift";
+import { getPreviousShift, getReportShift, getShiftWindow, type ShiftNumber } from "@/lib/report-shift";
 import { AppError } from "@/lib/action-result";
 
 // Modul B Master Operating Book: audit stok es per shift, formula (pallet cold
@@ -107,6 +107,16 @@ export function tentukanAksiSimpanAudit(ada: AuditStokTersimpan | undefined): "i
   return ada.StokAktual10KG === null && ada.StokAktual5KG === null ? "isi" : "tolak";
 }
 
+// Stok formula dibaca dari pallet SAAT INI, jadi hanya shift berjalan dan
+// shift tepat sebelumnya yang masih sebanding dengan hitungan fisik.
+export function bisaDiauditShift(tanggalUsaha: string, shift: ShiftNumber, now: Date = new Date()): boolean {
+  const { shift: shiftBerjalan, businessDate } = getReportShift("work", now);
+  const berjalan = { tanggalUsaha: businessDate.toISOString().slice(0, 10), shift: shiftBerjalan };
+  return [berjalan, getPreviousShift(berjalan.tanggalUsaha, berjalan.shift)].some(
+    (s) => s.tanggalUsaha === tanggalUsaha && s.shift === shift
+  );
+}
+
 // null = valid. Input datang dari klien, jadi tipenya tidak dipercaya.
 export function validasiInputAuditStok(input: InputAuditStok, now: Date = new Date()): string | null {
   const tanggal = new Date(`${input.tanggalUsaha}T00:00:00Z`);
@@ -117,6 +127,9 @@ export function validasiInputAuditStok(input: InputAuditStok, now: Date = new Da
   // Hasil audit tidak bisa ditimpa, jadi shift yang belum berjalan ditolak:
   // isian dini akan mengunci audit yang sebenarnya.
   if (getShiftWindow(tanggal, input.shift, "work").start > getNaiveWibNow(now)) return "Shift belum dimulai.";
+  if (!bisaDiauditShift(input.tanggalUsaha, input.shift, now)) {
+    return "Audit hanya untuk shift berjalan dan shift sebelumnya.";
+  }
   for (const qty of [input.stokAktual10KG, input.stokAktual5KG]) {
     if (!Number.isFinite(qty) || qty < 0) return "Stok aktual harus angka 0 atau lebih.";
   }

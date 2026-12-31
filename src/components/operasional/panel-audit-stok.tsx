@@ -75,18 +75,18 @@ function FormAudit({ tanggalUsaha, shift, simpan }: { tanggalUsaha: string; shif
 export function PanelAuditStok({
   tanggalUsaha,
   rows,
-  shiftDimulai,
+  shiftBisaDiaudit,
   namaPetugas,
   simpan,
 }: {
   tanggalUsaha: string;
   rows: AuditStokShiftRow[];
-  shiftDimulai: ShiftNumber[];
+  shiftBisaDiaudit: ShiftNumber[];
   namaPetugas: Record<number, string>;
   simpan: SimpanAction;
 }) {
   return (
-    <CollapsibleCard title="Audit Stok per Shift" description="Selisih = stok aktual − stok formula. 5KG dalam kantong 5KG.">
+    <CollapsibleCard title="Audit Stok per Shift" description="Selisih = stok aktual − stok formula. 5KG dalam kantong 5KG. Input hanya untuk shift berjalan dan sebelumnya.">
       <Table className="tabular-nums">
         <TableHeader>
           <TableRow>
@@ -114,7 +114,7 @@ export function PanelAuditStok({
                 <TableCell className="text-right">{angka(r.stokAktual5KG)}</TableCell>
                 <TableCell className={`text-right font-medium ${warnaSelisih(r.selisih5KG)}`}>{angka(r.selisih5KG)}</TableCell>
                 <TableCell>
-                  {belumDiisi && shiftDimulai.includes(r.shift) ? (
+                  {belumDiisi && shiftBisaDiaudit.includes(r.shift) ? (
                     <FormAudit tanggalUsaha={tanggalUsaha} shift={r.shift} simpan={simpan} />
                   ) : r.akunId === null ? (
                     "-"

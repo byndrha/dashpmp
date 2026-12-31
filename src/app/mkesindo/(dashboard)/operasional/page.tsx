@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
-import { requireModuleAccess } from "@/lib/require-access";
-import { getBusinessDateISO, getNaiveWibNow } from "@/lib/business-date";
-import { getShiftWindow } from "@/lib/report-shift";
+import { requireEsKristalAccess } from "@/lib/require-access";
+import { getBusinessDateISO } from "@/lib/business-date";
 import { getUEHarian } from "@/lib/queries/operasional-ue";
-import { getAuditStokHarian } from "@/lib/queries/operasional-audit-stok";
+import { bisaDiauditShift, getAuditStokHarian } from "@/lib/queries/operasional-audit-stok";
 import { getKPIOrangBulanan, getKPIOrangHarian } from "@/lib/queries/operasional-kpi-orang";
 import { getDailyReport } from "@/lib/queries/operasional-daily-report";
 import { getKPIPengirimanBulanan, getKPIPengirimanHarian } from "@/lib/queries/operasional-pengiriman";
@@ -32,7 +31,7 @@ export default async function OperasionalPage({
 }: {
   searchParams: Promise<{ mode?: string; tanggal?: string; bulan?: string }>;
 }) {
-  await requireModuleAccess("laporan");
+  await requireEsKristalAccess();
   const params = await searchParams;
   const mode = params.mode === "bulanan" ? "bulanan" : "harian";
   const hariIni = getBusinessDateISO();
@@ -83,11 +82,8 @@ async function Harian({ tanggal, bulan, hariIni }: { tanggal: string; bulan: str
     getKPIPengirimanHarian(tanggal),
   ]);
   const namaPetugas = await getAkunNamaMap(audit.map((a) => a.akunId).filter((id) => id !== null));
-  // Tombol input hanya untuk shift yang sudah berjalan (aturan yang sama dengan server action).
-  const sekarang = getNaiveWibNow();
-  const shiftDimulai = audit
-    .map((a) => a.shift)
-    .filter((shift) => getShiftWindow(new Date(`${tanggal}T00:00:00Z`), shift, "work").start <= sekarang);
+  // Aturan yang sama dengan server action.
+  const shiftBisaDiaudit = audit.map((a) => a.shift).filter((shift) => bisaDiauditShift(tanggal, shift));
 
   return (
     <>
@@ -96,7 +92,7 @@ async function Harian({ tanggal, bulan, hariIni }: { tanggal: string; bulan: str
         key={tanggal}
         tanggalUsaha={tanggal}
         rows={audit}
-        shiftDimulai={shiftDimulai}
+        shiftBisaDiaudit={shiftBisaDiaudit}
         namaPetugas={Object.fromEntries(namaPetugas)}
         simpan={simpanAuditStokAktualAction}
       />
