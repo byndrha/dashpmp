@@ -35,6 +35,7 @@ export interface UEHarian {
 export interface BatchUERow {
   MesinID: number;
   JamPanen: string | null;
+  KualitasID: number | null;
   Varian: string;
   Qty10KG: number; // di posisi 5kg bersatuan kantong 5KG (nama kolom historis)
 }
@@ -55,8 +56,11 @@ export function rekapUE(mesinList: MesinBenchmark[], batchRows: BatchUERow[]): U
     let produksiLWBP = 0;
     for (const r of batchRows) {
       if (r.MesinID !== m.mesinId) continue;
+      // Stok awal (createBatchBaseline) tidak punya jam panen maupun Cek
+      // Kualitas: es yang sudah ada di gudang, bukan hasil produksi.
+      if (r.JamPanen === null && r.KualitasID === null) continue;
       const ekivalen = r.Varian === "5kg" ? r.Qty10KG * 0.5 : r.Qty10KG;
-      // JamPanen NULL (input stok manual) tetap dihitung, masuk LWBP.
+      // Batch lama tanpa JamPanen tetapi ber-KualitasID tetap dihitung, masuk LWBP.
       if (hitungWBPLWBP(r.JamPanen ?? "") === "WBP") produksiWBP += ekivalen;
       else produksiLWBP += ekivalen;
     }
@@ -90,10 +94,11 @@ export async function getUEHarian(tanggalUsaha: string): Promise<UEHarian> {
   const [{ mesinList }, result] = await Promise.all([
     getBenchmarkProduksi(),
     pool.request().input("tanggalLabel", sql.Date, tanggalUsaha).query(`
-      SELECT b.MesinID, b.JamPanen, p.Varian, b.Qty10KG
+      SELECT b.MesinID, b.JamPanen, b.KualitasID, p.Varian, b.Qty10KG
       FROM DashboardProduksiBatch b
       JOIN DashboardProduksiPalletPosisi p ON p.PosisiID = b.PosisiID
       WHERE b.IsDeleted = 0 AND b.TanggalLabel = @tanggalLabel
+        AND NOT (b.JamPanen IS NULL AND b.KualitasID IS NULL)
     `),
   ]);
   return rekapUE(mesinList, result.recordset as BatchUERow[]);

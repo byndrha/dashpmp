@@ -28,9 +28,9 @@ describe("rekapUE", () => {
 
   test("memisah WBP/LWBP, 5KG dihitung setengah, mesin tanpa produksi tetap masuk benchmark", () => {
     const hasil = rekapUE(mesin, [
-      { MesinID: 1, JamPanen: "17:00", Varian: "10kg", Qty10KG: 300 },
-      { MesinID: 1, JamPanen: "08:00", Varian: "5kg", Qty10KG: 101 },
-      { MesinID: 1, JamPanen: null, Varian: "10kg", Qty10KG: 100 },
+      { MesinID: 1, JamPanen: "17:00", KualitasID: 11, Varian: "10kg", Qty10KG: 300 },
+      { MesinID: 1, JamPanen: "08:00", KualitasID: null, Varian: "5kg", Qty10KG: 101 },
+      { MesinID: 1, JamPanen: null, KualitasID: 12, Varian: "10kg", Qty10KG: 100 },
     ]);
 
     assert.deepEqual(hasil.perMesin, [
@@ -44,9 +44,18 @@ describe("rekapUE", () => {
     assert.equal(hasil.ueKeseluruhan, 9.01);
   });
 
+  test("stok awal (JamPanen dan KualitasID sama-sama NULL) bukan produksi", () => {
+    const hasil = rekapUE(mesin, [
+      { MesinID: 1, JamPanen: null, KualitasID: null, Varian: "10kg", Qty10KG: 500 },
+    ]);
+    assert.equal(hasil.perMesin[0].total, 0);
+    assert.equal(hasil.totalLWBP, 0);
+    assert.equal(hasil.totalProduksi, 0);
+  });
+
   test("kapasitas nol tidak menghasilkan NaN/Infinity", () => {
     const hasil = rekapUE([{ mesinId: 1, nama: "A", kapasitas: 0 }], [
-      { MesinID: 1, JamPanen: "08:00", Varian: "10kg", Qty10KG: 10 },
+      { MesinID: 1, JamPanen: "08:00", KualitasID: 13, Varian: "10kg", Qty10KG: 10 },
     ]);
     assert.equal(hasil.perMesin[0].ue, 0);
     assert.equal(hasil.ueKeseluruhan, 0);
