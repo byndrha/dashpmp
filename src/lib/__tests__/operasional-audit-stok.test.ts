@@ -82,7 +82,7 @@ test("tentukanAksiSimpanAudit", () => {
 const inputValid: InputAuditStok = { tanggalUsaha: "2026-12-31", shift: 1, stokAktual10KG: 0, stokAktual5KG: 12 };
 
 test("validasiInputAuditStok menerima input valid", () => {
-  assert.equal(validasiInputAuditStok(inputValid), null);
+  assert.equal(validasiInputAuditStok(inputValid, new Date("2027-01-01T00:00:00Z")), null);
 });
 
 test("validasiInputAuditStok menolak input rusak", () => {
@@ -99,5 +99,21 @@ test("validasiInputAuditStok menolak input rusak", () => {
   for (const ubah of rusak) {
     const pesan = validasiInputAuditStok({ ...inputValid, ...ubah } as InputAuditStok);
     assert.equal(typeof pesan, "string", JSON.stringify(ubah));
+  }
+});
+
+// Batas mulai shift "work" untuk tanggal usaha 2026-12-31 (jam WIB = UTC+7):
+// shift 2 = 30 Des 15:00, shift 3 = 30 Des 23:00, shift 1 = 31 Des 07:00.
+test("validasiInputAuditStok menolak shift yang belum dimulai", () => {
+  const batas: [InputAuditStok["shift"], string][] = [
+    [2, "2026-12-30T15:00:00+07:00"],
+    [3, "2026-12-30T23:00:00+07:00"],
+    [1, "2026-12-31T07:00:00+07:00"],
+  ];
+  for (const [shift, mulai] of batas) {
+    const input = { ...inputValid, shift };
+    const sebelum = new Date(new Date(mulai).getTime() - 1000);
+    assert.equal(validasiInputAuditStok(input, sebelum), "Shift belum dimulai.", `shift ${shift} sebelum mulai`);
+    assert.equal(validasiInputAuditStok(input, new Date(mulai)), null, `shift ${shift} tepat mulai`);
   }
 });

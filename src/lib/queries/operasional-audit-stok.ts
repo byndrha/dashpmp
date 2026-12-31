@@ -1,6 +1,6 @@
 import { getPool, sql } from "@/lib/db";
 import { getNaiveWibNow } from "@/lib/business-date";
-import type { ShiftNumber } from "@/lib/report-shift";
+import { getShiftWindow, type ShiftNumber } from "@/lib/report-shift";
 import { AppError } from "@/lib/action-result";
 
 // Modul B Master Operating Book: audit stok es per shift, formula (pallet cold
@@ -108,12 +108,15 @@ export function tentukanAksiSimpanAudit(ada: AuditStokTersimpan | undefined): "i
 }
 
 // null = valid. Input datang dari klien, jadi tipenya tidak dipercaya.
-export function validasiInputAuditStok(input: InputAuditStok): string | null {
+export function validasiInputAuditStok(input: InputAuditStok, now: Date = new Date()): string | null {
   const tanggal = new Date(`${input.tanggalUsaha}T00:00:00Z`);
   if (Number.isNaN(tanggal.getTime()) || tanggal.toISOString().slice(0, 10) !== input.tanggalUsaha) {
     return "Tanggal tidak valid.";
   }
   if (![1, 2, 3].includes(input.shift)) return "Shift tidak valid.";
+  // Hasil audit tidak bisa ditimpa, jadi shift yang belum berjalan ditolak:
+  // isian dini akan mengunci audit yang sebenarnya.
+  if (getShiftWindow(tanggal, input.shift, "work").start > getNaiveWibNow(now)) return "Shift belum dimulai.";
   for (const qty of [input.stokAktual10KG, input.stokAktual5KG]) {
     if (!Number.isFinite(qty) || qty < 0) return "Stok aktual harus angka 0 atau lebih.";
   }
