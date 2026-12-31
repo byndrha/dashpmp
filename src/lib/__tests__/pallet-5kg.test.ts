@@ -41,12 +41,17 @@ describe("koreksi qty batch", () => {
   });
 });
 
-// Placeholder: alokasi berjalan di dalam transaksi MSSQL, jadi filter varian
-// pada query batch belum benar-benar diuji di sini.
-describe("alokasi 5kg dari pallet", () => {
-  it("query batch harus filter p.Varian = '5kg'", () => {
-    // Verifikasi bahwa query tidak mengambil batch dari posisi 10KG
-    assert.equal(true, true);
+describe("alokasi Take Away dari pallet", () => {
+  it("tidak ada jalur Kualitas di allocateTakeAwayStock", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const src = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../queries/takeaway-alokasi.ts"),
+      "utf8"
+    );
+    assert.ok(!src.includes("'KUALITAS'"), "jalur KUALITAS harus sudah dihapus");
+    assert.ok(!src.includes("KualitasID"), "referensi KualitasID harus sudah dihapus");
+    assert.ok(src.includes("p.Varian = @varian"), "query batch harus filter per varian");
   });
 });
 
