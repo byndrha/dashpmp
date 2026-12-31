@@ -89,9 +89,9 @@ UE (%) = (total produksi kantong ekivalen hari itu / benchmark) × 100
 ### Modul B: Audit Stok per Shift
 
 **Alur:**
-1. **Stok Formula** (otomatis): dihitung dari `SisaQty10KG` di `DashboardProduksiBatch` per pallet, sudah ada di `DashboardLaporanShiftStokEsSnapshot.TotalSisaQty10KG`. Ini stok akhir shift menurut sistem.
-2. **Stok Aktual** (input): Operation Officer menghitung fisik saat pergantian shift, lalu input ke dashboard.
-3. **Selisih** = Stok Aktual − Stok Formula.
+1. **Stok Formula** (otomatis): dihitung langsung dari pallet cold storage (`DashboardProduksiBatch` + `DashboardProduksiPalletPosisi`), **terpisah 10KG dan 5KG** (bukan snapshot ekivalen existing yang hanya 1 angka gabungan). Query baru menghitung `SUM(SisaQty10KG) WHERE Varian = '10kg'` dan `SUM(SisaQty10KG) WHERE Varian = '5kg'` pada momen pergantian shift.
+2. **Stok Aktual** (input): Operation Officer menghitung fisik 10KG dan 5KG masing-masing saat pergantian shift, lalu input ke dashboard.
+3. **Selisih** per varian = Stok Aktual − Stok Formula.
 
 **Tabel baru: `DashboardAuditStokShift`**
 | Kolom | Tipe | Keterangan |
@@ -99,15 +99,17 @@ UE (%) = (total produksi kantong ekivalen hari itu / benchmark) × 100
 | AuditStokShiftID | INT IDENTITY PK | |
 | TanggalUsaha | DATE | Tanggal usaha |
 | Shift | TINYINT | 1/2/3 |
-| StokFormula10KG | DECIMAL(18,2) | Snapshot otomatis |
+| StokFormula10KG | DECIMAL(18,2) | Hitung dari pallet varian 10kg |
 | StokAktual10KG | DECIMAL(18,2) NULL | Input Op Officer |
-| StokFormula5KG | DECIMAL(18,2) | Snapshot 5KG |
-| StokAktual5KG | DECIMAL(18,2) NULL | Input Op Officer |
+| StokFormula5KG | DECIMAL(18,2) | Hitung dari pallet varian 5kg, satuan kantong 5KG |
+| StokAktual5KG | DECIMAL(18,2) NULL | Input Op Officer, satuan kantong 5KG |
 | AkunID | INT NULL | Siapa yang input |
 | CatatanAudit | NVARCHAR(500) NULL | Keterangan opsional |
 | CreatedDate | DATETIME | |
 | ModifiedDate | DATETIME NULL | |
 | IsDeleted | BIT DEFAULT 0 | |
+
+**Catatan penting:** Existing `DashboardLaporanShiftStokEsSnapshot.TotalSisaQty10KG` menyimpan 1 angka ekivalen gabungan — **tidak dipakai** untuk audit ini. Query stok formula harus langsung ke pallet batches, dipisah per varian.
 
 **Akses:** Siapa saja yang punya peran di MKEsindo bisa input (tidak dibatasi per shift/operator karena HR belum plotting). "Tutup Shift" = cut-off otomatis dari jam kerja, bukan tombol eksplisit.
 
@@ -120,6 +122,10 @@ UE (%) = (total produksi kantong ekivalen hari itu / benchmark) × 100
 ### Modul C: KPI per Operator & Kepala Produksi
 
 **Sumber data:** Turunan dari data shift existing (`LaporanShiftDetail`).
+
+**Dua mode tampilan:**
+1. **Per Hari** (tanggal selector): maks 3 kartu (satu per shift), menampilkan tim + staf operasional yang bertugas shift itu beserta metrik shift tersebut.
+2. **Per Bulan** (bulan selector, seperti Rev 1.xlsx): akumulasi kinerja per orang selama bulan yang dipilih — total produksi, total kerusakan, rata-rata UE shift mereka, total selisih stok shift mereka.
 
 **Metrik per Operator/KP:**
 - Total produksi kantong ekivalen selama shift mereka
@@ -135,8 +141,8 @@ Template sederhana berdasarkan threshold:
 - Kerusakan > N kantong → "Kerusakan tinggi: [detail]"
 
 **Tampilan:**
-- Kartu per tim/operator yang bertugas hari itu
-- Ringkasan numerik + AI Summary string
+- Mode Harian: Kartu per shift hari itu (tim, staf, metrik)
+- Mode Bulanan: Tabel per orang, diurutkan dari UE terendah, kolom: Nama | Shift (jumlah) | Produksi Total | Kerusakan | Denda | Selisih Stok | AI Summary
 
 ### Modul D: Daily Report (1–31)
 
@@ -156,7 +162,7 @@ Template sederhana berdasarkan threshold:
 ```
 Load Factor (%) = (total kantong dimuat / kapasitas kendaraan) × 100
 ```
-Kapasitas kendaraan dari `DashboardArmada` (kolom existing atau field baru jika belum ada).
+Kapasitas kendaraan dari `DashboardArmada.KapasitasMaks` (DECIMAL, sudah ada, dalam satuan kantong).
 
 **UE Armada Bulanan:**
 ```
@@ -168,6 +174,12 @@ UE Armada (%) = (jumlah hari armada beroperasi / total hari kerja bulan) × 100
 - Distribusi = DO yang dikirim via armada internal
 - Take Away = DO tanpa armada (diambil sendiri oleh mitra)
 - Perbandingan: jumlah kantong + persentase kontribusi masing-masing
+
+**Klasifikasi DO:** Semua DO (dashboard + ERP desktop) diklasifikasi berdasarkan `ExpeditionID` dari tabel ERP:
+- `ExpeditionID` = '014' atau '015' → **Take Away** (Diambil Sendiri)
+- Lainnya → **Distribusi** (armada internal)
+
+Ini mencakup DO yang dibuat di desktop ERP (tidak dijadwalkan via dashboard). Pakai `ExpeditionID` sebagai discriminator tunggal.
 
 **Decision support:**
 - Jika rata-rata load factor armada < 100% → sinyal: "Tambah kapasitas produksi (mesin) sebelum armada"
