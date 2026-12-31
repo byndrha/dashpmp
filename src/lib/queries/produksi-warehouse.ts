@@ -1,6 +1,11 @@
 import { getPool, sql } from "@/lib/db";
 import { AppError } from "@/lib/action-result";
-import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
+import {
+  KAPASITAS_PALLET,
+  kapasitasPallet,
+  koreksiMelebihiKapasitas,
+  pesanVarianTidakCocok,
+} from "@/lib/produksi-warehouse-constants";
 import { getReportShift } from "@/lib/report-shift";
 
 // Re-exported for existing server-side consumers importing it from here --
@@ -211,7 +216,7 @@ async function kunciPosisi(
     .query(`SELECT PosisiID, Varian FROM DashboardProduksiPalletPosisi WITH (UPDLOCK, HOLDLOCK) WHERE PosisiID = @posisiId`);
   const posisi = result.recordset[0] as { PosisiID: number; Varian: string } | undefined;
   if (!posisi) throw new AppError("Posisi pallet tidak ditemukan.");
-  const kapasitas = KAPASITAS_PALLET[posisi.Varian];
+  const kapasitas = kapasitasPallet(posisi.Varian);
   if (!kapasitas) throw new AppError("Varian posisi tidak dikenal: " + posisi.Varian);
   return { varian: posisi.Varian, kapasitas };
 }
@@ -248,13 +253,8 @@ export async function createBatch(input: CreateBatchInput): Promise<number> {
       | { MesinID: number; TanggalLabel: Date; Shift: number; Waktu: string; Qty10KG: number | null; Variant: string }
       | undefined;
     if (!kualitas) throw new AppError("Pemeriksaan Kualitas yang dipilih tidak ditemukan.");
-    if (kualitas.Variant !== posisiVarian) {
-      throw new AppError(
-        kualitas.Variant === "5kg"
-          ? "Varian 5kg hanya bisa dialokasikan ke posisi 5KG (T3C/T3B/T3A)."
-          : "Varian 10kg tidak bisa dialokasikan ke posisi 5KG."
-      );
-    }
+    const pesanVarian = pesanVarianTidakCocok(kualitas.Variant, posisiVarian);
+    if (pesanVarian) throw new AppError(pesanVarian);
 
     // Insert speculatively — aman karena satu transaksi dengan pengecekan
     // kapasitas di bawah: kalau kapasitas terlampaui, rollback membuang
@@ -484,10 +484,7 @@ export async function updateBatchQty(input: UpdateBatchQtyInput): Promise<void> 
         WHERE PosisiID = @posisiId AND IsDeleted = 0 AND SisaQty10KG > 0
       `);
     const totalSisa = capacityCheck.recordset[0].TotalSisa as number;
-    // Pengurangan tetap diizinkan walau total masih di atas kapasitas: pallet
-    // data lama bisa berisi lebih dari kapasitas sekarang dan harus tetap bisa
-    // dikoreksi.
-    if (totalSisa > kapasitas && input.qty10KG > batch.Qty10KG) {
+    if (koreksiMelebihiKapasitas({ totalSisa, kapasitas, qtyLama: batch.Qty10KG, qtyBaru: input.qty10KG })) {
       throw new AppError(`Kapasitas pallet ini penuh -- total jadi ${totalSisa}/${kapasitas} kantong ${posisiVarian}.`);
     }
 

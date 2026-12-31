@@ -1,17 +1,44 @@
-import { describe, it, test } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { kapasitasPallet, koreksiMelebihiKapasitas, pesanVarianTidakCocok } from "../produksi-warehouse-constants";
 
-// Placeholder: createBatch membuka transaksi MSSQL, jadi guard varian posisi
-// belum benar-benar diuji di sini.
-test("pallet 5kg guard: menolak Kualitas 5kg ke posisi 10kg", () => {
-  // varian kualitas = "5kg", posisi varian = "10kg" → AppError
-  assert.equal(true, true);
+describe("guard varian posisi pallet", () => {
+  it("menolak Kualitas 5kg ke posisi 10kg", () => {
+    assert.match(pesanVarianTidakCocok("5kg", "10kg") ?? "", /hanya bisa dialokasikan ke posisi 5KG/);
+  });
+  it("menolak Kualitas 10kg ke posisi 5kg", () => {
+    assert.match(pesanVarianTidakCocok("10kg", "5kg") ?? "", /tidak bisa dialokasikan ke posisi 5KG/);
+  });
+  it("menerima varian yang cocok", () => {
+    assert.equal(pesanVarianTidakCocok("5kg", "5kg"), null);
+    assert.equal(pesanVarianTidakCocok("10kg", "10kg"), null);
+  });
 });
-test("pallet 5kg guard: menolak Kualitas 10kg ke posisi 5kg", () => {
-  assert.equal(true, true);
+
+describe("kapasitas pallet per varian", () => {
+  it("10kg = 75, 5kg = 120", () => {
+    assert.equal(kapasitasPallet("10kg"), 75);
+    assert.equal(kapasitasPallet("5kg"), 120);
+  });
+  it("varian tidak dikenal tidak punya kapasitas", () => {
+    assert.equal(kapasitasPallet("20kg"), null);
+  });
 });
-test("pallet 5kg guard: menerima Kualitas 5kg ke posisi 5kg", () => {
-  assert.equal(true, true);
+
+describe("koreksi qty batch", () => {
+  const cek = (totalSisa: number, qtyLama: number, qtyBaru: number) =>
+    koreksiMelebihiKapasitas({ totalSisa, kapasitas: 75, qtyLama, qtyBaru });
+
+  it("menolak penambahan yang melewati kapasitas", () => {
+    assert.equal(cek(76, 70, 76), true);
+  });
+  it("menerima penambahan sampai tepat kapasitas", () => {
+    assert.equal(cek(75, 70, 75), false);
+  });
+  it("menerima pengurangan data lama yang masih di atas kapasitas", () => {
+    assert.equal(cek(100, 120, 100), false);
+    assert.equal(cek(120, 120, 120), false);
+  });
 });
 
 // Placeholder: alokasi berjalan di dalam transaksi MSSQL, jadi filter varian
