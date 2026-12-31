@@ -17,6 +17,7 @@ import {
   Shield,
   TrendingUp,
   Boxes,
+  ClipboardCheck,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
@@ -36,6 +37,7 @@ const NAV_ITEMS: { href: string; label: string; icon: typeof LayoutGrid; exact?:
   { href: "/mkesindo/transaksi", label: "Transaksi", icon: ArrowLeftRight, moduleKey: "transaksi" },
   { href: "/mkesindo/electricity", label: "Kelistrikan", icon: Zap, moduleKey: "electricity" },
   { href: "/mkesindo/laporan", label: "Laporan", icon: FileSpreadsheet, moduleKey: "laporan" },
+  { href: "/mkesindo/operasional", label: "Audit Operasional", icon: ClipboardCheck, moduleKey: "laporan" },
   { href: "/mkesindo/produksi", label: "Produksi", icon: Factory, moduleKey: "produksi" },
   { href: "/mkesindo/inventaris", label: "Inventaris", icon: Boxes, moduleKey: "inventaris" },
   { href: "/mkesindo/kinerja", label: "Kinerja", icon: TrendingUp, moduleKey: "kinerja" },

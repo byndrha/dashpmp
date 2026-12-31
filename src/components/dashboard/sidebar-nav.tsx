@@ -50,6 +50,7 @@ const URUTAN_MODUL: [label: string, kelompok: string][] = [
   ["Pemesanan", "Operasional"],
   ["Pengiriman", "Operasional"],
   ["Laporan", "Operasional"],
+  ["Audit Operasional", "Operasional"],
   ["Kelistrikan", "Operasional"],
   ["Keamanan", "Operasional"],
 ];
