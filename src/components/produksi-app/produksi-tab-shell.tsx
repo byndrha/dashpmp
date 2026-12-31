@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import { cn } from "@/lib/utils";
 import { WarehouseView } from "@/components/produksi-app/warehouse-view";
 import { TakeAwayMuatanList } from "@/components/produksi-app/takeaway-muatan-list";
@@ -316,12 +317,40 @@ export function ProduksiTabShell({
           masing-masing dengan kotak rounded sendiri; isi tab tergulir di
           belakangnya. */}
       <h1 className="sr-only">Aplikasi Produksi</h1>
-      <div className="pointer-events-none absolute right-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 flex items-center gap-2">
-        <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
-          <AppearanceMenu />
+      <div className="pointer-events-none absolute inset-x-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 flex items-center justify-between gap-2">
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          {warehouse && (() => {
+            const s10 = warehouse.filter((p) => p.Varian === "10kg");
+            const s5 = warehouse.filter((p) => p.Varian === "5kg");
+            const t10 = s10.reduce((s, p) => s + p.TotalSisaQty10KG, 0);
+            const t5 = s5.reduce((s, p) => s + p.TotalSisaQty10KG, 0);
+            const k10 = s10.length * KAPASITAS_PALLET["10kg"];
+            const k5 = s5.length * KAPASITAS_PALLET["5kg"];
+            return (
+              <>
+                <span className="inline-flex items-center gap-1 rounded-full border bg-card/90 px-2.5 py-1 text-xs font-semibold shadow-md backdrop-blur">
+                  <span className="size-2 rounded-full bg-emerald-500" />
+                  10K
+                  <span className="font-bold tabular-nums">{t10.toLocaleString("id-ID")}</span>
+                  <span className="font-normal text-muted-foreground">/{k10}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border bg-card/90 px-2.5 py-1 text-xs font-semibold shadow-md backdrop-blur">
+                  <span className="size-2 rounded-full bg-sky-500" />
+                  5K
+                  <span className="font-bold tabular-nums">{t5.toLocaleString("id-ID")}</span>
+                  <span className="font-normal text-muted-foreground">/{k5}</span>
+                </span>
+              </>
+            );
+          })()}
         </div>
-        <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
-          <UserMenu name={userName} profile={profile} />
+        <div className="flex items-center gap-2">
+          <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
+            <AppearanceMenu />
+          </div>
+          <div className="pointer-events-auto rounded-[10px] border bg-card/90 shadow-md backdrop-blur [&_button]:rounded-[10px]">
+            <UserMenu name={userName} profile={profile} />
+          </div>
         </div>
       </div>
       {/* Ruang pada tiap area gulir tab: pt untuk tombol melayang di atas,
