@@ -268,7 +268,8 @@ export interface TakeAwaySelesaiMuatResult {
 // pengiriman-jadwal.ts doesn't enqueue prints itself either.
 export async function takeAwaySelesaiMuat(
   takeAwayMuatanId: number,
-  dicatatOlehAkunId: number
+  dicatatOlehAkunId: number,
+  alokasi: { batchId: number; qty10KG: number }[]
 ): Promise<TakeAwaySelesaiMuatResult> {
   const pool = await getPool();
 
@@ -285,12 +286,36 @@ export async function takeAwaySelesaiMuat(
   if (!muatan.JamMulaiMuat) throw new AppError("Mulai Muat belum dilakukan untuk order ini.");
   if (muatan.JamSelesaiMuat) throw new AppError("Order TakeAway ini sudah selesai dimuat.");
 
+  const totalAlokasi = alokasi.reduce((sum, a) => sum + a.qty10KG, 0);
+  if (totalAlokasi !== muatan.QtyDipesan) {
+    throw new AppError(`Total alokasi (${totalAlokasi}) tidak sama dengan qty pesanan (${muatan.QtyDipesan}).`);
+  }
+
   const salesOrderId = muatan.SalesOrderID;
 
   const transaction = new sql.Transaction(pool);
   await transaction.begin();
   try {
-    await allocateTakeAwayStock(transaction, takeAwayMuatanId, muatan.Variant, muatan.QtyDipesan);
+    for (const item of alokasi) {
+      const claim = await new sql.Request(transaction)
+        .input("batchId", sql.Int, item.batchId)
+        .input("qty", sql.Int, item.qty10KG).query(`
+          UPDATE DashboardProduksiBatch
+          SET SisaQty10KG = SisaQty10KG - @qty, ModifiedDate = GETDATE()
+          OUTPUT INSERTED.SisaQty10KG
+          WHERE BatchID = @batchId AND SisaQty10KG >= @qty AND IsDeleted = 0
+        `);
+      if (claim.recordset.length === 0) {
+        throw new AppError(`Stok di batch ${item.batchId} tidak cukup — mungkin sudah diambil transaksi lain.`);
+      }
+      await new sql.Request(transaction)
+        .input("takeAwayMuatanId", sql.Int, takeAwayMuatanId)
+        .input("batchId", sql.Int, item.batchId)
+        .input("qty", sql.Int, item.qty10KG).query(`
+          INSERT INTO DashboardTakeAwayAlokasi (TakeAwayMuatanID, SumberTipe, BatchID, Qty)
+          VALUES (@takeAwayMuatanId, 'BATCH', @batchId, @qty)
+        `);
+    }
 
     const soResult = await new sql.Request(transaction)
       .input("soId", sql.VarChar(16), salesOrderId)

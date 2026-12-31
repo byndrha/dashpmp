@@ -101,6 +101,7 @@ export function ProduksiTabShell({
   // Sesi Mulai Muat sedang berlangsung di tab Stok Es -- lihat
   // WarehouseView.onPickingChange dan ProduksiBottomNav.locked.
   const [mulaiMuatActive, setMulaiMuatActive] = useState(false);
+  const [pickingTakeAway, setPickingTakeAway] = useState<TakeAwayMuatanPendingRow | null>(null);
   // Dialog Tambah Pemeriksaan (tab Kualitas) — dibuka dari tombol tengah
   // bilah navigasi bawah; pindah ke tab Kualitas dulu supaya riwayatnya
   // langsung terlihat diperbarui setelah simpan.
@@ -350,11 +351,20 @@ export function ProduksiTabShell({
                 );
               }}
               onPickingChange={setMulaiMuatActive}
+              pickingTakeAway={pickingTakeAway}
+              onTakeAwayDone={() => {
+                setPickingTakeAway(null);
+                refreshWarehouse();
+                refreshTakeAway();
+              }}
+              onTakeAwayBatal={() => setPickingTakeAway(null)}
             />
             <TakeAwayMuatanList
               initialPending={takeAwayPending}
               fetchSelesaiList={getTakeAwayMuatanSelesaiAction}
               onAfterMuat={refreshTakeAway}
+              onPickingTakeAway={setPickingTakeAway}
+              pickingTakeAway={pickingTakeAway}
             />
           </div>
         )}

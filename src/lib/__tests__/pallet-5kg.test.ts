@@ -53,6 +53,23 @@ describe("alokasi Take Away dari pallet", () => {
     assert.ok(!src.includes("KualitasID"), "referensi KualitasID harus sudah dihapus");
     assert.ok(src.includes("p.Varian = @varian"), "query batch harus filter per varian");
   });
+
+  it("takeAwaySelesaiMuat menerima parameter alokasi manual", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const src = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../queries/takeaway-muatan.ts"),
+      "utf8"
+    );
+    assert.ok(
+      src.includes("alokasi:"),
+      "takeAwaySelesaiMuat harus menerima parameter alokasi"
+    );
+    assert.ok(
+      !src.includes("allocateTakeAwayStock(transaction"),
+      "takeAwaySelesaiMuat tidak boleh memanggil allocateTakeAwayStock lagi"
+    );
+  });
 });
 
 // Placeholder: potongStok5KGUntukJadwal dan klaim batch berjalan di dalam

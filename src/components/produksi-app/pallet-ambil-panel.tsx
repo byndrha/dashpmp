@@ -10,10 +10,13 @@ import {
   produksiSelesaiMuatAction,
   getBatchAktifForAlokasiAction,
   getJadwalDetailForProduksiAction,
+  takeAwaySelesaiMuatAction,
 } from "@/app/mkesindo/produksi/actions";
 import type { DraftJadwalForProduksi } from "@/lib/queries/produksi-muatan";
 import type { BatchAktifRow, PalletPosisiRow } from "@/lib/queries/produksi-warehouse";
 import type { JadwalDetailRow } from "@/lib/queries/pengiriman-jadwal";
+import type { TakeAwayMuatanPendingRow } from "@/lib/queries/takeaway-muatan";
+import type { KantongVariant } from "@/lib/queries/sales-order";
 
 // Satu pallet FISIK (satu PosisiID) bisa punya lebih dari satu batch aktif
 // (badge "×N" di WarehouseCell) -- popover hanya menampilkan SATU angka
@@ -193,7 +196,7 @@ export function PalletCellAmbilPopover({
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger render={<span className="contents" />}>
+      <PopoverTrigger nativeButton={false} render={<span className="contents" />}>
         <WarehouseCell kode={kode} row={row} varian={varian} highlighted={highlighted} />
       </PopoverTrigger>
       <PopoverContent className="w-48">
@@ -283,6 +286,194 @@ export function FloatingAmbilPanel({
             </Button>
             <Button disabled={pallet.pending} onClick={pallet.handleConfirmYa}>
               {pallet.pending ? "Memproses..." : "Ya, Selesai Muat"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+// ── Hook pilih posisi pallet untuk Take Away ────────────────────────────────
+// Mirip usePalletAmbilStok (distribusi) tapi lebih ringan: satu varian,
+// satu qty, satu customer. Dipanggil TANPA SYARAT di WarehouseView.
+export function useTakeAwayPalletPick(
+  row: TakeAwayMuatanPendingRow | null,
+  onDone: () => void
+) {
+  const variant = row?.variant as KantongVariant | null;
+  const qtyDibutuhkan = row?.qtyDipesan ?? 0;
+
+  const [batchList, setBatchList] = useState<BatchAktifRow[] | null>(null);
+  const [alokasiPosisi, setAlokasiPosisi] = useState<Record<number, number>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    setBatchList(null);
+    setAlokasiPosisi({});
+    setError(null);
+    setConfirmOpen(false);
+    if (!row) return;
+    getBatchAktifForAlokasiAction().then((r) => {
+      if (r.success) setBatchList(r.data);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row?.takeAwayMuatanId]);
+
+  const sisaPerPosisi = new Map<number, number>();
+  for (const b of batchList ?? []) {
+    sisaPerPosisi.set(b.PosisiID, (sisaPerPosisi.get(b.PosisiID) ?? 0) + b.SisaQty10KG);
+  }
+
+  const fifoFrontPerVarian: Record<string, number | undefined> = {
+    "10kg": batchList?.find((b) => b.Varian === "10kg")?.PosisiID,
+    "5kg": batchList?.find((b) => b.Varian === "5kg")?.PosisiID,
+  };
+
+  const totalDimuat = Object.values(alokasiPosisi).reduce((sum, q) => sum + q, 0);
+  const cukup = totalDimuat >= qtyDibutuhkan;
+
+  function setAmbilUntukPosisi(posisiId: number, value: number) {
+    const max = sisaPerPosisi.get(posisiId) ?? 0;
+    setAlokasiPosisi((prev) => ({ ...prev, [posisiId]: Math.min(Math.max(0, value), max) }));
+  }
+
+  function handleSelesai() {
+    if (!batchList || !row) return;
+    const alokasiList = Object.entries(alokasiPosisi).flatMap(([posId, qty]) =>
+      qty > 0 ? splitAlokasiFifo(Number(posId), qty, batchList) : []
+    );
+    startTransition(async () => {
+      const result = await takeAwaySelesaiMuatAction(row.takeAwayMuatanId, alokasiList);
+      if (!result.success) {
+        setConfirmOpen(false);
+        setError(result.error);
+        return;
+      }
+      onDone();
+    });
+  }
+
+  return {
+    variant,
+    batchList,
+    sisaPerPosisi,
+    fifoFrontPerVarian,
+    alokasiPosisi,
+    totalDimuat,
+    qtyDibutuhkan,
+    cukup,
+    error,
+    pending,
+    confirmOpen,
+    setConfirmOpen,
+    setAmbilUntukPosisi,
+    handleSelesai,
+  };
+}
+
+const VARIANT_LABEL_TA: Record<string, string> = { "5kg": "kantong 5kg", "10kg": "kantong 10kg" };
+
+export function TakeAwayCellAmbilPopover({
+  kode,
+  row: posRow,
+  varian = "10kg",
+  pickVariant,
+  takeAwayPick,
+  open,
+  onOpenChange,
+}: {
+  kode: string;
+  row: PalletPosisiRow | undefined;
+  varian?: string;
+  pickVariant: string;
+  takeAwayPick: ReturnType<typeof useTakeAwayPalletPick>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const cocok = varian === pickVariant;
+  const terisi = (posRow?.JumlahBatchAktif ?? 0) > 0;
+
+  if (!cocok || !terisi || !posRow) {
+    return (
+      <div className="relative">
+        <WarehouseCell kode={kode} row={posRow} varian={varian} disabled />
+        <div className="pointer-events-none absolute inset-0 rounded-md bg-black/60" />
+      </div>
+    );
+  }
+
+  const posisiId = posRow.PosisiID;
+  const max = takeAwayPick.sisaPerPosisi.get(posisiId) ?? 0;
+  const nilai = takeAwayPick.alokasiPosisi[posisiId] ?? 0;
+  const highlighted = takeAwayPick.fifoFrontPerVarian[varian] === posisiId;
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger nativeButton={false} render={<span className="contents" />}>
+        <WarehouseCell kode={kode} row={posRow} varian={varian} highlighted={highlighted} />
+      </PopoverTrigger>
+      <PopoverContent className="w-48">
+        <p className="text-xs font-medium">
+          Pallet {kode}
+          {highlighted && <span className="ml-1 text-amber-600">· Paling lama</span>}
+        </p>
+        {nilai > 0 && <p className="text-xs font-medium text-primary">Dialokasikan: {nilai}</p>}
+        <p className="text-xs text-muted-foreground">Sisa: {max - nilai} kantong {varian}</p>
+        <div className="flex items-center gap-2">
+          <Input
+            type="number"
+            value={nilai || ""}
+            placeholder="0"
+            onChange={(e) => takeAwayPick.setAmbilUntukPosisi(posisiId, Number(e.target.value))}
+            className="h-8"
+          />
+          <Button size="sm" onClick={() => onOpenChange(false)}>OK</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function FloatingTakeAwayPanel({
+  row,
+  takeAwayPick,
+  onBatal,
+}: {
+  row: TakeAwayMuatanPendingRow;
+  takeAwayPick: ReturnType<typeof useTakeAwayPalletPick>;
+  onBatal: () => void;
+}) {
+  return (
+    <div className="sticky bottom-0 left-0 right-0 z-20 flex flex-col gap-2 border-t border-border bg-background p-3 shadow-[0_-2px_8px_rgba(0,0,0,0.08)]">
+      <p className="text-sm font-semibold">{row.customerName}</p>
+      <div className="flex items-baseline gap-2">
+        <span className="font-display text-2xl font-bold tabular-nums text-primary">{takeAwayPick.totalDimuat}</span>
+        <span className="text-sm text-muted-foreground">/ {row.qtyDipesan} {VARIANT_LABEL_TA[row.variant] ?? row.variant} dialokasikan</span>
+      </div>
+      {takeAwayPick.error && <p className="text-xs text-destructive">{takeAwayPick.error}</p>}
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" className="flex-1" onClick={onBatal}>Batal</Button>
+        <Button size="sm" className="flex-1" disabled={!takeAwayPick.cukup || takeAwayPick.pending} onClick={() => takeAwayPick.setConfirmOpen(true)}>
+          {takeAwayPick.pending ? "Memproses..." : "Selesai Muat"}
+        </Button>
+      </div>
+
+      <Dialog open={takeAwayPick.confirmOpen} onOpenChange={(open) => !open && !takeAwayPick.pending && takeAwayPick.setConfirmOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Selesaikan Muat — {row.customerName}?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Surat Jalan/Invoice akan diterbitkan dan masuk antrian cetak untuk {row.qtyDipesan}{" "}
+            {VARIANT_LABEL_TA[row.variant] ?? row.variant}.
+          </p>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" disabled={takeAwayPick.pending} onClick={() => takeAwayPick.setConfirmOpen(false)}>Tidak</Button>
+            <Button disabled={takeAwayPick.pending} onClick={takeAwayPick.handleSelesai}>
+              {takeAwayPick.pending ? "Memproses..." : "Ya, Selesai Muat"}
             </Button>
           </DialogFooter>
         </DialogContent>

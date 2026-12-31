@@ -11,9 +11,10 @@ import { Button } from "@/components/ui/button";
 import { History, Truck } from "lucide-react";
 import { KAPASITAS_PALLET } from "@/lib/produksi-warehouse-constants";
 import { produksiStartMuatAction } from "@/app/mkesindo/produksi/actions";
-import { usePalletAmbilStok, PalletCellAmbilPopover, FloatingAmbilPanel } from "@/components/produksi-app/pallet-ambil-panel";
+import { usePalletAmbilStok, PalletCellAmbilPopover, FloatingAmbilPanel, useTakeAwayPalletPick, TakeAwayCellAmbilPopover, FloatingTakeAwayPanel } from "@/components/produksi-app/pallet-ambil-panel";
 import type { PalletPosisiRow } from "@/lib/queries/produksi-warehouse";
 import type { DraftJadwalForProduksi } from "@/lib/queries/produksi-muatan";
+import type { TakeAwayMuatanPendingRow } from "@/lib/queries/takeaway-muatan";
 
 // Ambang "mendekati keberangkatan": kartu pengiriman ditampilkan di sini
 // jika waktu jadwalnya tinggal segini jam lagi (atau malah sudah lewat /
@@ -29,30 +30,19 @@ export function WarehouseView({
   onAfterMuat,
   onMulaiMuatStarted,
   onPickingChange,
+  pickingTakeAway,
+  onTakeAwayDone,
+  onTakeAwayBatal,
 }: {
   posisi: PalletPosisiRow[];
-  // Daftar draft jadwal yang sama seperti yang dipakai tab Pengiriman
-  // (KartuPengirimanList) — di sini akan disaring hanya yang mendekati
-  // waktu keberangkatan. Dibuat opsional (default []) supaya pemanggil yang
-  // belum diupdate tidak langsung error — tapi tetap harus dikirim isinya
-  // supaya panel ini gunanya kepakai.
   jadwal?: DraftJadwalForProduksi[];
   onAfterTambah: () => void;
-  // Dipanggil setelah satu sesi ambil-stok selesai (Selesai Muat sukses) --
-  // pemanggil me-refresh baik posisi pallet maupun daftar Kartu Pengiriman.
   onAfterMuat: () => void;
-  // Dipanggil segera setelah produksiStartMuatAction sukses, supaya pemanggil
-  // bisa memperbarui field JamMulaiMuat pada jadwal itu di daftarnya sendiri
-  // TANPA memicu refetch penuh (refetch penuh lewat onAfterMuat akan
-  // menge-null-kan warehouseJadwal dan membuat WarehouseView ter-unmount di
-  // tengah sesi ambil-stok yang baru saja dimulai).
   onMulaiMuatStarted: (jadwalId: number, jamMulaiMuat: Date) => void;
-  // Memberi tahu pemanggil (ProduksiTabShell) kapan sesi Mulai Muat sedang
-  // berlangsung, supaya bottom nav bar (ganti tab Kualitas/Bahan
-  // Baku/Aktivitas) ikut dikunci selama operator fokus mengalokasikan
-  // stok -- lihat juga overlay gelap pada dermaga truk lain & panel
-  // Keberangkatan Mendekat di bawah, treatment yang sama.
   onPickingChange?: (active: boolean) => void;
+  pickingTakeAway?: TakeAwayMuatanPendingRow | null;
+  onTakeAwayDone?: () => void;
+  onTakeAwayBatal?: () => void;
 }) {
   const [detailPosisi, setDetailPosisi] = useState<PalletPosisiRow | null>(null);
   const [dialogPosisi, setDialogPosisi] = useState<PalletPosisiRow | null>(null);
@@ -86,7 +76,12 @@ export function WarehouseView({
     onAfterMuat();
   });
 
-  const isPicking = pickingJadwal != null;
+  const takeAwayPick = useTakeAwayPalletPick(pickingTakeAway ?? null, () => {
+    setOpenPopoverKode(null);
+    onTakeAwayDone?.();
+  });
+
+  const isPicking = pickingJadwal != null || (pickingTakeAway != null);
   useEffect(() => {
     onPickingChange?.(isPicking);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -225,6 +220,17 @@ export function WarehouseView({
                                     open={openPopoverKode === kode}
                                     onOpenChange={(open) => setOpenPopoverKode(open ? kode : null)}
                                   />
+                                ) : pickingTakeAway != null ? (
+                                  <TakeAwayCellAmbilPopover
+                                    key={kode}
+                                    kode={kode}
+                                    row={byKode.get(kode)}
+                                    varian={g.varian}
+                                    pickVariant={pickingTakeAway.variant}
+                                    takeAwayPick={takeAwayPick}
+                                    open={openPopoverKode === kode}
+                                    onOpenChange={(open) => setOpenPopoverKode(open ? kode : null)}
+                                  />
                                 ) : (
                                   <WarehouseCell
                                     key={kode}
@@ -306,6 +312,17 @@ export function WarehouseView({
           onBatal={() => {
             setPickingJadwal(null);
             setOpenPopoverKode(null);
+          }}
+        />
+      )}
+
+      {pickingTakeAway && (
+        <FloatingTakeAwayPanel
+          row={pickingTakeAway}
+          takeAwayPick={takeAwayPick}
+          onBatal={() => {
+            setOpenPopoverKode(null);
+            onTakeAwayBatal?.();
           }}
         />
       )}

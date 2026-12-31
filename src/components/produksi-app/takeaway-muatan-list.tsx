@@ -5,10 +5,9 @@ import { Kosong } from "@/components/ui/kosong";
 import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { Clock, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { shiftDari } from "@/lib/produksi-operasional";
-import { takeAwayMulaiMuatAction, takeAwaySelesaiMuatAction } from "@/app/mkesindo/produksi/actions";
+import { takeAwayMulaiMuatAction } from "@/app/mkesindo/produksi/actions";
 import type { ActionResult } from "@/lib/action-result";
 import type { TakeAwayMuatanPendingRow, TakeAwayMuatanSelesaiRow } from "@/lib/queries/takeaway-muatan";
 
@@ -19,10 +18,14 @@ export function TakeAwayMuatanList({
   initialPending,
   fetchSelesaiList,
   onAfterMuat,
+  onPickingTakeAway,
+  pickingTakeAway,
 }: {
   initialPending: TakeAwayMuatanPendingRow[];
   fetchSelesaiList: () => Promise<ActionResult<TakeAwayMuatanSelesaiRow[]>>;
   onAfterMuat: () => void;
+  onPickingTakeAway?: (row: TakeAwayMuatanPendingRow | null) => void;
+  pickingTakeAway?: TakeAwayMuatanPendingRow | null;
 }) {
   const [pendingList, setPendingList] = useState(initialPending);
   const [selected, setSelected] = useState<TakeAwayMuatanPendingRow | null>(null);
@@ -62,6 +65,7 @@ export function TakeAwayMuatanList({
         onBack={() => setSelected(null)}
         onMulaiMuatDone={handleMulaiMuatDone}
         onDone={() => handleDone(selected.takeAwayMuatanId)}
+        onPickingTakeAway={onPickingTakeAway}
       />
     );
   }
@@ -268,35 +272,43 @@ function KartuTakeAway({
 }
 
 // Step 1/2 gate: a row already resumed after backing out mid-flow skips
-// straight to the confirmation screen (row.jamMulaiMuat is already set), a
-// fresh one shows the explicit "Mulai Muat" screen first — same pattern as
-// IsiMuatanScreen in kartu-pengiriman-list.tsx.
+// straight to the pallet picking (row.jamMulaiMuat is already set), a
+// fresh one shows the explicit "Mulai Muat" screen first.
 function IsiMuatanScreen({
   row,
   onBack,
   onMulaiMuatDone,
   onDone,
+  onPickingTakeAway,
 }: {
   row: TakeAwayMuatanPendingRow;
   onBack: () => void;
   onMulaiMuatDone: (takeAwayMuatanId: number) => void;
   onDone: () => void;
+  onPickingTakeAway?: (row: TakeAwayMuatanPendingRow | null) => void;
 }) {
-  const [step, setStep] = useState<"mulai" | "konfirmasi">(row.jamMulaiMuat != null ? "konfirmasi" : "mulai");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  if (step === "mulai") {
-    return (
-      <div className="flex flex-col gap-3 p-4">
-        <Button variant="outline" size="sm" onClick={onBack} className="w-fit">
-          Kembali
-        </Button>
-        <p className="font-semibold">{row.customerName}</p>
-        <p className="text-sm">
-          {row.qtyDipesan} {VARIANT_LABEL[row.variant] ?? row.variant}
-        </p>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+  useEffect(() => {
+    if (row.jamMulaiMuat != null) {
+      onPickingTakeAway?.(row);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <Button variant="outline" size="sm" onClick={onBack} className="w-fit">
+        Kembali
+      </Button>
+      <p className="font-semibold">{row.customerName}</p>
+      <p className="text-sm">
+        {row.qtyDipesan} {VARIANT_LABEL[row.variant] ?? row.variant}
+      </p>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {row.jamMulaiMuat == null ? (
         <Button
           disabled={pending}
           onClick={() => {
@@ -308,77 +320,16 @@ function IsiMuatanScreen({
                 return;
               }
               onMulaiMuatDone(row.takeAwayMuatanId);
-              setStep("konfirmasi");
+              onPickingTakeAway?.({ ...row, jamMulaiMuat: new Date() });
+              window.scrollTo({ top: 0, behavior: "smooth" });
             });
           }}
         >
           {pending ? "Memproses..." : "Mulai Muat"}
         </Button>
-      </div>
-    );
-  }
-
-  return <KonfirmasiScreen row={row} onBack={onBack} onDone={onDone} />;
-}
-
-function KonfirmasiScreen({
-  row,
-  onBack,
-  onDone,
-}: {
-  row: TakeAwayMuatanPendingRow;
-  onBack: () => void;
-  onDone: () => void;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [pending, startTransition] = useTransition();
-
-  function handleSelesai() {
-    startTransition(async () => {
-      const result = await takeAwaySelesaiMuatAction(row.takeAwayMuatanId);
-      if (!result.success) {
-        setConfirmOpen(false);
-        setError(result.error);
-        return;
-      }
-      onDone();
-    });
-  }
-
-  return (
-    <div className="flex flex-col gap-3 p-4">
-      <Button variant="outline" size="sm" onClick={onBack} className="w-fit">
-        Kembali
-      </Button>
-      <p className="font-semibold">{row.customerName}</p>
-      <p className="text-sm">
-        Qty dimuat: {row.qtyDipesan} {VARIANT_LABEL[row.variant] ?? row.variant} (sesuai pesanan)
-      </p>
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <Button disabled={pending} onClick={() => setConfirmOpen(true)}>
-        Selesai Muat
-      </Button>
-
-      <Dialog open={confirmOpen} onOpenChange={(open) => !open && !pending && setConfirmOpen(false)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Selesaikan Muat — {row.customerName}?</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Surat Jalan/Invoice akan diterbitkan dan masuk antrian cetak untuk {row.qtyDipesan}{" "}
-            {VARIANT_LABEL[row.variant] ?? row.variant}.
-          </p>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" disabled={pending} onClick={() => setConfirmOpen(false)}>
-              Tidak
-            </Button>
-            <Button disabled={pending} onClick={handleSelesai}>
-              {pending ? "Memproses..." : "Ya, Selesai Muat"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      ) : (
+        <p className="text-sm text-muted-foreground">Pilih posisi pallet pada denah di atas.</p>
+      )}
     </div>
   );
 }

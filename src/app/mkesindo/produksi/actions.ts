@@ -814,10 +814,13 @@ export async function takeAwayMulaiMuatAction(takeAwayMuatanId: number): Promise
 // (ditunda dari saat order dibuat sampai di sini — lihat takeAwaySelesaiMuat
 // di takeaway-muatan.ts), lalu mengantre SI untuk dicetak — persis seperti
 // enqueuePrintJob yang dulu dipanggil langsung dari createTakeAwayPemesananAction.
-export async function takeAwaySelesaiMuatAction(takeAwayMuatanId: number): Promise<ActionResult<void>> {
+export async function takeAwaySelesaiMuatAction(
+  takeAwayMuatanId: number,
+  alokasi: { batchId: number; qty10KG: number }[]
+): Promise<ActionResult<void>> {
   return runAction(async () => {
     const session = await requireProduksiView();
-    const result = await takeAwaySelesaiMuat(takeAwayMuatanId, Number(session.user.id));
+    const result = await takeAwaySelesaiMuat(takeAwayMuatanId, Number(session.user.id), alokasi);
     const pool = await getPool();
     await enqueuePrintJob(pool, result.salesInvoiceId, null, false);
     revalidatePath("/mkesindo/produksi-app");
