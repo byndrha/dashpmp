@@ -32,6 +32,11 @@ export function TakeAwayMuatanList({
   const [selesaiList, setSelesaiList] = useState<TakeAwayMuatanSelesaiRow[] | null>(null);
   const sekarang = useSekarang();
 
+  useEffect(() => {
+    if (pickingTakeAway == null && selected != null) setSelected(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickingTakeAway]);
+
   function refreshSelesaiList() {
     fetchSelesaiList().then((result) => {
       if (result.success) setSelesaiList(result.data);
